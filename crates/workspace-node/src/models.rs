@@ -199,6 +199,9 @@ pub struct Models {
     vault_private: zeroize::Zeroizing<[u8; 32]>,
     /// When each online device was last synced, and what this device held then.
     synced: std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, [u8; 32])>>,
+    /// When each peer's signed member directory was last exchanged, and its digest then.
+    roster_synced:
+        std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, [u8; 32])>>,
     /// When each device is probed next and what the last probes found.
     probes: std::sync::Mutex<std::collections::HashMap<String, Probe>>,
 }
@@ -394,6 +397,7 @@ impl Models {
             stop: stop.child_token(),
             vault_private: zeroize::Zeroizing::new(vault_private),
             synced: Default::default(),
+            roster_synced: Default::default(),
             probes: Default::default(),
         });
         live_models()
@@ -411,7 +415,7 @@ impl Models {
         });
         Ok(service)
     }
-    async fn tick(&self) -> Result<()> {
+    pub(crate) async fn tick(&self) -> Result<()> {
         use futures_util::{StreamExt, stream};
         self.trust_members().await;
         let roster = self.roster.current().context("no roster")?;
@@ -429,25 +433,71 @@ impl Models {
             probes.retain(|node, _| peers.iter().any(|p| &p.node_id == node));
             probes.clone()
         };
+        let roster_digest = self.roster_digest();
+        let roster_due: BTreeSet<String> = {
+            let mut synced = self.roster_synced.lock().unwrap_or_else(|e| e.into_inner());
+            synced.retain(|node, _| peers.iter().any(|p| &p.node_id == node));
+            peers
+                .iter()
+                .filter(|peer| {
+                    synced.get(&peer.node_id).is_none_or(|(at, then)| {
+                        roster_digest.is_none_or(|digest| digest != *then)
+                            || at.elapsed() >= QUIET_SYNC
+                    })
+                })
+                .map(|peer| peer.node_id.clone())
+                .collect()
+        };
         let probes = stream::iter(peers.into_iter().map(|peer| {
             let previous = known.get(&peer.node_id).copied();
+            let sync_roster = roster_due.contains(&peer.node_id);
             async move {
                 // Half a second of slack: ticks arrive every five seconds, not exactly.
                 let due = previous
                     .is_none_or(|p| p.next <= started + std::time::Duration::from_millis(500));
-                let probed = if due {
-                    Some(self.router.probe(&peer.node_id).await)
-                } else {
-                    None
-                };
-                (peer, previous, probed)
+                // A peer can exchange its signed member directory even when model
+                // access is off, waiting for approval, or unavailable. Neither
+                // check is a prerequisite for the other.
+                let (probed, roster_ok) = tokio::join!(
+                    async {
+                        if due {
+                            Some(self.router.probe(&peer.node_id).await)
+                        } else {
+                            None
+                        }
+                    },
+                    async {
+                        if sync_roster {
+                            tokio::time::timeout(
+                                std::time::Duration::from_secs(5),
+                                self.exchange_roster(&peer.node_id),
+                            )
+                            .await
+                            .is_ok_and(|result| result.is_ok())
+                        } else {
+                            false
+                        }
+                    },
+                );
+                (peer, previous, probed, roster_ok)
             }
         }))
         .buffer_unordered(16)
         .collect::<Vec<_>>()
         .await;
+        if let Some(digest) = roster_digest {
+            let mut synced = self.roster_synced.lock().unwrap_or_else(|e| e.into_inner());
+            let now = std::time::Instant::now();
+            for (peer, _, _, roster_ok) in &probes {
+                if *roster_ok {
+                    synced.insert(peer.node_id.clone(), (now, digest));
+                }
+            }
+        }
+        // A newer directory can introduce peers we have never paired directly.
+        self.trust_members().await;
         let mut online = Vec::new();
-        for (peer, previous, probed) in probes {
+        for (peer, previous, probed, _) in probes {
             let responds = probed.unwrap_or_else(|| previous.is_some_and(|p| p.last.0));
             if let Some(responds) = probed {
                 let last = (responds, self.router.health.get(&peer.node_id).available());
@@ -499,19 +549,16 @@ impl Models {
                 .collect()
         };
         stream::iter(due.into_iter().map(|node| async move {
-            let done = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-                let roster = self.exchange_roster(&node).await.is_ok();
-                let vault = cranibox_llm::vault::sync::exchange(
+            let done = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                cranibox_llm::vault::sync::exchange(
                     &self.vault,
                     self.router.transport.as_ref(),
                     &node,
-                )
-                .await
-                .is_ok();
-                roster && vault
-            })
+                ),
+            )
             .await
-            .unwrap_or(false);
+            .is_ok_and(|result| result.is_ok());
             // What this device holds after the exchange: what the peer sent is not news.
             if done && let Some(held) = self.held() {
                 self.synced
@@ -542,6 +589,12 @@ impl Models {
             probe.next = std::time::Instant::now();
             probe.same = 0;
         }
+    }
+    fn roster_digest(&self) -> Option<[u8; 32]> {
+        use sha2::{Digest, Sha256};
+        let mut digest = Sha256::new();
+        digest.update(serde_json::to_vec(&self.roster.current()).ok()?);
+        Some(digest.finalize().into())
     }
     /// A digest of everything this device would send in a sync. `None` when it cannot
     /// be read, which always syncs.

@@ -1,5 +1,6 @@
 //! Real TCP + Noise integration, using isolated stores and fake credentials only.
 mod netns;
+mod roster;
 use super::*;
 use agent_workspace_runtime::peers::{
     config::{Pinned, Route},
@@ -514,6 +515,15 @@ mod access_policy {
             }
         }
         async fn call(&self, method: &str, path: &str, body: Value) -> (StatusCode, Value) {
+            self.call_encrypted(method, path, body, true).await
+        }
+        async fn call_encrypted(
+            &self,
+            method: &str,
+            path: &str,
+            body: Value,
+            encrypted: bool,
+        ) -> (StatusCode, Value) {
             let mut request = axum::http::Request::builder()
                 .method(method)
                 .uri(path)
@@ -525,7 +535,7 @@ mod access_policy {
                 node_id: self.caller.clone(),
                 endpoint_id: Some(self.key),
                 transport: TransportKind::Iroh,
-                e2e: true,
+                e2e: encrypted,
             });
             let response = self.running.mesh_router().oneshot(request).await.unwrap();
             let status = response.status();
@@ -732,7 +742,7 @@ mod access_policy {
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(body["error"], "capability_off");
         assert!(body["hint"].as_str().unwrap().contains("Access tab"));
-        for capability in ["llm/health", "vault/roster", "update"] {
+        for capability in ["llm/health", "vault/pull", "update"] {
             let (status, body) = f
                 .call(
                     "GET",
@@ -809,6 +819,108 @@ mod access_policy {
         let (status, body) = f.call("GET", &f.terminal("one"), Value::Null).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(body["error"], "capability not granted by target node");
+        f.running.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn owner_roster_sync_works_with_application_capabilities_off() {
+        let f = Fixture::new().await;
+        // Membership is transport control data, not permission to read account secrets.
+        Config::update(&f.running.app.path, |c| {
+            let permissions = &mut c.grants.get_mut(&f.caller).unwrap().permissions;
+            permissions.llm = false;
+            permissions.vault = false;
+            Ok(())
+        })
+        .unwrap();
+        let route = format!("/api/v1/mesh/nodes/{}/vault/roster", f.running.app.node);
+        let before = f.store.view().unwrap().peers;
+        let (status, roster) = f.call("GET", &route, Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{roster}");
+        assert_eq!(roster["members"].as_array().unwrap().len(), 2);
+        let owner = OwnerKey::load_or_create(&f._root.path().join("fixture-owner")).unwrap();
+        let store = RosterStore::load(
+            f.running
+                .app
+                .path
+                .with_file_name("models")
+                .join("roster.json"),
+        )
+        .unwrap();
+        let updated = store
+            .prepare(
+                &owner,
+                serde_json::from_value(roster["members"].clone()).unwrap(),
+            )
+            .unwrap();
+        let updated = serde_json::to_value(updated).unwrap();
+        let (status, result) = f.call("POST", &route, updated.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{result}");
+        let mut forged = updated.clone();
+        forged["epoch"] = json!(updated["epoch"].as_u64().unwrap() + 1);
+        let (status, _) = f.call("POST", &route, forged).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        for suffix in ["pull", "roster/extra"] {
+            let (status, _) = f
+                .call(
+                    "POST",
+                    &route.replace("vault/roster", &format!("vault/{suffix}")),
+                    json!({}),
+                )
+                .await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{suffix}");
+        }
+        let after = f.store.view().unwrap();
+        assert!(after.pending.is_empty());
+        assert!(after.approvals.is_empty());
+        assert_eq!(
+            serde_json::to_value(before).unwrap(),
+            serde_json::to_value(after.peers).unwrap()
+        );
+        f.running.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn roster_sync_requires_a_verified_encrypted_channel() {
+        let f = Fixture::new().await;
+        let route = format!("/api/v1/mesh/nodes/{}/vault/roster", f.running.app.node);
+        let (status, _) = f.call_encrypted("GET", &route, Value::Null, false).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        Config::update(&f.running.app.path, |c| {
+            c.grants
+                .get_mut(&f.caller)
+                .unwrap()
+                .peer
+                .as_mut()
+                .unwrap()
+                .verified = false;
+            Ok(())
+        })
+        .unwrap();
+        let (status, _) = f.call("GET", &route, Value::Null).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        f.running.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn roster_sync_rejects_a_paired_peer_removed_from_the_owner_roster() {
+        let f = Fixture::new().await;
+        let path = f
+            .running
+            .app
+            .path
+            .with_file_name("models")
+            .join("roster.json");
+        let store = RosterStore::load(path).unwrap();
+        let mut roster = store.current().unwrap();
+        roster.members.retain(|m| m.node_id != f.caller);
+        let owner = OwnerKey::load_or_create(&f._root.path().join("fixture-owner")).unwrap();
+        store.issue(&owner, roster.members).unwrap();
+        let route = format!("/api/v1/mesh/nodes/{}/vault/roster", f.running.app.node);
+        for method in ["GET", "POST"] {
+            let (status, _) = f.call(method, &route, Value::Null).await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+        }
         f.running.shutdown().await.unwrap();
     }
 

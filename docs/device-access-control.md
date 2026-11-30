@@ -206,6 +206,24 @@ Update has no legacy grant bit; its existing verified, encrypted owner-roster ad
 required, followed by the new `update` policy check. Update, LLM and vault still require an
 approval when their mode is `allow`, as specified under “关键操作必须批准”.
 
+**Member-directory synchronization is network control traffic.** The exact
+`GET/POST /nodes/{node}/vault/roster` endpoint carries the owner-signed device
+directory, not account records. It requires a verified, end-to-end encrypted
+channel and current owner membership for both devices, and updates still verify
+the pinned owner signature and increasing epoch. It runs independently of the
+`llm` and `vault` application modes and creates no approval request. Other vault
+paths retain their capability checks and approvals, including nested paths that
+merely start with `roster/`.
+
+Every known owner member is contacted for directory synchronization even when its
+model health check fails. A newly learned member gets a bidirectional route and
+transport grant from the signed directory and pairwise derived credentials; it
+does not need a separate pairing with every existing member. Target-owned access
+policies remain in force: learning a member does not turn an explicit `exec=off`
+or any other application mode into an allowance. The three-node regression test
+starts with only A–B and B–C routes, disables application capabilities, learns C
+at A through B, and exercises the automatically restored A–C iroh connection.
+
 **One-time migration:** startup creates the policy only when the file does not exist. All current
 roster members other than this node receive `allow` for messages/activity and `ask` for the
 remaining capabilities, including members whose transport grant has not yet been populated.

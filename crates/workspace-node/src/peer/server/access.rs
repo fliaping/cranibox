@@ -130,6 +130,9 @@ fn capabilities(path: &str) -> Option<Vec<Capability>> {
         "activity" => vec![Activity],
         "messages" | "tasks" | "agent-sessions" => vec![Messages],
         "llm" => vec![Llm],
+        // The signed member directory is transport control data. Its handler still
+        // requires a verified encrypted owner channel; account records remain gated.
+        "vault" if segments.len() == 4 && segments[3] == "roster" => vec![],
         "vault" => vec![Vault],
         _ => return None,
     })
@@ -349,13 +352,10 @@ async fn guarded(
         .strip_prefix("/api/v1/mesh")
         .unwrap_or(uri.path())
         .to_owned();
-    let route = request
-        .extensions()
-        .get::<axum::extract::MatchedPath>()
-        .map(|p| p.as_str())
-        .unwrap_or(&path);
     // Fail closed: a new per-node route must name its capability in `capabilities`.
-    let Some(mut caps) = capabilities(route.strip_prefix("/api/v1/mesh").unwrap_or(route)) else {
+    // Use the concrete path so only /vault/roster is control traffic, never the
+    // entire /vault/{*rest} mount or another descendant of it.
+    let Some(mut caps) = capabilities(&path) else {
         return failure(StatusCode::FORBIDDEN, "route has no access capability").into_response();
     };
     // Another node's path is not served here; say so before checking access.
@@ -685,6 +685,12 @@ mod tests {
         assert_eq!(
             capabilities("/nodes/node-a/spaces/control"),
             Some(vec![Spaces, Exec])
+        );
+        assert_eq!(capabilities("/nodes/node-a/vault/roster"), Some(vec![]));
+        assert_eq!(capabilities("/nodes/node-a/vault/pull"), Some(vec![Vault]));
+        assert_eq!(
+            capabilities("/nodes/node-a/vault/roster/extra"),
+            Some(vec![Vault])
         );
     }
 }
