@@ -35,7 +35,25 @@ pub(super) async fn authorize(
     } else {
         caller.grant.permissions.llm
     };
-    if !encrypted || !permitted || !caller.grant.peer.as_ref().is_some_and(|p| p.verified) {
+    if !permitted {
+        return Err(failure(
+            StatusCode::FORBIDDEN,
+            "verified end-to-end owner channel required",
+        ));
+    }
+    authorize_owner_channel(app, caller, node, encrypted).await
+}
+
+/// Identity maintenance uses the same owner authentication as model/account data,
+/// independently of permission to use those application features.
+pub(super) async fn authorize_owner_channel(
+    app: &App,
+    caller: &Caller,
+    node: &str,
+    encrypted: bool,
+) -> Result<Arc<crate::models::Models>, Failure> {
+    check_target(app, node)?;
+    if !encrypted || !caller.grant.peer.as_ref().is_some_and(|p| p.verified) {
         return Err(failure(
             StatusCode::FORBIDDEN,
             "verified end-to-end owner channel required",
