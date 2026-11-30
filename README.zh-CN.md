@@ -45,6 +45,14 @@ npm install -g @fliaping/cranibox@latest --registry=https://registry.npmmirror.c
 cranibox            # 运行本机节点；界面只监听 127.0.0.1:7377
 ```
 
+无界面的 Linux、容器或没有 Node.js 的 Mac 可以用安装脚本：自动选择对应平台的 Release 二进制，按 `SHA256SUMS` 校验后安装到 `~/.local/bin`（无需 root；root 时装到 `/usr/local/bin`，也可用 `CRANIBOX_INSTALL_DIR` 指定；`CRANIBOX_VERSION=v1.2.1` 固定版本；`CRANIBOX_DOWNLOAD_BASE` 可指向镜像）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/fliaping/cranibox/main/scripts/install.sh | sh
+cranibox serve --daemon     # 无需 systemd：后台运行，写 pid 文件和日志
+cranibox serve status       # 查看 pid 与日志路径；`cranibox serve stop` 停止
+```
+
 **2. 配对。** 在“设备”页点“添加设备”，在新设备上打开 `cranibox://` 链接或扫描二维码。无界面的服务器也可以填写地址加入，再在“待办”里批准。
 
 **3. 决定 Agent 能做什么。** 在每台设备的“设置 → 能力与权限”里，打开允许其他设备使用的能力，例如把“执行命令”设为“每次询问”。除消息与任务外，所有能力默认关闭。
@@ -66,7 +74,7 @@ Claude Code 还可以安装插件，里面包含 MCP 服务器和一个教 Agent
 
 Codex 用户把 [`plugins/cranibox/skills/cranibox`](plugins/cranibox/skills/cranibox/SKILL.md) 复制到 `~/.codex/skills/cranibox`。
 
-然后直接说，例如：*“在我的 Windows 上跑一遍测试，把报告拿回来。”*
+然后直接说，例如：*“在我的 Windows 上跑一遍测试，把报告拿回来。”* 完整步骤（含批准提示）见 [docs/examples/cross-platform-tests.md](docs/examples/cross-platform-tests.md)。
 
 同样的操作也可以在终端里做：
 
@@ -76,6 +84,8 @@ cranibox exec --node <NodeID> -- uname -a
 cranibox push --node <NodeID> ./build.zip /tmp/build.zip   # 分块传输、SHA-256 校验、原子替换
 cranibox pull --node <NodeID> /var/log/system.log ./system.log
 ```
+
+命令行补全：`cranibox completions bash|zsh|fish|powershell` 会把脚本打印到标准输出，例如 `cranibox completions zsh > _cranibox`。
 
 ## Agent 能做什么
 
@@ -100,7 +110,7 @@ cranibox pull --node <NodeID> /var/log/system.log ./system.log
 - **在别的设备上批准。** 审批会发到你的其他设备；远程批准需要输入恢复口令确认。
 - **审计。** 每次使用都记录在被使用的设备上（谁、做了什么、什么时候），并在那台设备上实时提示。
 
-详见[设备访问控制](docs/device-access-control.md)、[节点身份与端到端加密](docs/node-identity-and-e2e.md)、[安全审查](docs/security-review-2026-10-23.md)。
+详见[设备访问控制](docs/device-access-control.md)（[English](docs/device-access-control.en.md)）、[节点身份与端到端加密](docs/node-identity-and-e2e.md)（[English](docs/node-identity-and-e2e.en.md)）、[安全审查](docs/security-review-2026-10-23.md)。
 
 ## 和其他方案对比
 
@@ -138,8 +148,10 @@ Cranibox 不是聊天 App。它让你已经在用的 Agent 安全地用上你其
 | 平台 | 状态 |
 |---|---|
 | macOS（Apple Silicon） | 桌面客户端和命令行版。客户端为自签名：首次打开后，到“系统设置 → 隐私与安全性”点一次“仍要打开” |
+| macOS（Intel） | 桌面客户端和命令行版，单独提供 x86_64 构建（不是通用二进制）。客户端同样为自签名 |
 | Windows x64 | 桌面客户端和命令行版 |
 | Linux x64（glibc） | 桌面客户端（`.deb`、`.AppImage`）和命令行版，也可以兼作 relay |
+| Linux arm64（glibc） | 命令行版（npm 与 GitHub Releases），用于树莓派和 ARM 服务器 |
 | Docker | [Agent Workspace](https://github.com/fliaping/agent-workspace)：给 Agent 的一台 Linux 电脑，带桌面、浏览器和开发工具链，内置 Cranibox |
 | 安卓 | 开发中：默认是控制端，可选开启被控，见[安卓手机节点](docs/android-node.md) |
 
@@ -149,15 +161,20 @@ Cranibox 不是聊天 App。它让你已经在用的 Agent 安全地用上你其
 
 已安装的设备无需 Node.js：在“设置 → 通用 → 更新”里检查和安装，或执行 `cranibox update apply latest`（预发布用 `next`，main 开发构建用 `dev`）。同一身份的任意设备都能更新其他设备（`--node <NodeID>`）；新版本 20 秒内没有正常运行就自动回滚。见[节点远程更新](docs/node-remote-update.md)和[客户端分发](docs/distribution.md)。
 
+### 配对排障
+
+`cranibox peer pair accept` 超时时，报错会列出双方的 relay 和本机 UDP 是否可用。`cranibox peer pair doctor '<链接>'` 会检查链接是否过期、本机 relay、对方 relay（DNS，包括代理返回的 fake-IP，以及 HTTPS）和 UDP。受限网络里，反过来配对通常可行：在受限设备上运行 `cranibox peer pair invite`，到另一台设备上接受链接。
+
 ### 服务器与 relay
 
-用 SSH 隧道打开远程服务器的界面：`ssh -L 7377:127.0.0.1:7377 server`。要让它兼作你设备的 relay，加上 `--public-url https://relay.example.com`（经反向代理）或 `--relay-listen 0.0.0.0:7378`（只提供 relay 与只读身份，界面仍只在回环）。见[设备组网](docs/iroh-network.md)和[客户端与设备组网](docs/node-desktop-and-device-mesh.md)。
+用 SSH 隧道打开远程服务器的界面：`ssh -L 7377:127.0.0.1:7377 server`。要让它兼作你设备的 relay，加上 `--public-url https://relay.example.com`（经反向代理）或 `--relay-listen 0.0.0.0:7378`（只提供 relay 与只读身份，界面仍只在回环）。见[设备组网](docs/iroh-network.md)（[English](docs/iroh-network.en.md)）和[客户端与设备组网](docs/node-desktop-and-device-mesh.md)。
 
 ## 文档
 
 - 设计：[docs/design](docs/design/README.md) 与[实现核对与缺口](docs/design/IMPLEMENTATION-STATUS.md)
-- 网络与身份：[iroh 组网](docs/iroh-network.md)、[节点身份与端到端加密](docs/node-identity-and-e2e.md)、[节点直连](docs/direct-node-peers.md)、[其他组网（EasyTier、Tailscale）](docs/device-networks.md)
+- 网络与身份：[iroh 组网](docs/iroh-network.md)（[English](docs/iroh-network.en.md)）、[节点身份与端到端加密](docs/node-identity-and-e2e.md)（[English](docs/node-identity-and-e2e.en.md)）、[节点直连](docs/direct-node-peers.md)、[其他组网（EasyTier、Tailscale）](docs/device-networks.md)
 - Agent 协作：[Agent 会话](docs/agent-sessions.md)、[后台执行](docs/agent-executions.md)、[跨设备任务](docs/device-tasks.md)、[协作记录](docs/federated-activity.md)
+- 示例：[在另一台系统上跑测试套件](docs/examples/cross-platform-tests.md)
 
 ## 参与贡献
 

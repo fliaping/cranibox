@@ -96,7 +96,6 @@ pub struct IrohNode {
     lan: Option<(MemoryLookup, SecretKey)>,
 }
 
-
 /// DNS resolver that never calls `ndk_context::android_context()`.
 ///
 /// Prefer `getprop net.dns*`, then well-known public resolvers. The endpoint
@@ -113,7 +112,10 @@ fn android_dns_resolver() -> iroh::dns::DnsResolver {
         let Ok(output) = Command::new("getprop").arg(key).output() else {
             continue;
         };
-        if let Ok(ip) = String::from_utf8_lossy(&output.stdout).trim().parse::<IpAddr>() {
+        if let Ok(ip) = String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .parse::<IpAddr>()
+        {
             if !ips.contains(&ip) {
                 ips.push(ip);
             }
@@ -268,6 +270,10 @@ impl IrohNode {
         Ok(true)
     }
 
+    /// Extra trusted TLS roots for relays behind a private CA.
+    pub fn extra_roots(&self) -> &[Vec<u8>] {
+        &self.extra_roots
+    }
     pub fn endpoint(&self) -> &Endpoint {
         &self.endpoint
     }
