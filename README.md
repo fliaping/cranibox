@@ -43,6 +43,14 @@ npm install -g @fliaping/cranibox@latest
 cranibox            # runs this device's node; the UI listens on 127.0.0.1:7377 only
 ```
 
+Headless Linux, containers or Macs without Node.js: the install script picks the right release binary, checks it against `SHA256SUMS` and installs it to `~/.local/bin` (no root needed; `/usr/local/bin` as root, or set `CRANIBOX_INSTALL_DIR`; `CRANIBOX_VERSION=v1.2.1` pins a release):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/fliaping/cranibox/main/scripts/install.sh | sh
+cranibox serve --daemon     # no systemd needed: background service, pid file and log
+cranibox serve status       # pid and log path; `cranibox serve stop` stops it
+```
+
 **2. Pair them.** On the Devices page choose **Add device**, then open the `cranibox://` link or scan the QR code on the new device. A headless server can also be added by its address and approved in the Inbox.
 
 **3. Allow what the agent may do.** On each device, under Settings → Capabilities, turn on what other devices may use, for example commands set to *ask every time*. Everything except messages and tasks starts off.
@@ -64,7 +72,7 @@ For Claude Code there is also a plugin with the MCP server and a skill that teac
 
 For Codex, copy [`plugins/cranibox/skills/cranibox`](plugins/cranibox/skills/cranibox/SKILL.md) to `~/.codex/skills/cranibox`.
 
-Then ask, for example: *"Run the test suite on my Windows PC and pull the report back here."*
+Then ask, for example: *"Run the test suite on my Windows PC and pull the report back here."* A full walkthrough, including the approval prompt, is in [docs/examples/cross-platform-tests.md](docs/examples/cross-platform-tests.md).
 
 The same operations work from a shell:
 
@@ -74,6 +82,8 @@ cranibox exec --node <NodeID> -- uname -a
 cranibox push --node <NodeID> ./build.zip /tmp/build.zip   # chunked, SHA-256 verified, atomic
 cranibox pull --node <NodeID> /var/log/system.log ./system.log
 ```
+
+Shell completions: `cranibox completions bash|zsh|fish|powershell` prints a script to stdout, for example `cranibox completions zsh > _cranibox`.
 
 ## What your agent can do
 
@@ -98,7 +108,7 @@ Letting an agent touch real machines is only acceptable if you stay in charge.
 - **Approve from another device.** Approvals reach your other devices; remote approvals are confirmed with your recovery passphrase.
 - **Audit.** Each use is logged on the device that was used, with who, what and when, and shown there as it happens.
 
-Details: [device access control](docs/device-access-control.md), [node identity and E2E encryption](docs/node-identity-and-e2e.md), [security review](docs/security-review-2026-10-23.md).
+Details: [device access control](docs/device-access-control.en.md) ([中文](docs/device-access-control.md)), [node identity and E2E encryption](docs/node-identity-and-e2e.en.md) ([中文](docs/node-identity-and-e2e.md)), [security review](docs/security-review-2026-10-23.md).
 
 ## How it compares
 
@@ -136,8 +146,10 @@ The desktop app and the CLI serve the same interface (preview mode with sample d
 | Platform | Status |
 |---|---|
 | macOS (Apple Silicon) | Desktop app and CLI. The app is self-signed: after the first launch, allow it once under System Settings → Privacy & Security |
+| macOS (Intel) | Desktop app and CLI, shipped as a separate x86_64 build (not a universal binary). The app is self-signed the same way |
 | Windows x64 | Desktop app and CLI |
 | Linux x64 (glibc) | Desktop app (`.deb`, `.AppImage`) and CLI; also works as a relay |
+| Linux arm64 (glibc) | CLI (npm and GitHub Releases), for Raspberry Pi and ARM servers |
 | Docker | [Agent Workspace](https://github.com/fliaping/agent-workspace): a Linux computer for your agents with a desktop, browser and toolchain, with Cranibox built in |
 | Android | In progress: a controller by default, optionally a controlled device. See [Android node](docs/android-node.md) |
 
@@ -147,15 +159,20 @@ Checksums are in `SHA256SUMS` in each release. In mainland China, install throug
 
 Installed devices update without Node.js: Settings → General → Updates, or `cranibox update apply latest` (`next` for prereleases, `dev` for main builds). Any device of your identity can update the others (`--node <NodeID>`); a version that does not come up within 20 seconds is rolled back. See [remote node update](docs/node-remote-update.md) and [distribution](docs/distribution.md).
 
+### Pairing troubleshooting
+
+If `cranibox peer pair accept` times out, the error names both devices' relays and whether UDP works here. `cranibox peer pair doctor '<link>'` checks the link's expiry, this device's relay, the other device's relay (DNS, including proxy fake-IP answers, and HTTPS) and UDP. Behind restrictive networks, pairing the other way round usually works: run `cranibox peer pair invite` on the restricted device and accept the link on the other one.
+
 ### Servers and relays
 
-Open a remote server's UI through an SSH tunnel: `ssh -L 7377:127.0.0.1:7377 server`. To make it a relay for your devices, add `--public-url https://relay.example.com` (behind a reverse proxy) or `--relay-listen 0.0.0.0:7378` (serves only the relay and the read-only identity; the UI stays on loopback). See [the device network](docs/iroh-network.md) and [desktop client and device mesh](docs/node-desktop-and-device-mesh.md).
+Open a remote server's UI through an SSH tunnel: `ssh -L 7377:127.0.0.1:7377 server`. To make it a relay for your devices, add `--public-url https://relay.example.com` (behind a reverse proxy) or `--relay-listen 0.0.0.0:7378` (serves only the relay and the read-only identity; the UI stays on loopback). See [the device network](docs/iroh-network.en.md) ([中文](docs/iroh-network.md)) and [desktop client and device mesh](docs/node-desktop-and-device-mesh.md).
 
 ## Documentation
 
 - Design: [docs/design](docs/design/README.md) and [implementation status](docs/design/IMPLEMENTATION-STATUS.md)
-- Network and identity: [iroh network](docs/iroh-network.md), [node identity and E2E](docs/node-identity-and-e2e.md), [direct peers](docs/direct-node-peers.md), [other networks (EasyTier, Tailscale)](docs/device-networks.md)
+- Network and identity: [iroh network](docs/iroh-network.en.md) ([中文](docs/iroh-network.md)), [node identity and E2E](docs/node-identity-and-e2e.en.md) ([中文](docs/node-identity-and-e2e.md)), [direct peers](docs/direct-node-peers.md), [other networks (EasyTier, Tailscale)](docs/device-networks.md)
 - Agent work: [agent sessions](docs/agent-sessions.md), [agent executions](docs/agent-executions.md), [device tasks](docs/device-tasks.md), [federated activity](docs/federated-activity.md)
+- Examples: [run a test suite on another OS](docs/examples/cross-platform-tests.md)
 
 ## Contributing
 

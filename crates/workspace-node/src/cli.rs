@@ -39,6 +39,11 @@ pub async fn run_from(args: Vec<String>) -> anyhow::Result<()> {
     {
         return Ok(());
     }
+    // `serve --daemon`, `serve status` and `serve stop` (normally handled before this,
+    // so that a managed runtime is not started in the foreground).
+    if let Some(code) = crate::daemon::intercept(&args) {
+        std::process::exit(code);
+    }
     let args = Args::parse_from(args);
     let peer_path = crate::peer::config::path_for(&args.config);
     // Every device runs the same way: node core plus its own interface.
@@ -53,6 +58,7 @@ pub async fn run_from(args: Vec<String>) -> anyhow::Result<()> {
             relay,
             public_url,
             relay_listen,
+            ..
         }) => Some((
             *listen,
             allow_host.clone(),
@@ -80,6 +86,12 @@ pub async fn run_from(args: Vec<String>) -> anyhow::Result<()> {
         return result;
     }
     let command = match args.command {
+        Some(agent::Command::Completions { shell }) => {
+            use clap::CommandFactory;
+            let mut command = Args::command();
+            clap_complete::generate(shell, &mut command, "cranibox", &mut std::io::stdout());
+            return Ok(());
+        }
         Some(agent::Command::Access { args }) => {
             return crate::access::cli::run(&peer_path, args).await;
         }
@@ -151,6 +163,27 @@ mod tests {
         match flagged.command {
             Some(agent::Command::Nodes { json }) => assert!(json),
             other => panic!("unexpected command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn completions_are_nonempty_for_each_shell() {
+        use clap::CommandFactory;
+        use clap_complete::{Shell, generate};
+        for shell in [Shell::Bash, Shell::Zsh, Shell::Fish, Shell::PowerShell] {
+            let name = shell.to_string().to_lowercase();
+            let args = Args::try_parse_from(["cranibox", "completions", &name]).unwrap();
+            assert!(matches!(
+                args.command,
+                Some(agent::Command::Completions { shell: parsed }) if parsed == shell
+            ));
+            let mut command = Args::command();
+            let mut script = Vec::new();
+            generate(shell, &mut command, "cranibox", &mut script);
+            assert!(
+                !script.is_empty(),
+                "{shell} completions should be non-empty"
+            );
         }
     }
 
