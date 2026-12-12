@@ -87,7 +87,9 @@ function rows(data: Capabilities | null, shell: ShellStatus | null, act: (item: 
       if (has(browser, "use_profile")) await act(browser, "use_profile");
       else if (browser.sharing.mode === "profile" && has(browser, "open_settings")) await act(browser, "open_settings");
       else if (has(browser, "enable")) await act(browser, "enable");
-      else if (has(browser, "start")) await act(browser, "start");
+      // Never start the separate managed browser from setup: it would open a
+      // second Chrome beside the one the user already uses. The owner can start
+      // it explicitly from the capabilities page.
     },
   });
   if (shell) result.push({

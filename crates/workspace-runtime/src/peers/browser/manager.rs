@@ -5,6 +5,11 @@
 //! It starts without a window (agents open their own tabs), and an instance left
 //! running on the profile — e.g. after the desktop app quit — is adopted rather than
 //! launched again: a second launch would only hand Chrome another blank tab.
+//!
+//! Only an explicit `start` launches it. When the browser exits (the user quit it,
+//! or it crashed) it stays closed: that is saved as `stopped` in
+//! `browser-service.json`, so neither the supervisor loop nor a later node start
+//! opens it again until the owner starts it explicitly.
 use super::{super::config::Config, Provider};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -24,7 +29,6 @@ use tokio::{
 const READY_TIMEOUT: Duration = Duration::from_secs(20);
 /// How often an adopted instance, which is not our child, is checked for liveness.
 const ADOPTED_CHECK: Duration = Duration::from_secs(5);
-const MAX_RETRIES: u8 = 5;
 
 /// An installed browser that can serve CDP.
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -115,6 +119,10 @@ struct Spec {
     /// Last CDP port, reused when free so a restart keeps the shared address.
     #[serde(default)]
     port: u16,
+    /// The browser exited (quit by the user or crashed), or the node started while
+    /// it was not running. Kept so it is not launched again on its own.
+    #[serde(default)]
+    stopped: bool,
 }
 type Detect = Arc<dyn Fn() -> Vec<Candidate> + Send + Sync>;
 /// The running browser: our child, or an instance already running on the profile.
@@ -202,9 +210,6 @@ struct Manager {
     shared: Option<Provider>,
     version: Option<String>,
     error: Option<String>,
-    retries: u8,
-    next_retry: Instant,
-    started: Instant,
 }
 impl Manager {
     fn new(peers: PathBuf, detect: Detect) -> Self {
@@ -218,9 +223,6 @@ impl Manager {
             shared: None,
             version: None,
             error: None,
-            retries: 0,
-            next_retry: Instant::now(),
-            started: Instant::now(),
         }
     }
     async fn run(mut self, mut requests: mpsc::Receiver<Request>, stop: watch::Receiver<bool>) {
@@ -234,12 +236,32 @@ impl Manager {
             Ok(spec) => self.spec = spec,
             Err(error) => self.error = Some(format!("{error:#}")),
         }
-        // A configured address from the previous run is ours until the restart moves it.
+        // A configured address from the previous run is ours until it moves.
         if let Some(spec) = &self.spec {
             let previous = Provider::at((Ipv4Addr::LOCALHOST, spec.port).into());
             if Config::read(&self.peers).is_ok_and(|c| c.browser.as_ref() == Some(&previous)) {
                 self.shared = Some(previous);
             }
+        }
+        // Starting the node never launches the managed browser. An instance still
+        // running on the profile from the previous run is adopted; otherwise the
+        // browser stays closed until the owner starts it explicitly.
+        if let Some(spec) = self.spec.clone()
+            && let Some((child, provider, version)) = adopt(&self.profile).await
+            && self.share(&provider).is_ok()
+        {
+            self.child = Some(child);
+            self.version = version;
+            if spec.stopped {
+                let spec = Spec {
+                    stopped: false,
+                    ..spec
+                };
+                let _ = self.write_spec(Some(&spec));
+                self.spec = Some(spec);
+            }
+        } else if self.spec.is_some() {
+            let _ = self.mark_stopped();
         }
         let mut tick = tokio::time::interval(Duration::from_millis(500));
         loop {
@@ -297,8 +319,25 @@ impl Manager {
             "executable":self.spec.as_ref().map(|s| &s.executable).or(candidates.first().map(|c| &c.path)),
             "enabled":self.spec.is_some(),"running":self.child.is_some(),"ready":ready,
             "address":self.shared.as_ref().and_then(Provider::address),"version":self.version,"profile":self.profile,
-            "phase":if ready {"running"} else if self.spec.is_some() && self.retries < MAX_RETRIES {"starting"} else if self.error.is_some() {"failed"} else {"stopped"},
-            "error":self.error,"restart_attempts":self.retries})
+            "phase":if ready {"running"} else if self.spec.is_some() && self.error.is_some() && !self.is_stopped() {"failed"} else {"stopped"},
+            "stopped":self.is_stopped(),"error":self.error})
+    }
+    fn is_stopped(&self) -> bool {
+        self.spec.as_ref().is_some_and(|s| s.stopped)
+    }
+    /// Record that the managed browser is closed and stop sharing it, keeping the
+    /// browser choice so an explicit start can bring the same one back.
+    fn mark_stopped(&mut self) -> Result<()> {
+        self.unshare()?;
+        if let Some(spec) = &mut self.spec
+            && !spec.stopped
+        {
+            spec.stopped = true;
+            let spec = spec.clone();
+            self.write_spec(Some(&spec))?;
+        }
+        self.version = None;
+        Ok(())
     }
     async fn manage(&mut self, command: Command) -> Result<Value> {
         match command {
@@ -323,6 +362,7 @@ impl Manager {
                     browser: candidate.id.clone(),
                     executable: candidate.path.clone(),
                     port: self.spec.as_ref().map_or(0, |s| s.port),
+                    stopped: false,
                 };
                 let (child, provider, version) = launch(&spec, &self.profile).await?;
                 spec.port = provider.address().map_or(spec.port, |a| a.port());
@@ -337,8 +377,6 @@ impl Manager {
                 self.spec = Some(spec);
                 self.version = version;
                 self.error = None;
-                self.retries = 0;
-                self.started = Instant::now();
             }
             Command::Stop {} => {
                 self.unshare()?;
@@ -346,7 +384,6 @@ impl Manager {
                 self.spec = None;
                 self.kill().await;
                 self.error = None;
-                self.retries = 0;
             }
         }
         Ok(self.status())
@@ -392,10 +429,10 @@ impl Manager {
         }
     }
     async fn reconcile(&mut self) {
-        let Some(spec) = self.spec.clone() else {
+        if self.spec.is_none() {
             self.kill().await;
             return;
-        };
+        }
         // The owner chose another browser or disabled sharing: give up management.
         if let Some(shared) = &self.shared
             && Config::read(&self.peers).is_ok_and(|c| c.browser.as_ref() != Some(shared))
@@ -410,42 +447,29 @@ impl Manager {
         }
         if let Some(child) = &mut self.child {
             if child.alive().await {
-                if self.started.elapsed() >= Duration::from_secs(60) {
-                    self.retries = 0;
-                }
                 return;
             }
-            self.error = Some("The managed browser exited; restarting it.".into());
+            // The user quit it, or it crashed: it stays closed. Relaunching would
+            // reopen a browser the user just closed, with no way to keep it quit.
             self.child = None;
-            self.next_retry = Instant::now() + Duration::from_secs(1);
-        }
-        if self.retries >= MAX_RETRIES || Instant::now() < self.next_retry {
-            return;
-        }
-        self.retries += 1;
-        self.next_retry =
-            Instant::now() + Duration::from_secs(2u64.pow(u32::from(self.retries.min(5))));
-        match launch(&spec, &self.profile).await {
-            Ok((child, provider, version)) => {
-                let mut spec = spec;
-                spec.port = provider.address().map_or(spec.port, |a| a.port());
-                match self
-                    .write_spec(Some(&spec))
-                    .and_then(|_| self.share(&provider))
-                {
-                    Ok(()) => {
-                        self.child = Some(child);
-                        self.spec = Some(spec);
-                        self.version = version;
-                        self.error = None;
-                        self.started = Instant::now();
-                    }
-                    Err(error) => self.error = Some(format!("{error:#}")),
-                }
+            self.error = Some(EXITED.into());
+            if let Err(error) = self.mark_stopped() {
+                self.error = Some(format!("{error:#}"));
             }
-            Err(error) => self.error = Some(format!("{error:#}")),
         }
     }
+}
+
+const EXITED: &str = "The managed browser exited and stays closed; start it again to use it.";
+
+/// Adopt the instance already serving CDP on `profile`, without launching one.
+async fn adopt(profile: &Path) -> Option<(Instance, Provider, Option<String>)> {
+    let (address, version) = running_on(profile).await?;
+    let instance = Instance::Adopted {
+        address,
+        checked: Instant::now(),
+    };
+    Some((instance, Provider::at(address), version))
 }
 
 fn free_port(preferred: u16) -> Result<u16> {
@@ -482,12 +506,8 @@ async fn launch(spec: &Spec, profile: &Path) -> Result<(Instance, Provider, Opti
         spec.executable.is_absolute() && spec.executable.is_file(),
         "The configured browser is no longer installed; start the managed browser again."
     );
-    if let Some((address, version)) = running_on(profile).await {
-        let instance = Instance::Adopted {
-            address,
-            checked: Instant::now(),
-        };
-        return Ok((instance, Provider::at(address), version));
+    if let Some(adopted) = adopt(profile).await {
+        return Ok(adopted);
     }
     std::fs::create_dir_all(profile)?;
     #[cfg(unix)]
@@ -614,13 +634,16 @@ mod tests {
         panic!("browser supervisor did not reach the expected state");
     }
 
-    #[tokio::test]
-    async fn supervisor_starts_restarts_shares_and_stops_a_dedicated_browser() {
-        let root = tempfile::tempdir().unwrap();
-        let peers = root.path().join("peers.json");
-        Config::update(&peers, |_| Ok(())).unwrap();
-        let log = root.path().join("launches.log");
-        let wrapper = root.path().join("fake-chrome");
+    fn launches(log: &Path) -> usize {
+        std::fs::read_to_string(log)
+            .unwrap_or_default()
+            .lines()
+            .count()
+    }
+
+    /// A shell wrapper that runs the fake browser above.
+    fn fake_chrome(root: &Path, log: &Path) -> PathBuf {
+        let wrapper = root.join("fake-chrome");
         std::fs::write(
             &wrapper,
             format!(
@@ -632,38 +655,97 @@ mod tests {
         .unwrap();
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        wrapper
+    }
+
+    fn service(peers: &Path, candidate: Option<Candidate>) -> (Service, oneshot::Sender<()>) {
+        let (stop, stopped) = oneshot::channel::<()>();
+        let service = Service::start_with(
+            peers.to_owned(),
+            async move {
+                let _ = stopped.await;
+            },
+            Arc::new(move || candidate.clone().into_iter().collect()),
+        );
+        (service, stop)
+    }
+
+    fn saved_spec(root: &Path) -> Value {
+        serde_json::from_slice(&std::fs::read(root.join("browser-service.json")).unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn starting_the_node_does_not_launch_a_separate_browser() {
+        let root = tempfile::tempdir().unwrap();
+        let peers = root.path().join("peers.json");
+        Config::update(&peers, |_| Ok(())).unwrap();
+        let log = root.path().join("launches.log");
+        std::fs::write(&log, "earlier\n").unwrap();
+        let wrapper = fake_chrome(root.path(), &log);
+        let candidate = Candidate {
+            id: "chrome".into(),
+            name: "Google Chrome".into(),
+            path: wrapper.clone(),
+        };
+
+        // Nothing configured: the node starts and stays idle.
+        let (svc, stop) = service(&peers, Some(candidate.clone()));
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let idle = svc.manage(Command::Status {}).await.unwrap();
+        assert_eq!(idle["phase"], "stopped");
+        assert_eq!(idle["running"], false);
+        assert_eq!(launches(&log), 1);
+        assert!(!root.path().join("browser-service.json").exists());
+        let _ = stop.send(());
+        svc.shutdown().await;
+
+        // A managed browser configured by an earlier run, but not running now
+        // (the node closed it, or it was quit): starting the node leaves it closed.
+        let spec = json!({"version": 1, "browser": "chrome", "executable": wrapper, "port": 0});
+        std::fs::write(root.path().join("browser-service.json"), spec.to_string()).unwrap();
+        let (svc, stop) = service(&peers, Some(candidate));
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let status = svc.manage(Command::Status {}).await.unwrap();
+        assert_eq!(launches(&log), 1, "the node launched the managed browser");
+        assert_eq!(
+            (status["running"].as_bool(), status["phase"].as_str()),
+            (Some(false), Some("stopped"))
+        );
+        assert_eq!(status["stopped"], true);
+        assert_eq!(saved_spec(root.path())["stopped"], true);
+        assert!(Config::read(&peers).unwrap().browser.is_none());
+        let _ = stop.send(());
+        svc.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_managed_browser_that_exits_stays_closed_until_it_is_started_again() {
+        let root = tempfile::tempdir().unwrap();
+        let peers = root.path().join("peers.json");
+        Config::update(&peers, |_| Ok(())).unwrap();
+        let log = root.path().join("launches.log");
+        let wrapper = fake_chrome(root.path(), &log);
         let candidate = Candidate {
             id: "chrome".into(),
             name: "Google Chrome".into(),
             path: wrapper,
         };
-        let (stop, stopped) = oneshot::channel::<()>();
-        let service = Service::start_with(
-            peers.clone(),
-            async move {
-                let _ = stopped.await;
-            },
-            Arc::new(move || vec![candidate.clone()]),
-        );
-        let idle = service.manage(Command::Status {}).await.unwrap();
+        let (svc, stop) = service(&peers, Some(candidate.clone()));
+        let idle = svc.manage(Command::Status {}).await.unwrap();
         assert_eq!(
             (idle["phase"].as_str(), idle["browser"].as_str()),
             (Some("stopped"), Some("chrome"))
         );
         assert!(
-            service
-                .manage(Command::Start {
-                    browser: Some("edge".into())
-                })
-                .await
-                .is_err()
+            svc.manage(Command::Start {
+                browser: Some("edge".into())
+            })
+            .await
+            .is_err()
         );
 
         let epoch = Config::read(&peers).unwrap().browser_epoch;
-        let started = service
-            .manage(Command::Start { browser: None })
-            .await
-            .unwrap();
+        let started = svc.manage(Command::Start { browser: None }).await.unwrap();
         assert_eq!(started["ready"], true);
         assert_eq!(started["version"], "FakeChrome/1.0");
         let address: SocketAddr = serde_json::from_value(started["address"].clone()).unwrap();
@@ -684,19 +766,45 @@ mod tests {
             assert!(args.contains(&expected), "{args} lacks {expected}");
         }
 
-        // The first instance exits; the supervisor restarts it on the same port.
-        let restarted = wait(&service, |s| {
-            s["ready"] == true && s["version"] == "FakeChrome/1.1"
-        })
-        .await;
-        assert_eq!(restarted["address"], started["address"]);
-        assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 2);
+        // The browser exits (as when the user quits it) and is not launched again.
+        let exited = wait(&svc, |s| s["stopped"] == true).await;
+        assert_eq!(
+            (exited["running"].as_bool(), exited["phase"].as_str()),
+            (Some(false), Some("stopped"))
+        );
+        assert_eq!(exited["error"], EXITED);
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        assert_eq!(launches(&log), 1, "the exited browser was launched again");
+        assert_eq!(
+            svc.manage(Command::Status {}).await.unwrap()["running"],
+            false
+        );
+        assert!(Config::read(&peers).unwrap().browser.is_none());
+        assert_eq!(saved_spec(root.path())["stopped"], true);
+        let _ = stop.send(());
+        svc.shutdown().await;
+
+        // The choice survives a node restart.
+        let (svc, stop) = service(&peers, Some(candidate));
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(launches(&log), 1, "the node restart launched the browser");
+        assert_eq!(
+            svc.manage(Command::Status {}).await.unwrap()["stopped"],
+            true
+        );
+
+        // Only an explicit start opens it again.
+        let again = svc.manage(Command::Start { browser: None }).await.unwrap();
+        assert_eq!(again["ready"], true);
+        assert_eq!(again["stopped"], false);
+        assert_eq!(launches(&log), 2);
+        let address: SocketAddr = serde_json::from_value(again["address"].clone()).unwrap();
         assert_eq!(
             Config::read(&peers).unwrap().browser,
             Some(Provider::at(address))
         );
 
-        let stopped = service.manage(Command::Stop {}).await.unwrap();
+        let stopped = svc.manage(Command::Stop {}).await.unwrap();
         assert_eq!(
             (stopped["running"].as_bool(), stopped["enabled"].as_bool()),
             (Some(false), Some(false))
@@ -705,7 +813,7 @@ mod tests {
         assert!(Provider::at(address).discover().await.is_err());
         assert!(!root.path().join("browser-service.json").exists());
         let _ = stop.send(());
-        service.shutdown().await;
+        svc.shutdown().await;
     }
 
     #[tokio::test]
@@ -716,21 +824,7 @@ mod tests {
         let log = root.path().join("launches.log");
         // One earlier launch on record, so the fake does not crash on purpose.
         std::fs::write(&log, "earlier\n").unwrap();
-        let wrapper = root.path().join("fake-chrome");
-        std::fs::write(
-            &wrapper,
-            format!(
-                "#!/bin/sh\nCRANIBOX_FAKE_BROWSER_ARGS=\"$*\" CRANIBOX_FAKE_BROWSER_LOG='{}' exec '{}' --exact peers::browser::manager::tests::fake_browser --ignored --nocapture --test-threads=1 >/dev/null 2>&1\n",
-                log.display(),
-                std::env::current_exe().unwrap().display()
-            ),
-        )
-        .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        let wrapper = fake_chrome(root.path(), &log);
         // The previous node run left its browser behind (e.g. the app quit).
         let port = free_port(0).unwrap();
         let profile = root.path().join("browser-profile");
@@ -750,15 +844,8 @@ mod tests {
         let spec = json!({"version": 1, "browser": "chrome", "executable": wrapper, "port": port});
         std::fs::write(root.path().join("browser-service.json"), spec.to_string()).unwrap();
 
-        let (stop, stopped) = oneshot::channel::<()>();
-        let service = Service::start_with(
-            peers.clone(),
-            async move {
-                let _ = stopped.await;
-            },
-            Arc::new(Vec::new),
-        );
-        let adopted = wait(&service, |s| s["ready"] == true).await;
+        let (svc, stop) = service(&peers, None);
+        let adopted = wait(&svc, |s| s["ready"] == true).await;
         assert_eq!(adopted["address"], json!(address));
         assert_eq!(
             Config::read(&peers).unwrap().browser,
@@ -766,16 +853,16 @@ mod tests {
         );
         // Only the orphan ever launched: no second instance, so no extra blank tab.
         tokio::time::sleep(Duration::from_millis(700)).await;
-        assert_eq!(std::fs::read_to_string(&log).unwrap().lines().count(), 2);
+        assert_eq!(launches(&log), 2);
 
-        // Once it is gone, the supervisor launches a fresh one.
+        // Once the user quits it, it stays closed.
         orphan.kill().await.unwrap();
-        let relaunched = wait(&service, |s| {
-            s["ready"] == true && std::fs::read_to_string(&log).unwrap().lines().count() == 3
-        })
-        .await;
-        assert_eq!(relaunched["phase"], "running");
+        let closed = wait(&svc, |s| s["stopped"] == true).await;
+        assert_eq!(closed["phase"], "stopped");
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(launches(&log), 2, "the quit browser was launched again");
+        assert!(Config::read(&peers).unwrap().browser.is_none());
         let _ = stop.send(());
-        service.shutdown().await;
+        svc.shutdown().await;
     }
 }

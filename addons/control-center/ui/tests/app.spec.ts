@@ -157,7 +157,7 @@ test('setup guide asks for every permission in one pass', async ({ page }) => {
   await page.goto('/#/app/setup');
   await expect(page.locator('main h1')).toHaveText('Set up Cranibox');
   await page.getByRole('button', { name: 'Turn on all' }).click();
-  await expect.poll(() => calls).toEqual(['computer:request_permissions', 'computer:enable', 'desktop:enable', 'browser:start']);
+  await expect.poll(() => calls).toEqual(['computer:request_permissions', 'computer:enable', 'desktop:enable']);
   await page.getByRole('button', { name: 'Next' }).click();
   await expect(page.getByRole('heading', { name: /Your identity/ })).toBeVisible();
 });

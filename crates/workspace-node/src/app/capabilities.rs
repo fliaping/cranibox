@@ -816,6 +816,9 @@ impl Service {
             .as_array()
             .is_some_and(|c| !c.is_empty());
         let managed = status["enabled"] == true;
+        // A managed browser the user quit (or that was closed with the node) keeps
+        // its choice but is not running; it can be started again explicitly.
+        let managed_running = managed && status["running"] == true;
         if let Some(Provider::Profile { user_data_dir }) = &config.browser {
             // The owner's own Chrome: signed in, prompts for each new controller.
             let found = config.browser.as_ref().unwrap().discover().await;
@@ -851,10 +854,13 @@ impl Service {
             };
         }
         let mut actions = vec![];
-        if managed {
+        if managed_running {
             actions.push(Stop);
         } else if installed {
             actions.push(Start);
+        }
+        if managed && !managed_running {
+            actions.push(Stop);
         }
         if !browser::profile_candidates().is_empty() {
             actions.push(UseProfile);
