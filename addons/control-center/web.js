@@ -14043,7 +14043,7 @@ var _c = {
 	[/^The installation plan changed, expired or was already used\. Review a new plan\.?$/, "安装方案已变更、过期或已使用，请重新查看方案。"],
 	[/^The cua-driver download does not match its published checksum\.?$/, "下载的 cua-driver 与官方校验值不一致，已停止安装。"],
 	[/^Browser sharing was changed elsewhere; the managed browser stopped\.?$/, "浏览器共享在别处被修改，托管浏览器已停止。"],
-	[/^The managed browser exited; restarting it\.?$/, "托管浏览器已退出，正在重新启动。"]
+	[/^The managed browser exited and stays closed; start it again to use it\.?$/, "托管浏览器已退出，保持关闭；需要时请重新启动。"]
 ];
 function yc(e, t) {
 	if (!e || t("zh", "en") === "en") return e || "";
@@ -45569,7 +45569,7 @@ function jS(e, t, n, r, i) {
 		state: u.sharing.enabled && u.provider.running ? "ready" : u.provider.installed ? "todo" : "unavailable",
 		note: u.sharing.mode === "profile" && !u.provider.running ? i("在打开的 Chrome 页面中勾选「允许远程调试」。", "In the Chrome page that opens, allow remote debugging.") : u.provider.installed ? void 0 : i("没有找到 Chrome、Edge、Brave 或 Chromium。", "No Chrome, Edge, Brave or Chromium found."),
 		fix: async () => {
-			o(u, "use_profile") ? await n(u, "use_profile") : u.sharing.mode === "profile" && o(u, "open_settings") ? await n(u, "open_settings") : o(u, "enable") ? await n(u, "enable") : o(u, "start") && await n(u, "start");
+			o(u, "use_profile") ? await n(u, "use_profile") : u.sharing.mode === "profile" && o(u, "open_settings") ? await n(u, "open_settings") : o(u, "enable") && await n(u, "enable");
 		}
 	}), t && s.push({
 		id: "autostart",
