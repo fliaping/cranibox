@@ -7,6 +7,7 @@
     "dev": "vite --port 5174",
     "build": "node scripts/prepare-dmg.mjs && tsc --noEmit && vite build",
     "tauri": "tauri",
+    "package:macos": "bash scripts/package-macos.sh",
     "test": "playwright test"
   },
   "dependencies": {

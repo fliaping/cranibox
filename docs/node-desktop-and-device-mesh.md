@@ -143,6 +143,16 @@ cd apps/node-desktop
 npm run tauri -- build --features desktop -- --locked
 ~~~
 
+在 macOS 本地打包时，从仓库根目录执行以下命令，每次使用更高的版本号。
+
+~~~bash
+npm run package:macos --prefix apps/node-desktop -- 1.2.2-dev.366
+~~~
+
+脚本用 `~/Library/Application Support/CraniboxSigning/Cranibox.cer`（DER 格式）锁定登录钥匙串中的 `Cranibox Local Signing` 身份。签名身份无效或缺失时停止打包。脚本校验镜像内应用的签名、标识和版本，将验证后的 DMG 保存在 `target/signed/`。应用使用固定签名，磁盘镜像本身不签名。自签名构建未经 Apple 公证。
+
+升级必须沿用原证书与私钥。重新生成同名证书会改变身份。私钥备份和解密口令应分开保管，不要提交到仓库，也不要随安装包分发。CI 发布需要单独配置同一证书的签名凭据。无凭据的普通 CI 任务只验证编译。
+
 在已生成 `apps/node-desktop/dist` 后，如果直接使用 Cargo 构建供实机运行的二进制，需要同时启用静态资源协议：
 
 ~~~bash
