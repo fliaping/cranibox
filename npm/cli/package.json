@@ -2,7 +2,7 @@
   "name": "@fliaping/cranibox",
   "version": "1.2.1",
   "description": "Connect your devices to your agents with Cranibox",
-  "license": "Apache-2.0",
+  "license": "AGPL-3.0-only",
   "bin": { "cranibox": "bin/cranibox.cjs" },
   "files": ["bin/", "LICENSE", "licenses/"],
   "engines": { "node": ">=22" },

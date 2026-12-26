@@ -9,7 +9,7 @@
   <p>
     <a href="https://github.com/fliaping/cranibox/releases/latest"><img src="https://img.shields.io/github/v/release/fliaping/cranibox?label=release" alt="最新版本"></a>
     <a href="https://www.npmjs.com/package/@fliaping/cranibox"><img src="https://img.shields.io/npm/v/@fliaping/cranibox?label=npm" alt="npm"></a>
-    <a href="LICENSE"><img src="https://img.shields.io/github/license/fliaping/cranibox" alt="许可证：Apache-2.0"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/fliaping/cranibox" alt="许可证：AGPL-3.0"></a>
     <img src="https://img.shields.io/badge/core-Rust-B7410E?logo=rust" alt="Rust">
     <img src="https://img.shields.io/badge/network-iroh%20P2P-0f766e" alt="iroh P2P">
   </p>
@@ -183,6 +183,6 @@ Cranibox 不是聊天 App。它让你已经在用的 Agent 安全地用上你其
 
 ## 许可证
 
-Cranibox 采用 [Apache License 2.0](LICENSE) 授权，版权所有 © 2026 fliaping（见 [NOTICE](NOTICE)）。捆绑的第三方组件保留各自的许可证，见 [docs/licenses](docs/licenses/)。
+Cranibox 采用 [GNU Affero General Public License v3.0](LICENSE)（`AGPL-3.0-only`）授权，版权所有 © 2026 fliaping（见 [NOTICE](NOTICE)）。原生低延迟远程桌面内嵌了源自 [TailRemote](https://github.com/LewisOrton/tailremote)（AGPL-3.0）的无头组件；其他捆绑第三方组件保留各自的许可证，见 [docs/licenses](docs/licenses/)。
 
 Cranibox = cranium（脑壳）+ box。项目原名 Agent Workspace，这个名字现在属于[工作区镜像](https://github.com/fliaping/agent-workspace)；容器内命令（如 `agent-workspace-manager`）和 `AGENT_WORKSPACE_*` 环境变量沿用旧名。

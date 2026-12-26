@@ -9,7 +9,7 @@
   <p>
     <a href="https://github.com/fliaping/cranibox/releases/latest"><img src="https://img.shields.io/github/v/release/fliaping/cranibox?label=release" alt="Latest release"></a>
     <a href="https://www.npmjs.com/package/@fliaping/cranibox"><img src="https://img.shields.io/npm/v/@fliaping/cranibox?label=npm" alt="npm"></a>
-    <a href="LICENSE"><img src="https://img.shields.io/github/license/fliaping/cranibox" alt="License: Apache-2.0"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/fliaping/cranibox" alt="License: AGPL-3.0"></a>
     <img src="https://img.shields.io/badge/core-Rust-B7410E?logo=rust" alt="Rust">
     <img src="https://img.shields.io/badge/network-iroh%20P2P-0f766e" alt="iroh P2P">
   </p>
@@ -181,6 +181,6 @@ Issues and pull requests are welcome; see [CONTRIBUTING](CONTRIBUTING.md). Issue
 
 ## License
 
-Cranibox is licensed under the [Apache License 2.0](LICENSE). Copyright © 2026 fliaping (see [NOTICE](NOTICE)). Bundled third-party components keep their own licenses; see [docs/licenses](docs/licenses/).
+Cranibox is licensed under the [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`). Copyright © 2026 fliaping (see [NOTICE](NOTICE)). Native low-latency remote desktop embeds headless components from [TailRemote](https://github.com/LewisOrton/tailremote) (AGPL-3.0). Bundled third-party components keep their own licenses; see [docs/licenses](docs/licenses/).
 
 Cranibox = cranium + box. It was formerly named Agent Workspace; that name now belongs to the [workspace image](https://github.com/fliaping/agent-workspace), and in-container commands such as `agent-workspace-manager` and `AGENT_WORKSPACE_*` variables keep it.
