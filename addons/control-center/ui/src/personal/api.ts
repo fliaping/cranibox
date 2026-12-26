@@ -97,7 +97,7 @@ export type SignIn = {
   expires_at?: number;
 };
 export type CapabilityId = "terminal" | "desktop" | "computer" | "browser";
-export type PermissionState = "granted" | "denied" | "unknown" | "not_required";
+export type PermissionState = "restart_required" | "granted" | "denied" | "unknown" | "not_required";
 export type CapabilityAction =
   | "install_plan"
   | "install"

@@ -388,6 +388,8 @@ pub enum PermissionId {
 #[serde(rename_all = "snake_case")]
 pub enum PermissionState {
     Granted,
+    /// Granted to a fresh process, but the running provider still reports denial.
+    RestartRequired,
     Denied,
     Unknown,
     NotRequired,

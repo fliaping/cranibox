@@ -158,7 +158,7 @@ test('setup guide asks for every permission in one pass', async ({ page }) => {
   await page.goto('/#/app/setup');
   await expect(page.locator('main h1')).toHaveText('Set up Cranibox');
   await page.getByRole('button', { name: 'Turn on all' }).click();
-  await expect.poll(() => calls).toEqual(['computer:request_permissions', 'computer:enable', 'desktop:enable']);
+  await expect.poll(() => calls).toEqual(['desktop:enable', 'computer:request_permissions', 'computer:enable']);
   await page.getByRole('button', { name: 'Next' }).click();
   await expect(page.getByRole('heading', { name: /Your identity/ })).toBeVisible();
 });
@@ -205,10 +205,10 @@ test('capabilities page shows providers, permissions, sharing and reviews instal
   await expect(page.getByText('macOS', { exact: true })).toBeVisible();
   const computer = page.getByRole('region', { name: 'Computer Use', exact: true });
   await expect(computer).toContainText('Not installed');
-  await expect(computer).toContainText('Screen recording');
-  await expect(computer).toContainText('Not granted');
-  await computer.getByRole('button', { name: 'Grant access', exact: true }).click();
-  await expect.poll(() => calls.at(-1)).toBe('computer:request_permissions:{}');
+  await expect(computer).toContainText('Screen Recording');
+  await expect(computer.locator('.cx-perm-row')).toHaveCount(1);
+  await computer.getByRole('button', { name: 'Enable', exact: true }).click();
+  await expect.poll(() => calls.at(-1)).toBe('computer:request_permissions:{"permission":"screen_recording"}');
   await computer.getByRole('button', { name: 'Install…', exact: true }).click();
   const sheet = page.getByRole('dialog', { name: 'Review the install plan' });
   await expect(sheet).toContainText('curl -fsSL https://example.test/install.sh | sh');
@@ -234,11 +234,12 @@ test('a granted switch that macOS does not honour can reset Computer Use permiss
   await ready(page, '/app/this');
   const computer = page.getByRole('region', { name: 'Computer Use', exact: true });
   await expect(computer).toContainText('If Cranibox is not listed, click +');
+  await computer.locator('summary').click();
   page.once('dialog', dialog => dialog.dismiss());
-  await computer.getByRole('button', { name: 'Reset permission records', exact: true }).click();
+  await computer.getByRole('button', { name: 'Reset Screen Recording', exact: true }).click();
   expect(calls).toEqual([]);
-  page.once('dialog', dialog => { expect(dialog.message()).toContain("Other apps' permissions are not affected"); void dialog.accept(); });
-  await computer.getByRole('button', { name: 'Reset permission records', exact: true }).click();
+  page.once('dialog', dialog => { expect(dialog.message()).toContain("only Cranibox’s Screen Recording"); void dialog.accept(); });
+  await computer.getByRole('button', { name: 'Reset Screen Recording', exact: true }).click();
   await expect.poll(() => calls).toEqual(['computer:reset_permissions']);
 });
 
@@ -517,3 +518,45 @@ test('can rename a device from the list and the device page', async ({ page }) =
     await expect(page.getByRole('region', { name: 'Home server', exact: true })).toBeVisible();
   }
 });
+
+for (const path of ['/app/devices', '/app/setup', '/app/this']) {
+  test('macOS permissions update individually without prompting on reload ' + path, async ({ page }) => {
+    let screen = 'denied', control = 'denied', checks = 0;
+    const requests: string[] = [];
+    await page.route('**/api/v1/app/capabilities', route => {
+      checks++;
+      return route.fulfill({ json: { platform: 'macos', items: ['desktop', 'computer'].map(id => ({
+        id, provider: { kind: id === 'desktop' ? 'tailremote' : 'cua-embedded', installed: true, running: true },
+        permissions: [{ id: 'screen_recording', state: screen }, { id: 'accessibility', state: control }],
+        sharing: { enabled: true }, actions: ['request_permissions', 'reset_permissions']
+      })) } });
+    });
+    await page.route('**/api/v1/app/capabilities/*/*', route => {
+      requests.push(route.request().url());
+      return route.fulfill({ json: {} });
+    });
+    await ready(page, path);
+    const home = path === '/app/devices';
+    const prompts = page.locator(home ? '.cx-perm-banner button' : '.cx-perm-row');
+    await expect(prompts).toHaveCount(2);
+    screen = 'granted';
+    await expect(prompts).toHaveCount(1);
+    await expect(prompts).toContainText('Accessibility');
+    control = 'unknown';
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(prompts).toHaveCount(0);
+    control = 'restart_required';
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(page.getByText(/Restart Cranibox to apply/)).toBeVisible();
+    await expect(prompts).toHaveCount(0);
+    control = 'granted';
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(page.locator('.cx-perm-banner, .cx-setup-perm-card, .cx-perm-list')).toHaveCount(0);
+    await expect(page.getByText(/Restart Cranibox to apply/)).toHaveCount(0);
+    const before = checks;
+    await page.reload();
+    await expect.poll(() => checks).toBeGreaterThan(before);
+    await expect(prompts).toHaveCount(0);
+    expect(requests).toEqual([]);
+  });
+}

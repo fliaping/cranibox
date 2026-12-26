@@ -1,8 +1,8 @@
-import { Check, CircleAlert, Globe, KeyRound, Monitor, MousePointerClick, Plus, Power, ShieldAlert, ShieldCheck, Sparkles } from "lucide-react";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { Check, CircleAlert, Globe, KeyRound, Monitor, MousePointerClick, Plus, Power, ShieldCheck, Sparkles } from "lucide-react";
+import { useCallback, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import type { Capabilities, Capability, CapabilityAction, InstallPlan } from "../personal/api";
-import { InstallPlanSheet, MacPermissionsChecklist } from "./Capabilities";
+import { InstallPlanSheet, macProvider, MacPermissionsChecklist, pendingPermission, usePermissionRefresh } from "./Capabilities";
 import { useIdentity } from "./Network";
 import { RecoveryCreator } from "./Identity";
 import { inShell, shellCall, type ShellStatus } from "./shell";
@@ -53,40 +53,38 @@ function rows(data: Capabilities | null, shell: ShellStatus | null, act: (item: 
   const result: Row[] = [];
   const desktop = item("desktop");
   if (desktop) {
-    const missingScreen = desktop.permissions.some(p => p.id === "screen_recording" && (p.state === "denied" || p.state === "unknown"));
-    const missingAccess = desktop.permissions.some(p => p.id === "accessibility" && (p.state === "denied" || p.state === "unknown"));
-    const ready = desktop.sharing.enabled && desktop.provider.running && !missingScreen && !missingAccess;
+    const missingScreen = desktop.permissions.some(p => p.id === "screen_recording" && p.state === "denied");
+    const missingAccess = desktop.permissions.some(p => p.id === "accessibility" && p.state === "denied");
+    const ready = desktop.sharing.enabled && desktop.provider.running;
     result.push({
       id: "desktop", icon: Monitor, title: t("远程桌面", "Remote desktop"),
       detail: t("通过内嵌 TailRemote（WebRTC 硬件加速）在你的其他设备上低延迟查看和操作这块屏幕。", "View and control this screen from your other devices via embedded TailRemote (hardware WebRTC)."),
       state: ready ? "ready" : desktop.provider.installed ? "todo" : "manual",
       note: missingScreen
-        ? t("需要先在上方开启 macOS「屏幕录制」权限并重启 Cranibox，其他设备才能看到画面。", "Enable macOS Screen Recording above and restart Cranibox before other devices can view this screen.")
+        ? t("远程查看需要屏幕录制权限。", "Remote viewing needs Screen Recording.")
         : missingAccess
-          ? t("已可查看画面，但还缺少「辅助功能」权限（远程鼠标/键盘控制需要它）。", "Viewing is ready, but Accessibility is still off (needed for remote mouse and keyboard control).")
+          ? t("远程控制需要辅助功能权限。", "Remote control needs Accessibility.")
           : !desktop.provider.running
             ? (desktop.provider.kind === "tailremote" ? t("点击开启将启动内嵌 TailRemote 并共享此屏幕。", "Turn on to start embedded TailRemote and share this screen.") : localizeMessage(desktop.error, t) || undefined)
             : undefined,
       fix: async () => {
         if (!desktop.provider.running && has(desktop, "start")) await act(desktop, "start");
         else if (!desktop.sharing.enabled && has(desktop, "enable")) await act(desktop, "enable");
-        if ((missingScreen || missingAccess) && has(desktop, "request_permissions")) {
-          await act(desktop, "request_permissions", missingScreen ? { permission: "screen_recording" } : { permission: "accessibility" });
-        }
       },
     });
   }
   const computer = item("computer");
   if (computer) {
-    const missing = computer.permissions.some(p => p.state === "denied" || p.state === "unknown");
+    const missing = computer.permissions.find(p => p.state === "denied");
+    const shared = computer.provider.kind === "cua-embedded" && desktop?.provider.kind === "tailremote";
     result.push({
       id: "computer", icon: MousePointerClick, title: "Computer Use",
       detail: t("让 Agent 看到屏幕并使用鼠标键盘（复用上方同一份系统权限）。每次会话仍会先问你。", "Let agents see the screen and use mouse and keyboard (reuses the same system permissions above). Each session still asks you first."),
-      state: !computer.provider.installed ? "manual" : missing ? "todo" : computer.sharing.enabled ? "ready" : "todo",
-      note: !computer.provider.installed ? t("需要先安装组件，点击「安装」后会先给你看下载来源。", "Needs a component first. Install shows you the download before anything runs.") : missing ? t("请在上方为 Cranibox 开启「屏幕录制」与「辅助功能」。", "Enable Screen Recording and Accessibility for Cranibox above.") : undefined,
+      state: !computer.provider.installed ? "manual" : !shared && computer.permissions.some(pendingPermission) ? "todo" : computer.sharing.enabled ? "ready" : "todo",
+      note: !computer.provider.installed ? t("需要先安装组件，点击「安装」后会先给你看下载来源。", "Needs a component first. Install shows you the download before anything runs.") : missing ? t("请先开启缺少的系统权限。", "Enable the missing system permissions.") : undefined,
       fix: async () => {
         if (!computer.provider.installed) return;
-        if (missing && has(computer, "request_permissions")) await act(computer, "request_permissions");
+        if (missing && !shared && has(computer, "request_permissions")) await act(computer, "request_permissions", { permission: missing.id });
         if (!computer.sharing.enabled && has(computer, "enable")) await act(computer, "enable").catch(() => undefined);
       },
     });
@@ -116,33 +114,18 @@ function PermissionsStep({ next }: { next: () => void }) {
   const { t, api } = useApp();
   const [data, setData] = useState<Capabilities | null>(null), [shell, setShell] = useState<ShellStatus | null>(null);
   const [busy, setBusy] = useState(""), [error, setError] = useState(""), [plan, setPlan] = useState<InstallPlan | null>(null);
-  const load = useCallback(async () => {
+  const read = useCallback(async () => {
     try { setData(await api.call<Capabilities>("GET", "/capabilities")); } catch (problem) { setError(problem instanceof Error ? problem.message : String(problem)); }
     if (inShell()) try { setShell(await shellCall<ShellStatus>("status")); } catch { /* Older desktop apps. */ }
   }, [api]);
-  useEffect(() => { void load(); }, [load]);
-  // Grants happen in System Settings; refresh immediately on focus and poll while open.
-  useEffect(() => {
-    const onFocus = () => { if (!document.hidden) void load(); };
-    window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onFocus);
-    const timer = setInterval(() => { if (!document.hidden) void load(); }, 2500);
-    return () => {
-      window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onFocus);
-      clearInterval(timer);
-    };
-  }, [load]);
+  const permCap = macProvider(data);
+  const permMissing = !!permCap?.permissions.some(pendingPermission);
+  const load = usePermissionRefresh(read, permMissing);
   const act = useCallback(async (item: Capability, action: CapabilityAction, body?: unknown) => {
     await api.call("POST", "/capabilities/" + encodeURIComponent(item.id) + "/" + action, body ?? {});
   }, [api]);
   const setAutostart = useCallback(async (enabled: boolean) => { setShell(await shellCall<ShellStatus>("autostart", { enabled })); }, []);
   const list = rows(data, shell, act, setAutostart, t);
-  const permCap = data?.platform === "macos"
-    ? (data.items.find(entry => entry.id === "desktop" && entry.permissions.length > 0) || data.items.find(entry => entry.id === "computer" && entry.permissions.length > 0))
-    : undefined;
-  const permMissing = permCap?.permissions.some(p => p.state === "denied" || p.state === "unknown") ?? false;
-
   async function runPermAction(action: CapabilityAction, body?: unknown) {
     if (!permCap) return;
     setBusy("macos-perm"); setError("");
@@ -152,8 +135,16 @@ function PermissionsStep({ next }: { next: () => void }) {
     await load();
   }
 
-  async function run(ids: string[]) {
+  async function run(ids: string[], all = false) {
     setError("");
+    if (all && permCap?.id === "desktop" && permCap.actions.includes("request_permissions")) {
+      const denied = permCap.permissions.filter(p => p.state === "denied");
+      if (denied.length) {
+        setBusy("macos-perm");
+        try { await act(permCap, "request_permissions", denied.length === 1 ? { permission: denied[0].id } : {}); }
+        catch (problem) { setError(localizeMessage(problem instanceof Error ? problem.message : String(problem), t)); }
+      }
+    }
     for (const id of ids) {
       const row = list.find(entry => entry.id === id);
       if (!row?.fix || row.state === "ready") continue;
@@ -176,32 +167,16 @@ function PermissionsStep({ next }: { next: () => void }) {
     setBusy(""); await load();
   }
   const pending = list.filter(row => row.state === "todo");
+  const canEnable = pending.length > 0 || (permCap?.id === "desktop" && permCap.actions.includes("request_permissions") && permCap.permissions.some(p => p.state === "denied"));
   return <section className="cx-setup-section" aria-label={t("权限与能力", "Permissions")}>
     <div className="cx-card-head cx-setup-head"><span className="cx-card-icon"><ShieldCheck size={20} aria-hidden="true" /></span><div className="cx-grow"><h3>{t("这台设备需要的权限", "What this device needs")}</h3>
       <p className="cx-muted">{t("点「全部开启」会依次启用下面各项能力；系统弹窗或系统设置出现时为 Cranibox 打开开关即可。", "Turn on all enables everything below in order — turn on Cranibox whenever macOS prompts or opens System Settings.")}</p></div>
-      <button className="cx-btn pill" disabled={!!busy || !pending.length} onClick={() => void run(pending.map(row => row.id))}><Sparkles size={15} aria-hidden="true" />{pending.length ? t("全部开启", "Turn on all") : t("已全部开启", "All on")}</button></div>
+      <button className="cx-btn pill" disabled={!!busy || !canEnable} onClick={() => void run(pending.map(row => row.id), true)}><Sparkles size={15} aria-hidden="true" />{canEnable ? t("全部开启", "Turn on all") : permMissing ? t("等待生效", "Pending") : t("已全部开启", "All on")}</button></div>
     {error && <Alert>{error}</Alert>}
     {!data && !error && <p className="cx-muted" role="status">{t("正在检测…", "Checking…")}</p>}
-    {permCap && <div className={"cx-setup-perm-card" + (permMissing ? "" : " all-ok")}>
-      <div className="cx-card-head">
-        <span className={"cx-card-icon " + (permMissing ? "" : "muted")}>{permMissing ? <ShieldAlert size={20} aria-hidden="true" /> : <ShieldCheck size={20} aria-hidden="true" />}</span>
-        <div className="cx-grow">
-          <h3>{t("macOS 系统权限（只需授权一次）", "macOS system permissions (grant once)")}</h3>
-          <p className="cx-muted cx-small">{t("远程桌面与 Computer Use 共用同一份 Cranibox 系统授权；授权完成后可随时从其他设备查看和控制这台 Mac。", "Remote desktop and Computer Use share one Cranibox permission grant so your other devices can view and control this Mac.")}</p>
-        </div>
-        <Pill tone={permMissing ? "warn" : "good"} icon={permMissing ? ShieldAlert : Check}>{permMissing ? t("待授权", "Action needed") : t("已就绪", "Ready")}</Pill>
-      </div>
-      <MacPermissionsChecklist
-        permissions={permCap.permissions}
-        busy={!!busy}
-        isCraniboxApp={permCap.provider.kind === "tailremote" || permCap.provider.kind === "cua-embedded"}
-        canRequest={permCap.actions.includes("request_permissions")}
-        canOpenSettings={permCap.actions.includes("open_settings")}
-        canReset={permCap.actions.includes("reset_permissions")}
-        onRequest={permission => runPermAction("request_permissions", permission ? { permission } : {})}
-        onOpenSettings={permission => runPermAction("open_settings", permission ? { permission } : {})}
-        onReset={() => runPermAction("reset_permissions")}
-      />
+    {permCap && permMissing && <div className="cx-setup-perm-card">
+      <h3>{t("macOS 系统权限", "macOS system permissions")}</h3>
+      <MacPermissionsChecklist item={permCap} busy={!!busy} act={runPermAction} />
     </div>}
     <ul className="cx-setup-list cx-grouped-list">{list.map(row => <li key={row.id}>
       <span className={"cx-card-icon " + (row.state === "ready" ? "" : "muted")}><row.icon size={18} aria-hidden="true" /></span>

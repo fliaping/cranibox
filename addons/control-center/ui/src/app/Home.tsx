@@ -1,8 +1,8 @@
 import { Bell, ChevronRight, ExternalLink, Globe, Lock, Monitor, Plus, ShieldAlert, SlidersHorizontal, SquareTerminal } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import type { Capabilities, Capability, Device, Relation } from "../personal/api";
-import { RestartAppButton } from "./Capabilities";
+import { macProvider, pendingPermission, RestartAppButton, usePermissionRefresh } from "./Capabilities";
 import { DeviceGraph } from "./DeviceGraph";
 import { RenameDevice } from "./RenameDevice";
 import { relationLabel, relationOf, relationTones } from "./relations";
@@ -30,36 +30,15 @@ function MacPermissionBanner() {
   const [desktop, setDesktop] = useState<Capability | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(async () => {
-    try {
-      const caps = await api.call<Capabilities>("GET", "/capabilities");
-      if (caps.platform !== "macos") { setDesktop(null); return; }
-      const target = caps.items.find(i => i.id === "desktop" && i.permissions.length > 0)
-        || caps.items.find(i => i.id === "computer" && i.permissions.length > 0)
-        || null;
-      setDesktop(target);
-    } catch { /* Older nodes or transient error. */ }
+  const read = useCallback(async () => {
+    try { setDesktop(macProvider(await api.call<Capabilities>("GET", "/capabilities")) ?? null); }
+    catch { setDesktop(null); }
   }, [api]);
-
-  useEffect(() => { void load(); }, [load]);
-
+  const load = usePermissionRefresh(read, !!desktop?.permissions.some(pendingPermission));
+  const restart = desktop?.permissions.some(p => p.state === "restart_required");
   const missingScreen = desktop?.permissions.some(p => p.id === "screen_recording" && p.state === "denied") ?? false;
   const missingAccess = desktop?.permissions.some(p => p.id === "accessibility" && p.state === "denied") ?? false;
-  const needsAttention = Boolean(desktop && (missingScreen || missingAccess));
-
-  useEffect(() => {
-    const onFocus = () => { if (!document.hidden) void load(); };
-    window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onFocus);
-    const timer = needsAttention ? setInterval(() => { if (!document.hidden) void load(); }, 4000) : null;
-    return () => {
-      window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onFocus);
-      if (timer) clearInterval(timer);
-    };
-  }, [load, needsAttention]);
-
-  if (!desktop || !needsAttention) return null;
+  if (!desktop || !(missingScreen || missingAccess || restart)) return null;
 
   async function grant(permission: string) {
     if (!desktop) return;
@@ -72,13 +51,13 @@ function MacPermissionBanner() {
   }
 
   const title = missingScreen && missingAccess
-    ? t("本机缺少「屏幕录制」和「辅助功能」权限", "This Mac is missing Screen Recording & Accessibility permissions")
-    : missingScreen
-      ? t("本机缺少「屏幕录制」权限，其他设备暂时无法查看这块桌面", "Screen Recording is off — other devices cannot view this Mac yet")
-      : t("本机缺少「辅助功能」权限，远程连接暂无法控制鼠标和键盘", "Accessibility is off — remote sessions are view-only");
-  const hint = missingScreen
-    ? t("在系统设置中为 Cranibox 打开开关后，需点击「重启 Cranibox」才能生效（升级重装后若仍无效，可在权限设置中重置授权记录）。", "Turn on Cranibox in System Settings, then click Restart Cranibox to apply (if it persists after an upgrade, reset permission records in Settings).")
-    : t("在系统设置中为 Cranibox 打开「辅助功能」开关即可立即生效，无需重启。", "Turn on Cranibox under Accessibility in System Settings — it takes effect immediately.");
+    ? t("远程查看和控制需要屏幕录制与辅助功能权限", "Remote viewing and control need Screen Recording and Accessibility")
+    : missingScreen ? t("远程查看需要屏幕录制权限", "Remote viewing needs Screen Recording")
+    : missingAccess ? t("远程控制需要辅助功能权限", "Remote control needs Accessibility")
+    : t("系统已授权", "Permission granted");
+  const hint = restart
+    ? t("重启 Cranibox 即可应用新授权。", "Restart Cranibox to apply the new permission.")
+    : t("在系统设置中打开对应开关，授权后此提示会自动更新。", "Enable access in System Settings. This notice updates automatically.");
 
   return <section className="cx-perm-banner" role="alert" aria-label={title}>
     <ShieldAlert size={20} aria-hidden="true" />
@@ -93,7 +72,7 @@ function MacPermissionBanner() {
       {missingAccess && <button className={"cx-btn small" + (!missingScreen ? " primary" : "")} disabled={busy} onClick={() => void grant("accessibility")}>
         <ExternalLink size={13} aria-hidden="true" />{t("开启辅助功能", "Enable Accessibility")}
       </button>}
-      {missingScreen && <RestartAppButton disabled={busy} />}
+      {restart && <RestartAppButton disabled={busy} />}
       <Link className="cx-btn small" to="/app/this">{t("权限向导", "Permissions")}</Link>
     </div>
   </section>;

@@ -1,7 +1,7 @@
-import { Check, CircleAlert, Download, ExternalLink, Globe, Play, RefreshCw, ShieldAlert, ShieldCheck, Square } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { CircleAlert, Download, ExternalLink, Globe, Play, RefreshCw, ShieldAlert, ShieldCheck, Square } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { notAvailable, type Capabilities as CapabilityList, type Capability, type CapabilityAction, type InstallPlan, type PermissionState } from "../personal/api";
+import { notAvailable, type Capabilities as CapabilityList, type Capability, type CapabilityAction, type InstallPlan } from "../personal/api";
 type CapabilityPermission = Capability["permissions"][number];
 import { ask } from "../confirm";
 import { useApp } from "./store";
@@ -23,14 +23,50 @@ export function permissionName(id: string, t: Translate) {
 }
 export function permissionDetail(id: string, t: Translate) {
   return ({
-    screen_recording: t("远程查看本机桌面与截屏所需（系统设置开启后，需重启 Cranibox 生效）", "Needed to view this screen remotely and capture screenshots (restart Cranibox after enabling)"),
+    screen_recording: t("远程查看本机桌面与截屏所需", "Needed to view this screen remotely and capture screenshots"),
     accessibility: t("远程鼠标、键盘控制与快捷键所需（系统设置开启后立即生效）", "Needed for remote mouse, keyboard and shortcut control (takes effect immediately)"),
   } as Record<string, string>)[id] || "";
 }
-const permissionTone: Record<PermissionState, string> = { granted: "good", denied: "bad", unknown: "warn", not_required: "" };
-export function permissionState(state: PermissionState, t: Translate) {
-  return { granted: t("已授权", "Granted"), denied: t("未授权", "Not granted"), unknown: t("待检测", "Unknown"), not_required: t("无需授权", "Not required") }[state] || state;
+export function pendingPermission(p: CapabilityPermission) {
+  return p.state === "denied" || p.state === "unknown" || p.state === "restart_required";
 }
+
+export function macProvider(data: CapabilityList | null) {
+  if (data?.platform !== "macos") return;
+  const desktop = data.items.find(i => i.id === "desktop" && i.permissions.length);
+  const computer = data.items.find(i => i.id === "computer" && i.provider.installed && i.permissions.length);
+  if (desktop?.provider.kind !== "tailremote" || computer?.provider.kind !== "cua-embedded") return desktop || computer;
+  // One grant, but either running provider may still need a restart.
+  return { ...desktop, permissions: desktop.permissions.map(p =>
+    p.state === "granted" ? computer.permissions.find(other => other.id === p.id && other.state === "restart_required") ?? p : p
+  ) };
+}
+
+// Coalesce focus + visibility events. A slow response must never overwrite a newer check.
+export function usePermissionRefresh(read: () => Promise<void>, polling: boolean) {
+  const running = useRef(false), queued = useRef(false);
+  const load = useCallback(async () => {
+    if (running.current) { queued.current = true; return; }
+    running.current = true;
+    try {
+      do { queued.current = false; await read(); } while (queued.current);
+    } finally { running.current = false; }
+  }, [read]);
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    const refresh = () => { if (!document.hidden) void load(); };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    const timer = polling ? setInterval(() => { if (!running.current) refresh(); }, 1500) : undefined;
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+      clearInterval(timer);
+    };
+  }, [load, polling]);
+  return load;
+}
+
 function platformName(platform: string) {
   return ({ macos: "macOS", darwin: "macOS", linux: "Linux", windows: "Windows" } as Record<string, string>)[platform.toLowerCase()] || platform;
 }
@@ -49,7 +85,7 @@ export function RestartAppButton({ disabled, variant = "", label }: { disabled?:
       <RefreshCw size={14} aria-hidden="true" />{label || t("重启 Cranibox", "Restart Cranibox")}
     </button>
     {open && <Sheet t={t} title={t("重启 Cranibox？", "Restart Cranibox?")} onClose={() => { if (!restarting) setOpen(false); }}>
-      <p>{t("这会暂时断开此设备的会话，并重新打开应用以使 macOS「屏幕录制」权限生效。", "This temporarily disconnects this device's sessions and reopens Cranibox so macOS Screen Recording permissions take effect.")}</p>
+      <p>{t("这会暂时断开此设备的会话，并重新打开应用以应用新的系统权限。", "This temporarily disconnects this device's sessions and reopens Cranibox to apply the new permissions.")}</p>
       {error && <Alert>{error}</Alert>}
       <div className="cx-actions">
         <button className="cx-btn" disabled={restarting} onClick={() => setOpen(false)}>{t("取消", "Cancel")}</button>
@@ -59,85 +95,53 @@ export function RestartAppButton({ disabled, variant = "", label }: { disabled?:
   </>;
 }
 
-/** Interactive macOS TCC permission checklist shared by Capabilities and first-run Setup. */
-export function MacPermissionsChecklist({
-  permissions,
-  busy,
-  isCraniboxApp,
-  canRequest,
-  canOpenSettings,
-  canReset,
-  onRequest,
-  onOpenSettings,
-  onReset,
-  compact = false,
-}: {
-  permissions: CapabilityPermission[];
+/** Only confirmed denials get an action. The two embedded providers share one grant. */
+export function MacPermissionsChecklist({ item, busy, act }: {
+  item: Capability;
   busy: boolean;
-  isCraniboxApp: boolean;
-  canRequest: boolean;
-  canOpenSettings: boolean;
-  canReset: boolean;
-  onRequest: (permission?: string) => Promise<void>;
-  onOpenSettings: (permission?: string) => Promise<void>;
-  onReset: () => Promise<void>;
-  compact?: boolean;
+  act: (action: CapabilityAction, body: { permission: string }) => Promise<void>;
 }) {
   const { t } = useApp();
-  const missing = permissions.filter(p => p.state === "denied" || p.state === "unknown");
-  const screenMissing = missing.some(p => p.id === "screen_recording");
+  const denied = item.permissions.filter(p => p.state === "denied");
+  const restart = item.permissions.some(p => p.state === "restart_required");
+  const can = (action: CapabilityAction) => item.actions.includes(action);
+  const app = item.provider.kind === "tailremote" || item.provider.kind === "cua-embedded";
   return <>
-    <div className="cx-perm-list">
-      {permissions.map(permission => {
-        const isMissing = permission.state === "denied" || permission.state === "unknown";
-        return <div className={"cx-perm-row" + (isMissing ? " missing" : "")} key={permission.id}>
+    {restart && <div className="cx-actions" role="status">
+      <span>{t("系统已授权，重启 Cranibox 即可生效。", "Permission granted. Restart Cranibox to apply it.")}</span>
+      <RestartAppButton disabled={busy} />
+    </div>}
+    {item.permissions.some(p => p.state === "unknown") && <p className="cx-muted cx-small" role="status">
+      {t("暂时无法确认权限，正在重新检测…", "Could not verify permissions. Checking again…")}
+    </p>}
+    {denied.length > 0 && <>
+      <div className="cx-perm-list">
+        {denied.map(({ id }) => <div className="cx-perm-row missing" key={id}>
           <div className="cx-grow">
-            <strong>{permissionName(permission.id, t)}</strong>
-            <small>{permissionDetail(permission.id, t)}</small>
+            <strong>{permissionName(id, t)}</strong>
+            <small>{permissionDetail(id, t)}</small>
           </div>
-          <Pill tone={permissionTone[permission.state]} icon={permission.state === "granted" ? Check : undefined}>{permissionState(permission.state, t)}</Pill>
-          {isMissing && (canRequest || canOpenSettings) && (
-            <button
-              className="cx-btn small primary"
-              disabled={busy}
-              onClick={() => void (canRequest ? onRequest(permission.id) : onOpenSettings(permission.id))}
-            >
+          {(can("request_permissions") || can("open_settings")) &&
+            <button className="cx-btn small primary" disabled={busy}
+              onClick={() => void act(can("request_permissions") ? "request_permissions" : "open_settings", { permission: id })}>
               <ExternalLink size={13} aria-hidden="true" />{t("去开启", "Enable")}
-            </button>
-          )}
-        </div>;
-      })}
-    </div>
-    {missing.length > 0 && <>
-      {!compact && <ol className="cx-perm-guide">
-        {isCraniboxApp ? <>
-          <li>{t("点击上方「去开启」，在 macOS「系统设置 → 隐私与安全性」中打开 Cranibox 开关（如列表里没有，点左下角「+」从「应用程序」选择 Cranibox）。", "Click Enable above and turn on Cranibox in System Settings → Privacy & Security (if not listed, click + and choose Cranibox from Applications).")}</li>
-          <li>{t("如果之前重装/升级过版本，开关看起来是开的但仍显示未授权，请点下方「重置授权记录」清除旧签名缓存后再开启。", "If switches look enabled after reinstalling or upgrading but still show Not granted, click Reset permission records to clear the stale signature entry, then grant again.")}</li>
-          <li>{t("「辅助功能」开启后立即生效；「屏幕录制」开启后请点下方「重启 Cranibox」使其生效（仅关闭窗口不会退出应用）。", "Accessibility applies immediately; after enabling Screen Recording, click Restart Cranibox below (closing the window keeps it running in the menu bar).")}</li>
-        </> : <>
-          <li>{t("在 macOS 系统设置中为 CuaDriver 打开「屏幕录制」和「辅助功能」。", "Enable Screen Recording and Accessibility for CuaDriver in macOS System Settings.")}</li>
-          <li>{t("完成后停止并重新启动驱动，再点击「重新检测」。", "Then stop and start the driver and click Check again.")}</li>
-        </>}
-      </ol>}
-      <div className="cx-actions">
-        {canRequest && missing.length > 1 && (
-          <button className="cx-btn small primary" disabled={busy} onClick={() => void onRequest()}>
-            <ShieldCheck size={14} aria-hidden="true" />{t("一键请求全部权限", "Request all")}
-          </button>
-        )}
-        {isCraniboxApp && screenMissing && (
-          <RestartAppButton disabled={busy} variant={missing.length === 1 ? "primary" : ""} label={t("重启 Cranibox 使权限生效", "Restart Cranibox to apply")} />
-        )}
-        {canReset && (
-          <button className="cx-btn small" disabled={busy} onClick={async () => {
-            if (await ask(t("清除 macOS 中 Cranibox 旧的「屏幕录制」和「辅助功能」授权记录，并重新拉起系统设置？其他应用的权限不受影响。", "Reset macOS Screen Recording and Accessibility records for Cranibox and reopen System Settings? Other apps are not affected."))) {
-              void onReset();
-            }
-          }}>
-            <RefreshCw size={14} aria-hidden="true" />{t("重置授权记录", "Reset permission records")}
-          </button>
-        )}
+            </button>}
+        </div>)}
       </div>
+      <p className="cx-muted cx-small">{app
+        ? t("在系统设置中打开 Cranibox 开关。如果列表中没有 Cranibox，点「+」从「应用程序」添加。", "Turn on Cranibox in System Settings. If Cranibox is not listed, click + and select it from Applications.")
+        : t("在系统设置中为 CuaDriver 开启所列权限。", "Enable the listed permissions for CuaDriver in System Settings.")}</p>
+      {can("reset_permissions") && <details className="cx-small">
+        <summary>{t("开关已打开但仍未生效？", "Already enabled but still blocked?")}</summary>
+        {denied.map(({ id }) => {
+          const name = permissionName(id, t);
+          return <button key={id} className="cx-btn small" disabled={busy} onClick={async () => {
+            if (await ask(t(`仅清除 Cranibox 的「${name}」记录并重新申请？`, `Reset only Cranibox’s ${name} record and request it again?`))) {
+              await act("reset_permissions", { permission: id });
+            }
+          }}>{t(`重置${name}`, `Reset ${name}`)}</button>;
+        })}
+      </details>}
     </>}
   </>;
 }
@@ -146,25 +150,11 @@ export function Capabilities() {
   const { t, api } = useApp();
   const [data, setData] = useState<CapabilityList | null>(null), [state, setState] = useState<"loading" | "ready" | "unsupported" | "error">("loading");
   const [error, setError] = useState(""), [pending, setPending] = useState(""), [plan, setPlan] = useState<{ id: string; plan: InstallPlan } | null>(null);
-  const load = useCallback(async () => {
+  const read = useCallback(async () => {
     try { setData(await api.call<CapabilityList>("GET", "/capabilities")); setState("ready"); setError(""); }
     catch (problem) { if (notAvailable(problem)) setState("unsupported"); else { setError(problem instanceof Error ? problem.message : String(problem)); setState(current => current === "ready" ? current : "error"); } }
   }, [api]);
-  useEffect(() => { void load(); }, [load]);
-
-  // Refresh immediately when returning from macOS System Settings, and poll while permissions are missing.
-  const hasMissingPerms = Boolean(data?.items.some(item => item.permissions.some(p => p.state === "denied" || p.state === "unknown")));
-  useEffect(() => {
-    const onFocus = () => { if (!document.hidden) void load(); };
-    window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onFocus);
-    const timer = hasMissingPerms ? setInterval(() => { if (!document.hidden) void load(); }, 2500) : null;
-    return () => {
-      window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onFocus);
-      if (timer) clearInterval(timer);
-    };
-  }, [load, hasMissingPerms]);
+  const load = usePermissionRefresh(read, !!data?.items.some(i => i.provider.installed && i.permissions.some(pendingPermission)));
 
   async function act(item: Capability, action: CapabilityAction, body?: unknown) {
     setPending(item.id + ":" + action); setError("");
@@ -183,7 +173,13 @@ export function Capabilities() {
     actions={<><Link className="cx-btn" to="/desktop">{t("桌面共享设置", "Desktop sharing settings")}</Link><Link className="cx-btn" to="/nodes">{t("网络", "Network")}</Link></>}>
     {t("更新 Cranibox 后，可以在这里统一安装、授权和共享终端、桌面、Computer Use 与浏览器。在此之前，请使用以下页面。", "After updating Cranibox you can install, authorize and share terminal, desktop, Computer Use and browser here. Until then, use these pages.")}</Empty>;
   if (state === "error" && !data) return <Alert action={<button className="cx-btn small" onClick={() => void load()}>{t("重试", "Retry")}</button>}>{error}</Alert>;
+  const mac = macProvider(data);
   const items = [...(data?.items || [])].sort((a, b) => (order.indexOf(a.id) + 1 || 99) - (order.indexOf(b.id) + 1 || 99));
+  function checklistFor(item: Capability) {
+    if (mac?.id === item.id) return mac;
+    if (mac?.provider.kind === "tailremote" && item.provider.kind === "cua-embedded") return undefined;
+    return item;
+  }
   return <>
     <Card label={t("访问", "Access")}><h2>{t("谁可以使用这台设备", "Who may use this device")}</h2><p className="cx-muted cx-small">{t("每台设备一个级别；点设备名可以逐项设置。", "One level per device; open a device to set items one by one.")}</p><AccessLevels /></Card>
     <h2 className="cx-section-title">{t("这台设备能提供什么", "What this device can provide")}</h2>
@@ -191,13 +187,8 @@ export function Capabilities() {
       <p className="cx-muted">{t("运行环境：", "Platform: ")}<strong>{platformName(data?.platform || "")}</strong>{t("。一项能力要被其他设备用到，需要两件事：在下面共享它，并在上面给那台设备相应的访问级别。", ". For another device to use a capability, two things are needed: share it below, and give that device an access level above.")}</p>
       <button className="cx-btn" onClick={() => void load()}><RefreshCw size={15} aria-hidden="true" />{t("重新检测", "Check again")}</button>
     </div>
-    {data?.platform === "macos" && hasMissingPerms && (
-      <Alert tone="warn" action={<RestartAppButton variant="primary" />}>
-        {t("检测到这台 Mac 缺少系统权限（屏幕录制或辅助功能）。请在下方「远程桌面」卡片中点击「去开启」，完成授权后重启 Cranibox。", "This Mac is missing system permissions (Screen Recording or Accessibility). Click Enable in the Remote desktop card below, then restart Cranibox.")}
-      </Alert>
-    )}
     {error && <Alert>{error}</Alert>}
-    <div className="cx-grid two">{items.map(item => <CapabilityCard key={item.id} item={item} pending={pending} act={act} />)}</div>
+    <div className="cx-grid two">{items.map(item => <CapabilityCard key={item.id} item={item} checklist={checklistFor(item)} pending={pending} act={act} />)}</div>
     {plan && <InstallPlanSheet plan={plan.plan} busy={!!pending} t={t} onClose={() => setPlan(null)}
       onRun={() => { const item = data?.items.find(entry => entry.id === plan.id); if (item) void act(item, "install", { plan_id: plan.plan.plan_id }); }} />}
   </>;
@@ -215,18 +206,19 @@ export function InstallPlanSheet({ plan, busy, t, onClose, onRun }: { plan: Inst
   </Sheet>;
 }
 
-function CapabilityCard({ item, pending, act }: { item: Capability; pending: string; act: (item: Capability, action: CapabilityAction, body?: unknown) => Promise<void> }) {
+function CapabilityCard({ item, checklist, pending, act }: { item: Capability; checklist?: Capability; pending: string; act: (item: Capability, action: CapabilityAction, body?: unknown) => Promise<void> }) {
   const { t } = useApp();
   const [title, detail] = describe(item.id, t), Icon = capabilityIcons[item.id] || ShieldCheck;
   const busy = pending.startsWith(item.id + ":"), has = (action: CapabilityAction) => item.actions.includes(action);
-  const missing = item.permissions.filter(permission => permission.state === "denied" || permission.state === "unknown");
+  const missing = item.permissions.filter(pendingPermission);
   const ready = item.provider.installed && item.provider.running && !missing.length;
-  const isCraniboxApp = item.provider.kind === "tailremote" || item.provider.kind === "cua-embedded";
+  const status = missing.some(p => p.state === "denied") ? t("需要授权", "Needs permission")
+    : missing.some(p => p.state === "restart_required") ? t("待重启", "Restart required") : t("待检测", "Checking");
   return <Card className="cx-cap-card" label={title}>
     <div className="cx-card-head"><span className={"cx-card-icon " + (ready ? "" : "muted")}><Icon size={20} aria-hidden="true" /></span>
       <div className="cx-grow"><h3>{title}</h3><p className="cx-muted cx-small">{detail}</p></div>
       <Pill tone={ready ? (item.sharing.enabled ? "good" : "accent") : "warn"} icon={missing.length > 0 ? ShieldAlert : undefined}>
-        {ready ? (item.sharing.enabled ? t("已共享", "Shared") : t("就绪", "Ready")) : !item.provider.installed ? t("未安装", "Not installed") : missing.length > 0 ? t("需要授权", "Needs permission") : t("未运行", "Not running")}
+        {ready ? (item.sharing.enabled ? t("已共享", "Shared") : t("就绪", "Ready")) : !item.provider.installed ? t("未安装", "Not installed") : missing.length > 0 ? status : t("未运行", "Not running")}
       </Pill></div>
     <div className="cx-cap-section"><h4>{t("提供者", "Provider")}</h4>
       <div className="cx-between"><div><strong>{providerName(item.provider.kind, t)}</strong>{item.provider.version && <span className="cx-muted cx-small"> · {item.provider.version}</span>}
@@ -241,22 +233,9 @@ function CapabilityCard({ item, pending, act }: { item: Capability; pending: str
         {has("refresh") && <button className="cx-btn small ghost" disabled={busy} onClick={() => void act(item, "refresh")}><RefreshCw size={14} aria-hidden="true" />{t("刷新", "Refresh")}</button>}
       </div></div>
     {item.id === "browser" && item.sharing.mode === "profile" && <p className="cx-muted cx-small">{t("Agent 使用你正在用的 Chrome；每次连接 Chrome 会弹窗请你允许。", "Agents use the Chrome you are signed in to; Chrome asks you to allow each connection.")}</p>}
-    {item.permissions.length > 0 && <div className="cx-cap-section">
-      <div className="cx-between">
-        <h4>{t("系统权限", "System permissions")}</h4>
-        {missing.length === 0 && <Pill tone="good" icon={Check}>{t("全部就绪", "All granted")}</Pill>}
-      </div>
-      <MacPermissionsChecklist
-        permissions={item.permissions}
-        busy={busy}
-        isCraniboxApp={isCraniboxApp}
-        canRequest={has("request_permissions")}
-        canOpenSettings={has("open_settings")}
-        canReset={has("reset_permissions")}
-        onRequest={permission => act(item, "request_permissions", permission ? { permission } : {})}
-        onOpenSettings={permission => act(item, "open_settings", permission ? { permission } : {})}
-        onReset={() => act(item, "reset_permissions")}
-      />
+    {checklist?.permissions.some(pendingPermission) && <div className="cx-cap-section">
+      <h4>{t("系统权限", "System permissions")}</h4>
+      <MacPermissionsChecklist item={checklist} busy={busy} act={(action, body) => act(item, action, body)} />
     </div>}
     <div className="cx-cap-section"><h4>{t("共享", "Sharing")}</h4>
       <Switch label={t("共享这项能力", "Share this capability")} detail={item.sharing.enabled && item.sharing.address ? <span className="cx-mono">{item.sharing.address}</span> : undefined}

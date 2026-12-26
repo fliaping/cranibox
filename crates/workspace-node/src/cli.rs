@@ -32,6 +32,12 @@ pub async fn run_program(mut args: Vec<String>, version: &str) -> anyhow::Result
 }
 
 pub async fn run_from(args: Vec<String>) -> anyhow::Result<()> {
+    #[cfg(target_os = "macos")]
+    if args.len() == 2 && args[1] == "--probe-macos-permissions" {
+        let grants = agent_workspace_runtime::peers::computer::cua::embedded::current_permissions();
+        println!("{}", serde_json::to_string(&grants)?);
+        return Ok(());
+    }
     // `serve --daemon`, `serve status` and `serve stop` (normally handled before this,
     // so that a managed runtime is not started in the foreground).
     if let Some(code) = crate::daemon::intercept(&args) {

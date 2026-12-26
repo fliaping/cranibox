@@ -290,9 +290,10 @@ impl Service {
     }
     pub async fn list(&self, host: &dyn Host) -> Result<Capabilities, AppError> {
         let config = Config::read(host.config_path()).map_err(unavailable)?;
+        let grants = fresh_grants().await;
         let (desktop, computer, browser) = tokio::join!(
-            self.desktop(host, &config),
-            self.computer(&config),
+            self.desktop(host, &config, grants),
+            self.computer(&config, grants),
             self.browser(host, &config)
         );
         Ok(Capabilities {
@@ -304,8 +305,8 @@ impl Service {
         let config = Config::read(host.config_path()).map_err(unavailable)?;
         Ok(match id {
             CapabilityId::Terminal => terminal(&config),
-            CapabilityId::Desktop => self.desktop(host, &config).await,
-            CapabilityId::Computer => self.computer(&config).await,
+            CapabilityId::Desktop => self.desktop(host, &config, fresh_grants().await).await,
+            CapabilityId::Computer => self.computer(&config, fresh_grants().await).await,
             CapabilityId::Browser => self.browser(host, &config).await,
         })
     }
@@ -435,7 +436,9 @@ impl Service {
                             tokio::time::sleep(Duration::from_millis(1500)).await;
                             match self.detected_desktop(host).await {
                                 Some(desktop) => desktop,
-                                None => return Err(conflict(self.desktop_probe_report(host).await)),
+                                None => {
+                                    return Err(conflict(self.desktop_probe_report(host).await));
+                                }
                             }
                         }
                     };
@@ -558,13 +561,17 @@ impl Service {
         let desktop = services
             .iter()
             .find(|d| d.protocol == DesktopProtocol::Tailremote)
-            .or_else(|| services.iter().find(|d| d.protocol == DesktopProtocol::Selkies))
+            .or_else(|| {
+                services
+                    .iter()
+                    .find(|d| d.protocol == DesktopProtocol::Selkies)
+            })
             .or(services.first())
             .cloned()?;
         *self.desktop_seen.lock().unwrap() = Some((Instant::now(), desktop.clone()));
         Some(desktop)
     }
-    async fn desktop(&self, host: &dyn Host, config: &Config) -> CapabilityItem {
+    async fn desktop(&self, host: &dyn Host, config: &Config, grants: Grants) -> CapabilityItem {
         use CapabilityAction::*;
         let shared = config.desktop.as_ref();
         let sharing = CapabilitySharing {
@@ -584,13 +591,12 @@ impl Service {
             self.detected_desktop(host).await
         };
         let installed = status["installed"] == true || external.is_some();
-        let permissions = if provider == desktop_service::Provider::Tailremote
-            && cfg!(target_os = "macos")
-        {
-            macos_permissions(cua::embedded::current_permissions())
-        } else {
-            vec![]
-        };
+        let permissions =
+            if provider == desktop_service::Provider::Tailremote && cfg!(target_os = "macos") {
+                macos_permissions(grants, cua::embedded::current_permissions())
+            } else {
+                vec![]
+            };
         let screen_denied = permissions
             .iter()
             .any(|p| p.id == PermissionId::ScreenRecording && p.state == PermissionState::Denied);
@@ -621,9 +627,9 @@ impl Service {
         }
         actions.push(Refresh);
         let perm_error = if screen_denied && accessibility_denied {
-            Some("Grant Screen Recording and Accessibility to Cranibox in System Settings, then restart Cranibox to apply the permissions.".into())
+            Some("Enable the missing Cranibox permissions in System Settings.".into())
         } else if screen_denied {
-            Some("Grant Screen Recording to Cranibox in System Settings, then restart Cranibox to apply the permission.".into())
+            Some("Enable Screen Recording for Cranibox in System Settings.".into())
         } else if accessibility_denied {
             Some("Grant Accessibility to Cranibox in System Settings to allow remote mouse and keyboard control.".into())
         } else {
@@ -652,20 +658,20 @@ impl Service {
                                 "Embedded native TailRemote desktop engine (ready to start)".into()
                             })
                         } else {
-                            Some("Connect to an existing local Selkies server on 127.0.0.1:8082.".into())
+                            Some(
+                                "Connect to an existing local Selkies server on 127.0.0.1:8082."
+                                    .into(),
+                            )
                         }
                     }),
             },
             permissions,
             sharing,
             actions,
-            error: status["error"]
-                .as_str()
-                .map(str::to_owned)
-                .or(perm_error),
+            error: status["error"].as_str().map(str::to_owned).or(perm_error),
         }
     }
-    async fn computer(&self, config: &Config) -> CapabilityItem {
+    async fn computer(&self, config: &Config, grants: Grants) -> CapabilityItem {
         use CapabilityAction::*;
         let mut setup = self.setup.lock().await;
         setup.reconcile().await;
@@ -717,22 +723,12 @@ impl Service {
             None => (None, false, None),
         };
         let permissions = if cfg!(target_os = "macos") {
-            let state = |granted: Option<bool>| match granted {
-                Some(true) => PermissionState::Granted,
-                Some(false) => PermissionState::Denied,
-                None => PermissionState::Unknown,
-            };
-            let (screen, accessibility) = permissions.unwrap_or((None, None));
-            vec![
-                CapabilityPermission {
-                    id: PermissionId::ScreenRecording,
-                    state: state(screen),
-                },
-                CapabilityPermission {
-                    id: PermissionId::Accessibility,
-                    state: state(accessibility),
-                },
-            ]
+            let running_grants = permissions.unwrap_or((None, None));
+            if cua::embedded::active() {
+                macos_permissions(grants, running_grants)
+            } else {
+                macos_permissions(running_grants, running_grants)
+            }
         } else {
             not_required()
         };
@@ -782,7 +778,7 @@ impl Service {
             actions,
             error: if missing {
                 Some(if cua::embedded::active() {
-                    "Grant Screen Recording and Accessibility to Cranibox in System Settings, then restart Cranibox to apply the permissions.".into()
+                    "Enable the missing Cranibox permissions in System Settings.".into()
                 } else {
                     "Grant Screen Recording and Accessibility to CuaDriver in System Settings, then reopen CuaDriver.".into()
                 })
@@ -957,24 +953,70 @@ fn terminal(config: &Config) -> CapabilityItem {
         error: None,
     }
 }
-fn macos_permissions(grants: (Option<bool>, Option<bool>)) -> Vec<CapabilityPermission> {
-    let state = |granted: Option<bool>| match granted {
-        Some(true) => PermissionState::Granted,
-        Some(false) => PermissionState::Denied,
-        None => PermissionState::Unknown,
+type Grants = (Option<bool>, Option<bool>);
+
+/// Probe in the app's responsibility chain without requesting either permission.
+/// A long-lived capture process may still see its pre-grant preflight result.
+async fn fresh_grants() -> Grants {
+    if !cfg!(target_os = "macos") {
+        return (None, None);
+    }
+    if !cua::embedded::active() {
+        return cua::embedded::current_permissions();
+    }
+    let probe = async {
+        let output = Command::new(std::env::current_exe().ok()?)
+            .arg("--probe-macos-permissions")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .output()
+            .await
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        serde_json::from_slice::<Grants>(&output.stdout).ok()
     };
-    let (screen, accessibility) = grants;
+    tokio::time::timeout(Duration::from_secs(2), probe)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or((None, None))
+}
+
+fn macos_permissions(fresh: Grants, running: Grants) -> Vec<CapabilityPermission> {
+    let state = |grant, current| match (grant, current) {
+        (Some(true), Some(false)) => PermissionState::RestartRequired,
+        (Some(true), _) => PermissionState::Granted,
+        (Some(false), _) => PermissionState::Denied,
+        (None, _) => PermissionState::Unknown,
+    };
     vec![
         CapabilityPermission {
             id: PermissionId::ScreenRecording,
-            state: state(screen),
+            state: state(fresh.0, running.0),
         },
         CapabilityPermission {
             id: PermissionId::Accessibility,
-            state: state(accessibility),
+            state: state(fresh.1, running.1),
         },
     ]
 }
+
+/// Only a confirmed denial should trigger a system prompt, even for a stale UI.
+fn missing_permission(grants: Grants, which: Option<&str>) -> Option<Option<&'static str>> {
+    match (
+        grants.0 == Some(false) && which.is_none_or(|p| p == "screen_recording"),
+        grants.1 == Some(false) && which.is_none_or(|p| p == "accessibility"),
+    ) {
+        (true, true) => Some(None),
+        (true, false) => Some(Some("screen_recording")),
+        (false, true) => Some(Some("accessibility")),
+        (false, false) => None,
+    }
+}
+
 fn privacy_settings_url(which: Option<&str>) -> &'static str {
     match which {
         Some("accessibility") => PRIVACY_ACCESSIBILITY,
@@ -1003,6 +1045,15 @@ fn not_required() -> Vec<CapabilityPermission> {
 /// prompt or after a reinstall), also open the matching System Settings pane so
 /// clicking "Grant access" always gives immediate visual feedback.
 async fn request_permissions(driver: Option<&Path>, which: Option<&str>) -> Result<()> {
+    let embedded = cua::embedded::active();
+    let which = if embedded {
+        let Some(missing) = missing_permission(fresh_grants().await, which) else {
+            return Ok(());
+        };
+        missing
+    } else {
+        which
+    };
     let mut asked_via_shell = false;
     if cfg!(target_os = "macos")
         && let Some(shell) = crate::web::http_shell::HttpShell::from_env()?
@@ -1014,21 +1065,15 @@ async fn request_permissions(driver: Option<&Path>, which: Option<&str>) -> Resu
         asked_via_shell = true;
     }
     if !asked_via_shell {
-        if let Some(driver) = driver {
+        if let Some(driver) = driver.filter(|_| !embedded) {
             cua::request_permissions(driver).await?;
         } else {
             cua::embedded::request_permission(which);
         }
     }
     if cfg!(target_os = "macos") {
-        let (screen, accessibility) = cua::embedded::current_permissions();
-        let still_missing = match which {
-            Some("screen_recording") => screen != Some(true),
-            Some("accessibility") => accessibility != Some(true),
-            _ => screen != Some(true) || accessibility != Some(true),
-        };
-        if still_missing {
-            let _ = open(privacy_settings_url(which)).await;
+        if let Some(missing) = missing_permission(fresh_grants().await, which) {
+            let _ = open(privacy_settings_url(missing)).await;
         }
     }
     Ok(())
@@ -1039,6 +1084,9 @@ async fn reset_permissions(which: Option<&str>) -> Result<()> {
         cua::embedded::active(),
         "Only the Cranibox app on macOS can reset its permissions."
     );
+    let Some(which) = missing_permission(fresh_grants().await, which) else {
+        return Ok(());
+    };
     let services: &[&str] = match which {
         Some("screen_recording") => &["ScreenCapture"],
         Some("accessibility") => &["Accessibility"],
@@ -1111,8 +1159,10 @@ mod tests {
         async fn desktop(&self, command: desktop_service::Command) -> Result<Value> {
             Ok(match command {
                 desktop_service::Command::Discover {} => json!({"services":[]}),
-                _ => json!({"provider":"tailremote","installed":true,"running":false,"enabled":false,
-                    "supported":true,"error":null}),
+                _ => {
+                    json!({"provider":"tailremote","installed":true,"running":false,"enabled":false,
+                    "supported":true,"error":null})
+                }
             })
         }
         async fn browser(&self, command: manager::Command) -> Result<Value> {
@@ -1121,6 +1171,31 @@ mod tests {
         async fn peers(&self, command: peers::Command) -> Result<Value> {
             peers::Store::new(self.path.clone()).manage(command).await
         }
+    }
+
+    #[test]
+    fn only_denied_grants_are_requested() {
+        let grants = (Some(true), Some(false));
+        let states = macos_permissions(grants, (Some(false), Some(true)));
+        assert_eq!(states[0].state, PermissionState::RestartRequired);
+        assert_eq!(states[1].state, PermissionState::Denied);
+        assert_eq!(
+            missing_permission(grants, None),
+            Some(Some("accessibility"))
+        );
+        assert_eq!(missing_permission(grants, Some("screen_recording")), None);
+        assert_eq!(missing_permission((None, Some(true)), None), None);
+        assert_eq!(
+            missing_permission((Some(false), Some(false)), None),
+            Some(None)
+        );
+        let states = macos_permissions((None, Some(true)), grants);
+        assert_eq!(states[0].state, PermissionState::Unknown);
+        assert_eq!(states[1].state, PermissionState::RestartRequired);
+        assert_eq!(
+            macos_permissions(grants, grants)[0].state,
+            PermissionState::Granted
+        );
     }
 
     #[tokio::test]
