@@ -100,7 +100,7 @@ export function localizeMessage(text: string | null | undefined, t: Translate) {
 /** What provides a capability, in words rather than internal identifiers. */
 export function providerName(kind: string, t: Translate) {
   return ({
-    pty: t("内置终端", "Built-in terminal"), screen_sharing: t("macOS 屏幕共享", "macOS Screen Sharing"), x11vnc: "x11vnc", wayvnc: "wayvnc", vnc: "VNC", selkies: "Selkies",
+    pty: t("内置终端", "Built-in terminal"), tailremote: t("内置 TailRemote（WebRTC）", "Embedded TailRemote (WebRTC)"), selkies: "Selkies",
     cua: "cua-driver", "cua-embedded": t("内置 Computer Use（cua-driver）", "Built-in Computer Use (cua-driver)"), "cua-driver": "cua-driver", http: t("桌面桥接", "Desktop bridge"),
     chrome: "Google Chrome", chromium: "Chromium", edge: "Microsoft Edge", brave: "Brave", profile: t("你的 Chrome", "Your Chrome"),
   } as Record<string, string>)[kind] || kind;

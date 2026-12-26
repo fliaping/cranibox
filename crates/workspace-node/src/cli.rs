@@ -116,13 +116,6 @@ pub async fn run_from(args: Vec<String>) -> anyhow::Result<()> {
         Some(agent::Command::AppMcp { data, service }) => {
             return crate::app_mcp::run(peer_path, data, &service).await;
         }
-        Some(agent::Command::Space { command }) => {
-            let result = crate::spaces::Store::new(peer_path)
-                .manage(command, false)
-                .await?;
-            agent_workspace_runtime::client::print(result);
-            return Ok(());
-        }
         Some(agent::Command::Peer {
             command:
                 crate::peer::Command::Messages {
@@ -150,7 +143,7 @@ pub async fn run_from(args: Vec<String>) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{peer, spaces};
+    use crate::peer;
 
     #[test]
     fn completions_are_nonempty_for_each_shell() {
@@ -186,23 +179,7 @@ mod tests {
     }
 
     #[test]
-    fn space_job_and_peer_arguments_keep_their_own_ids() {
-        let id = uuid::Uuid::new_v4();
-        for operation in ["stop", "resume", "remove", "credentials"] {
-            let args =
-                Args::try_parse_from(["cranibox", "space", operation, &id.to_string()]).unwrap();
-            let parsed = match args.command.unwrap() {
-                agent::Command::Space {
-                    command:
-                        spaces::Command::Stop { id }
-                        | spaces::Command::Resume { id, .. }
-                        | spaces::Command::Remove { id }
-                        | spaces::Command::Credentials { id },
-                } => id,
-                other => panic!("unexpected command: {other:?}"),
-            };
-            assert_eq!(parsed, id);
-        }
+    fn job_and_peer_arguments_keep_their_own_ids() {
         for operation in ["job", "cancel"] {
             let args = Args::try_parse_from(["cranibox", operation, "job-123"]).unwrap();
             let parsed = match args.command.unwrap() {

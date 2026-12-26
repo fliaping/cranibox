@@ -253,26 +253,6 @@ impl Recorder {
         }
     }
 }
-/// Space ids are opaque to the person reading the log; show the name next to it.
-fn space_name(app: &App, operation: &mut Operation) {
-    if !operation.kind.starts_with("spaces.") || operation.summary.is_empty() {
-        return;
-    }
-    if let Ok(catalog) = crate::spaces::Store::new(app.path.clone()).shared_catalog(&app.node)
-        && let Some(space) = catalog
-            .spaces
-            .iter()
-            .find(|s| s.id.to_string() == operation.summary)
-    {
-        let name: String = space
-            .name
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(80)
-            .collect();
-        operation.summary = format!("{name} ({})", operation.summary);
-    }
-}
 pub(super) async fn enforce(State(app): State<App>, request: Request, next: Next) -> Response {
     let Some(caller) = request.extensions().get::<Caller>().cloned() else {
         return StatusCode::UNAUTHORIZED.into_response();
@@ -453,23 +433,12 @@ async fn guarded(
         url::form_urlencoded::parse(parts.uri.query().unwrap_or_default().as_bytes())
             .into_owned()
             .collect();
-    recorder.operation = crate::access::operations::describe(&method, &route_name, &query, &value)
-        .map(|mut o| {
-            space_name(&app, &mut o);
-            o
-        });
+    recorder.operation = crate::access::operations::describe(&method, &route_name, &query, &value);
     recorder.detail = crate::access::operations::detail(
         recorder.operation.as_ref().map_or("", |o| o.kind.as_str()),
         &query,
         &value,
     );
-    if recorder
-        .operation
-        .as_ref()
-        .is_some_and(|o| o.kind.starts_with("spaces.") && !o.summary.is_empty())
-    {
-        recorder.detail.space = recorder.operation.as_ref().map(|o| o.summary.clone());
-    }
     if recorder
         .operation
         .as_ref()
@@ -569,6 +538,7 @@ async fn guarded(
     // Streaming handlers transfer the guard to their actual transport/job/lease.
     let held = path.ends_with("/ws")
         || path.ends_with("/desktop/page")
+        || path.ends_with("/desktop/udp")
         || path.ends_with("/llm/stream")
         || path.ends_with("/exec")
         || lease_key.is_some()

@@ -756,7 +756,6 @@ mod access_policy {
             ("POST", "browser"),
             ("GET", "browser/ws"),
             ("GET", "activity"),
-            ("GET", "spaces"),
             ("POST", "update"),
             ("POST", "update/rollback"),
             ("GET", "update/job-id"),

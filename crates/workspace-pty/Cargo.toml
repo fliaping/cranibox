@@ -5,10 +5,6 @@ edition = "2024"
 license = "Apache-2.0"
 rust-version = "1.89"
 
-[features]
-default = ["herdr"]
-herdr = []
-
 [dependencies]
 anyhow = "1"
 portable-pty = "0.9"

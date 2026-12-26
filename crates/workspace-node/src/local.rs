@@ -217,14 +217,6 @@ impl LocalNode {
     pub async fn manage_network(&self, command: crate::network::Command) -> Result<Value> {
         self.network.manage(command).await
     }
-    /// Used only by the narrowly scoped invitation endpoint, without a browser session.
-    pub async fn redeem_network_invitation(
-        &self,
-        token: String,
-        recovery: Option<String>,
-    ) -> Result<Value> {
-        self.network.redeem(token, recovery).await
-    }
     pub async fn projects(&self, mut command: Command) -> Result<Value> {
         if let Command::Register { node, .. } = &mut command
             && node.is_none()

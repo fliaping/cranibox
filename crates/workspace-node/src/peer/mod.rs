@@ -7,7 +7,7 @@ pub(crate) mod secure_ws;
 mod server;
 pub mod transport_iroh;
 pub(crate) use server::start_with_catalog;
-pub(crate) use server::{NetworkEndpoint, NetworkListener};
+pub(crate) use server::NetworkEndpoint;
 pub use server::{Running, start};
 
 use agent_workspace_pty::engine::Engine;
@@ -167,7 +167,7 @@ pub enum Command {
     Desktop {
         #[arg(long)]
         address: Option<SocketAddr>,
-        #[arg(long, default_value = "vnc", value_parser = ["vnc", "selkies"])]
+        #[arg(long, default_value = "tailremote", value_parser = ["tailremote", "selkies"])]
         protocol: String,
     },
     /// Share an existing local desktop bridge. Omit --address to disable Computer Use.
@@ -384,8 +384,6 @@ pub enum Action {
     BrowserMcp,
     /// Print an ephemeral loopback CDP WebSocket URL; keep running until Ctrl+C.
     BrowserProxy,
-    /// Read the target's explicitly shared virtual-space directory.
-    Spaces,
     Exec {
         #[arg(long)]
         cwd: Option<String>,
@@ -798,7 +796,7 @@ pub async fn run(path: PathBuf, command: Command) -> Result<()> {
                         protocol: if protocol == "selkies" {
                             agent_workspace_runtime::peers::config::DesktopProtocol::Selkies
                         } else {
-                            agent_workspace_runtime::peers::config::DesktopProtocol::Vnc
+                            agent_workspace_runtime::peers::config::DesktopProtocol::Tailremote
                         },
                     });
                 config.desktop_epoch = config
@@ -1046,11 +1044,6 @@ async fn call(path: &Path, node: &str, action: Action) -> Result<()> {
             )
             .await?;
             return Ok(());
-        }
-        Action::Spaces => {
-            agent_workspace_runtime::peers::Store::new(path.into())
-                .space_catalog(node)
-                .await?
         }
         Action::Job { id } => api.get(&client::job_path(&id)?).await?,
         Action::Cancel { id } => {

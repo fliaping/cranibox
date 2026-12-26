@@ -28,35 +28,20 @@ pub async fn run(path: PathBuf, data: PathBuf, service: &str) -> Result<()> {
     }
 }
 
-/// This device's real desktop first, then the Agent's own computers: running
-/// virtual spaces this device manages (each provisioned with its desktop bridge).
+/// This device's real desktop target for Computer Use MCP.
 fn computer_targets(
-    path: &Path,
+    _path: &Path,
     node: &str,
 ) -> Vec<agent_workspace_runtime::peers::computer::Target> {
     use agent_workspace_runtime::peers::computer::Target;
-    let mut targets = vec![Target {
+    vec![Target {
         node: node.into(),
         label: format!(
             "this device's desktop ({})",
             crate::device_info::local().name
         ),
         virtual_space: false,
-    }];
-    if let Ok(catalog) = crate::spaces::Store::new(path.to_path_buf()).shared_catalog(node) {
-        targets.extend(
-            catalog
-                .spaces
-                .into_iter()
-                .filter(|s| s.phase == "running")
-                .map(|s| Target {
-                    node: s.node,
-                    label: format!("virtual space \"{}\"", s.name),
-                    virtual_space: true,
-                }),
-        );
-    }
-    targets
+    }]
 }
 
 async fn frame(input: &mut (impl AsyncBufRead + Unpin)) -> Result<Option<Vec<u8>>> {

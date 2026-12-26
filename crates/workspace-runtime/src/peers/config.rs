@@ -51,12 +51,12 @@ pub struct Permissions {
 #[serde(rename_all = "snake_case")]
 pub enum DesktopProtocol {
     #[default]
-    Vnc,
+    Tailremote,
     Selkies,
 }
 impl DesktopProtocol {
-    fn is_vnc(&self) -> bool {
-        *self == Self::Vnc
+    fn is_tailremote(&self) -> bool {
+        *self == Self::Tailremote
     }
 }
 /// The owner selects a local desktop server. Peer requests cannot choose a destination.
@@ -64,7 +64,7 @@ impl DesktopProtocol {
 #[serde(deny_unknown_fields)]
 pub struct Desktop {
     pub address: SocketAddr,
-    #[serde(default, skip_serializing_if = "DesktopProtocol::is_vnc")]
+    #[serde(default, skip_serializing_if = "DesktopProtocol::is_tailremote")]
     pub protocol: DesktopProtocol,
 }
 impl Desktop {
@@ -727,20 +727,20 @@ pub fn path_for(settings: &Path) -> PathBuf {
 mod tests {
     use super::*;
     #[test]
-    fn desktop_protocol_is_explicit_and_legacy_vnc_stays_compatible() {
-        let old = serde_json::json!({"address":"127.0.0.1:5900"});
-        let desktop: Desktop = serde_json::from_value(old.clone()).unwrap();
-        assert_eq!(desktop.protocol, DesktopProtocol::Vnc);
-        assert_eq!(serde_json::to_value(desktop).unwrap(), old);
+    fn desktop_protocol_defaults_to_tailremote_and_supports_selkies() {
+        let default = serde_json::json!({"address":"127.0.0.1:7443"});
+        let desktop: Desktop = serde_json::from_value(default.clone()).unwrap();
+        assert_eq!(desktop.protocol, DesktopProtocol::Tailremote);
+        assert_eq!(serde_json::to_value(desktop).unwrap(), default);
         let desktop: Desktop = serde_json::from_value(
-            serde_json::json!({"address":"127.0.0.1:8081","protocol":"selkies"}),
+            serde_json::json!({"address":"127.0.0.1:8082","protocol":"selkies"}),
         )
         .unwrap();
         assert_eq!(desktop.protocol, DesktopProtocol::Selkies);
         assert!(desktop.validate().is_ok());
         assert!(
             serde_json::from_value::<Desktop>(
-                serde_json::json!({"address":"127.0.0.1:8081","protocol":"http"})
+                serde_json::json!({"address":"127.0.0.1:8082","protocol":"http"})
             )
             .is_err()
         );

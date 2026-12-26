@@ -1,6 +1,6 @@
 import { AccessLog, AccessSurfaces } from "../access/Access";
 import { RemoteApprovals, useRemote } from "../access/Remote";
-import { Activity, Boxes, Container, FolderGit2, Globe, Inbox, Languages, Menu, Monitor, Moon, Plus, RefreshCw, Search, Settings as SettingsIcon, Sparkles, SquareTerminal, Sun, X, type LucideIcon } from "lucide-react";
+import { Activity, Boxes, FolderGit2, Globe, Inbox, Languages, Menu, Monitor, Moon, Plus, RefreshCw, Search, Settings as SettingsIcon, Sparkles, SquareTerminal, Sun, X, type LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Overlays } from "../overlays";
@@ -10,7 +10,6 @@ import { History } from "../pages/History";
 import { Messages } from "../pages/Messages";
 import { Performance } from "../pages/Performance";
 import { Projects } from "../pages/Projects";
-import { Spaces } from "../pages/Spaces";
 import { Tasks } from "../pages/Tasks";
 import { Onboarding as WorkspaceOnboarding } from "../pages/Onboarding";
 import { TerminalWindow, TerminalWindowToggle } from "../terminal/TerminalWindow";
@@ -32,7 +31,7 @@ import { useTerminalNode } from "./targets";
 import { Alert, DeviceIcon, Empty, Loading, PageHead, Sheet, StatusButton, SubTabs, Tabs, formatDeviceLabel, isThis, type TabItem, type Translate } from "./ui";
 import "./app.css";
 
-type SectionId = "devices" | "inbox" | "projects" | "spaces" | "models" | "settings";
+type SectionId = "devices" | "inbox" | "projects" | "models" | "settings";
 type Page = { path: string; section: SectionId; title: (t: Translate) => string; description?: (t: Translate) => string; element: ReactNode; heading?: boolean | "hidden"; workspace?: boolean };
 const workspacePaths = ["/overview", "/desktop", "/network", "/services", "/resources", "/browser", "/performance", "/diagnostics", "/history"];
 function pages(models: ReactNode): Page[] {
@@ -47,7 +46,6 @@ function pages(models: ReactNode): Page[] {
     { path: "/messages", section: "inbox", title: t => t("消息", "Messages"), heading: "hidden", element: <Messages /> },
     { path: "/app/access-log", section: "inbox", title: t => t("操作记录", "Operation log"), element: <AccessLog /> },
     { path: "/projects", section: "projects", title: t => t("项目与会话", "Projects & sessions"), element: <Projects /> },
-    { path: "/spaces", section: "spaces", title: t => t("虚拟空间", "Virtual spaces"), heading: "hidden", element: <Spaces /> },
     { path: "/app/models", section: "models", title: t => t("模型与 Agent", "Models & agents"), heading: true, description: t => t("连接订阅，为每个 Agent 选择模型。", "Connect subscriptions and choose a model for each agent."), element: models },
     { path: "/agents", section: "models", title: t => t("工作区 Agent", "Workspace agents"), element: <Agents />, workspace: true },
     { path: "/app/settings", section: "settings", title: t => t("通用", "General"), heading: true, description: t => t("更新、外观、语言与隐私。", "Updates, appearance, language and privacy."), element: <Settings /> },
@@ -71,7 +69,6 @@ const sections: { id: SectionId; to: string; icon: LucideIcon; label: (t: Transl
   { id: "devices", to: "/app/devices", icon: Monitor, label: t => t("设备", "Devices") },
   { id: "inbox", to: "/app/inbox", icon: Inbox, label: t => t("待办", "Inbox") },
   { id: "projects", to: "/projects", icon: FolderGit2, label: t => t("项目与会话", "Projects & sessions") },
-  { id: "spaces", to: "/spaces", icon: Container, label: t => t("虚拟空间", "Virtual spaces") },
   { id: "models", to: "/app/models", icon: Sparkles, label: t => t("Agent 与模型", "Agents & models") },
   { id: "settings", to: "/app/settings", icon: SettingsIcon, label: t => t("设置", "Settings") },
 ];

@@ -704,7 +704,6 @@ impl AppApi for Service {
                 });
             }
         }
-        let spaces = crate::spaces::Store::new(local.config_path().to_path_buf()).enrolled(&config);
         for (node, grant) in config.grants.clone() {
             if devices.iter().any(|d| d.node_id == node) {
                 continue;
@@ -763,22 +762,19 @@ impl AppApi for Service {
                 },
             });
         }
-        // Devices this one reaches only over a saved outgoing route: virtual spaces
-        // (enrolled by this device) and nodes joined with `peer connect` that hold no
-        // grant here. What they share is what they last reported to this device.
+        // Devices this one reaches only over a saved outgoing route: nodes joined
+        // with `peer connect` that hold no grant here.
         for node in config.routes.keys() {
             if devices.iter().any(|d| &d.node_id == node) {
                 continue;
             }
-            let space = spaces.iter().find(|space| &space.node == node);
             let remembered = known.get(node).cloned().unwrap_or_default();
             let live = match &iroh {
                 Some(iroh) => iroh.peer_path(node).await,
                 None => None,
             };
             // Online is what answers now; a remembered measurement only names the path.
-            let online = space.is_none_or(|space| space.phase == "ready")
-                && (self.reachable(node) || live.is_some());
+            let online = self.reachable(node) || live.is_some();
             let mut path = live;
             if path.as_ref().is_none_or(|p| p.kind == PathKind::Unknown)
                 && let Some(measured) = observed_paths.get(&local.id).and_then(|row| row.get(node))
@@ -792,10 +788,7 @@ impl AppApi for Service {
             };
             let offers = |key: &str| remembered.offers(key);
             devices.push(Device {
-                name: match space {
-                    Some(space) => remembered.alias.clone().unwrap_or(space.name.clone()),
-                    None => remembered.display(node),
-                },
+                name: remembered.display(node),
                 kind: remembered.kind(),
                 node_id: node.clone(),
                 online,
@@ -804,24 +797,18 @@ impl AppApi for Service {
                 rtt_ms: self.reach.lock().unwrap().get(node).and_then(|r| r.rtt_ms),
                 badges: vec![],
                 guest: false,
-                // Only this device can use it: a worker or space it controls, or a
-                // device someone else shared with it.
-                relation: match (space, remembered.relation) {
-                    (Some(_), _) => Relation::Controlled,
-                    (None, Some(relation)) => relation,
-                    (None, None) => Relation::Host,
-                },
+                relation: remembered.relation.unwrap_or(Relation::Host),
                 same_identity: false,
                 caps: DeviceCaps {
                     exec: offers("exec"),
                     terminals: offers("terminal"),
                     projects: offers("projects"),
-                    desktop: space.is_none() && offers("desktop"),
+                    desktop: offers("desktop"),
                     computer: offers("computer"),
-                    browser: space.is_none() && offers("browser"),
-                    messages: space.is_none() && offers("messages"),
-                    activity: space.is_none() && offers("activity"),
-                    spaces: space.is_none() && offers("spaces"),
+                    browser: offers("browser"),
+                    messages: offers("messages"),
+                    activity: offers("activity"),
+                    spaces: false,
                     ..Default::default()
                 },
                 os_version: remembered.os_version,

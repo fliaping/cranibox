@@ -74,11 +74,6 @@ pub fn local(peers: &Path) -> Vec<Edge> {
         roster.as_ref().is_some_and(|r| r.is_owner_node(node))
     };
     let known = super::known::load(peers);
-    let spaces: Vec<String> = crate::spaces::Store::new(peers.to_path_buf())
-        .enrolled(&config)
-        .into_iter()
-        .map(|space| space.node)
-        .collect();
     let mut nodes: Vec<&String> = config.grants.keys().chain(config.routes.keys()).collect();
     nodes.sort();
     nodes.dedup();
@@ -86,7 +81,7 @@ pub fn local(peers: &Path) -> Vec<Edge> {
         .into_iter()
         .filter(|node| **node != config.node_id && !owner(node))
         .filter_map(|node| {
-            let relation = of(&config, known.get(node), node, spaces.contains(node));
+            let relation = of(&config, known.get(node), node, false);
             (relation != Relation::Peer).then(|| Edge {
                 node: node.clone(),
                 name: clean(

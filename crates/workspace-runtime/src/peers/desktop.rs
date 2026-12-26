@@ -160,6 +160,44 @@ impl Stream {
             tokio::select! { result = io => result, result = guard => result }
         })
     }
+    /// Message-framed UDP datagram tunnel for embedded TailRemote WebRTC media/SCTP.
+    pub fn from_udp(
+        udp: tokio::net::UdpSocket,
+        permit: OwnedSemaphorePermit,
+        valid: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Self {
+        Self::spawn_with_capacity(256, move |mut incoming, outgoing| async move {
+            let _permit = permit;
+            let io = async {
+                let mut buffer = vec![0u8; MAX_CHUNK];
+                loop {
+                    tokio::select! {
+                        _ = outgoing.closed() => break,
+                        input = incoming.recv() => {
+                            let Some(input) = input else { break; };
+                            ensure!(valid(), "desktop sharing stopped or access revoked");
+                            let _ = udp.send(&input).await;
+                        }
+                        read = udp.recv(&mut buffer) => {
+                            let count = read?;
+                            if count == 0 { continue; }
+                            // Drop overflow packets rather than blocking TailRTC's pacer.
+                            let _ = outgoing.try_send(Event::Data(buffer[..count].to_vec()));
+                        }
+                    }
+                }
+                Ok(())
+            };
+            let guard = async {
+                let mut check = tokio::time::interval(Duration::from_millis(250));
+                loop {
+                    check.tick().await;
+                    ensure!(valid(), "desktop sharing stopped or access revoked");
+                }
+            };
+            tokio::select! { result = io => result, result = guard => result }
+        })
+    }
     pub async fn connect_request(
         request: Request<()>,
         cipher: Option<crate::peers::e2e::stream::Cipher>,

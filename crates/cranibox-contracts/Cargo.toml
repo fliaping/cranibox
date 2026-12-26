@@ -7,7 +7,7 @@ rust-version = "1.89"
 description = "Shared Phase 0 contracts (C1–C8) between Cranibox workstreams: types, traits, constants and fixtures only."
 
 [features]
-default = []
+default = ["mock"]
 # In-memory implementations for parallel development and UI mocks.
 mock = []
 

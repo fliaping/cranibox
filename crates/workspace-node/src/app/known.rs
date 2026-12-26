@@ -139,16 +139,6 @@ pub fn update(peers: &Path, node: &str, edit: impl FnOnce(&mut Known)) -> Result
     Ok(())
 }
 
-/// Drop a device that no longer exists (a permanently deleted space). Best effort.
-pub fn forget(peers: &Path, node: &str) {
-    let mut all = load(peers);
-    if all.remove(node).is_some()
-        && let Ok(bytes) = serde_json::to_vec_pretty(&all)
-    {
-        let _ = agent_workspace_runtime::config::write_private(&path(peers), &bytes, true);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -19,7 +19,6 @@ mod paths;
 pub mod project_sync;
 mod projects;
 pub mod roster;
-pub mod space_catalog;
 pub mod tasks;
 pub mod terminal;
 pub mod transport;
@@ -56,15 +55,6 @@ pub enum Command {
         command: executions::Command,
     },
     Identity,
-    SpaceCatalog {
-        node: String,
-    },
-    /// Stop or start a space on the device that manages it.
-    SpaceControl {
-        node: String,
-        id: uuid::Uuid,
-        action: space_catalog::Action,
-    },
     CopyRoot {
         path: Option<PathBuf>,
     },
@@ -456,10 +446,6 @@ impl Store {
             Command::ProjectSync { command } => {
                 let path = self.path.clone();
                 tokio::task::spawn_blocking(move || project_sync::manage(&path, command)).await?
-            }
-            Command::SpaceCatalog { node } => self.space_catalog(&node).await,
-            Command::SpaceControl { node, id, action } => {
-                self.space_control(&node, id, action).await
             }
             Command::Messages { command } => self.messages(command).await,
             Command::Tasks { command } => self.tasks(command).await,

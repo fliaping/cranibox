@@ -5,7 +5,7 @@ import type { Identity } from "../personal/api";
 import { request } from "../workspace";
 import { store, stored, useApp } from "./store";
 import { Alert, Card, isThis, PageHead, Pill, Switch } from "./ui";
-import { OtherNetworks, DirectRoutes } from "../pages/Nodes";
+import { DirectRoutes } from "../pages/Nodes";
 import { NetworkPaths } from "./NetworkPaths";
 import { RelaySettings, type HostedRelayStatus } from "./RelaySettings";
 
@@ -119,7 +119,6 @@ export function NetworkPage() {
       <Switch label={t("公共中继后备", "Public relay fallback")} detail={t("自己的中继不可用时，使用 n0 公共中继。", "Use the public n0 relays when your own are unavailable.")} checked={status.n0_fallback} disabled={busy} onChange={n0_fallback => void save({ n0_fallback })} />
     </section>}
     {status && <RelaySettings status={status.this_relay} onSaved={this_relay => setStatus(current => current && { ...current, this_relay })} />}
-    <Disclosure id="networks" title={t("其他网络（可选）", "Other networks (optional)")} detail={t("EasyTier、Tailscale", "EasyTier, Tailscale")}><OtherNetworks /></Disclosure>
     <Disclosure id="troubleshooting" title={t("排障", "Troubleshooting")} detail={t("直连路由、监听地址", "Direct routes, listener")}><DirectRoutes /></Disclosure>
   </div>;
 }

@@ -5,7 +5,7 @@ pub mod desktop;
 pub mod desktop_page;
 pub mod endpoint;
 pub mod http_shell;
-mod novnc_files;
+pub mod page_gateway;
 pub mod relay;
 pub mod standalone;
 pub mod terminal;
@@ -15,14 +15,11 @@ use anyhow::Result;
 use async_trait::async_trait;
 use axum::{
     Json,
-    body::to_bytes,
-    extract::Request,
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
-use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc};
 use tokio::sync::watch;
 
 /// Marks a 401 caused by this device's own lost page session, as opposed to one
@@ -89,7 +86,6 @@ impl Services {
             "/api/peers" => Some(128 * 1024),
             "/api/network" => Some(32768),
             "/api/desktop/service"
-            | "/api/spaces"
             | "/api/desktop/ticket"
             | "/api/desktop/cancel"
             | "/api/terminal/ticket"
@@ -113,14 +109,6 @@ impl Services {
                     Ok(local) => local.manage_desktop_service(command).await,
                     Err(error) => Err(error),
                 },
-                Err(error) => Err(error.into()),
-            },
-            "/api/spaces" => match serde_json::from_value(body) {
-                Ok(command) => {
-                    crate::spaces::Store::new(self.peers.clone())
-                        .manage(command, true)
-                        .await
-                }
                 Err(error) => Err(error.into()),
             },
             "/api/peers" => match serde_json::from_value(body) {
@@ -158,82 +146,6 @@ fn header(headers: &HeaderMap, key: &str) -> String {
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default()
         .into()
-}
-
-/// `POST /api/network/bootstrap`: authenticated only by a short-lived invitation, so it
-/// sits outside the browser session. All other network operations keep session checks.
-pub async fn bootstrap(services: &Services, request: Request) -> Response {
-    if request.method() != "POST" {
-        return error(StatusCode::METHOD_NOT_ALLOWED, "POST required");
-    }
-    if request.uri().query().is_some() {
-        return error(
-            StatusCode::BAD_REQUEST,
-            "Do not put invitation credentials in the URL",
-        );
-    }
-    let headers = request.headers();
-    if header(headers, "content-type") != "application/json" {
-        return error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "JSON required");
-    }
-    let authorization = header(headers, "authorization");
-    let Some(token) = authorization.strip_prefix("Bearer ").filter(|token| {
-        token.len() == 68
-            && token.starts_with("cbi_")
-            && token[4..].bytes().all(|c| c.is_ascii_hexdigit())
-    }) else {
-        return error(
-            StatusCode::UNAUTHORIZED,
-            "Invitation is invalid, expired or already used",
-        );
-    };
-    let token = token.to_owned();
-    let bytes = match tokio::time::timeout(
-        Duration::from_secs(5),
-        to_bytes(request.into_body(), 128),
-    )
-    .await
-    {
-        Ok(Ok(bytes)) => bytes,
-        Ok(Err(_)) => return error(StatusCode::PAYLOAD_TOO_LARGE, "Request too large"),
-        Err(_) => return error(StatusCode::REQUEST_TIMEOUT, "Request timed out"),
-    };
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Redemption {
-        recovery: Option<String>,
-    }
-    let redemption = match serde_json::from_slice::<Redemption>(&bytes) {
-        Ok(value)
-            if value.recovery.as_ref().is_none_or(|recovery| {
-                recovery.len() == 64 && recovery.bytes().all(|c| c.is_ascii_hexdigit())
-            }) =>
-        {
-            value
-        }
-        _ => {
-            return error(
-                StatusCode::BAD_REQUEST,
-                "Use an empty object or a 64 character recovery secret",
-            );
-        }
-    };
-    match &services.local {
-        Some(local) => match local
-            .redeem_network_invitation(token, redemption.recovery)
-            .await
-        {
-            Ok(value) => Json(value).into_response(),
-            Err(_) => error(
-                StatusCode::UNAUTHORIZED,
-                "Invitation is invalid, expired or already used",
-            ),
-        },
-        None => error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Local device service unavailable",
-        ),
-    }
 }
 
 /// Fill a page template with its per-response nonce and client configuration.

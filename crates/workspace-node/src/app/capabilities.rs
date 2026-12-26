@@ -22,7 +22,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     io::Read,
-    net::{Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
     process::Stdio,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -31,9 +30,6 @@ use tokio::{process::Command, sync::Mutex, task::JoinHandle};
 
 const PLAN_TTL: Duration = Duration::from_secs(600);
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(900);
-/// macOS Screen Sharing, the system VNC server.
-const SCREEN_SHARING: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::LOCALHOST), 5900);
-const SHARING_SETTINGS: &str = "x-apple.systempreferences:com.apple.Sharing-Settings.extension";
 const PRIVACY_SETTINGS: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
 
@@ -387,36 +383,8 @@ impl Service {
                 reset_permissions().await.map_err(failed)?;
                 request_permissions(&driver()?).await.map_err(failed)?;
             }
-            (CapabilityId::Computer, OpenSettings) => {
+            (CapabilityId::Computer, OpenSettings) | (CapabilityId::Desktop, OpenSettings) => {
                 open(PRIVACY_SETTINGS).await.map_err(failed)?
-            }
-            (CapabilityId::Desktop, OpenSettings) => {
-                open(SHARING_SETTINGS).await.map_err(failed)?
-            }
-            (CapabilityId::Desktop, InstallPlan) => {
-                let review = host
-                    .desktop(desktop_service::Command::Plan {})
-                    .await
-                    .map_err(failed)?;
-                let plan = cranibox_contracts::app::InstallPlan {
-                    plan_id: review["id"].as_str().unwrap_or_default().into(),
-                    commands: review["commands"]
-                        .as_str()
-                        .map(|c| vec![c.to_owned()])
-                        .unwrap_or_default(),
-                    url: review["source"].as_str().map(str::to_owned),
-                    expires_at: now() + review["expires_in_seconds"].as_u64().unwrap_or(0),
-                };
-                return serde_json::to_value(plan).map_err(unavailable);
-            }
-            (CapabilityId::Desktop, Install) => {
-                let req: InstallReq = serde_json::from_value(body)
-                    .map_err(|_| error(400, "invalid", "Install requires a reviewed plan_id"))?;
-                host.desktop(desktop_service::Command::Install {
-                    plan_id: req.plan_id,
-                })
-                .await
-                .map_err(failed)?;
             }
             (CapabilityId::Desktop, Start) => {
                 let status = host
@@ -424,14 +392,10 @@ impl Service {
                     .await
                     .map_err(failed)?;
                 host.desktop(desktop_service::Command::Start {
-                    display: status["display"].as_str().unwrap_or_default().into(),
                     port: status["port"]
                         .as_u64()
                         .and_then(|p| p.try_into().ok())
-                        .unwrap_or(5900),
-                    provider: serde_json::from_value(status["provider"].clone())
-                        .unwrap_or_default(),
-                    output: status["output"].as_str().unwrap_or_default().into(),
+                        .unwrap_or(0),
                 })
                 .await
                 .map_err(failed)?;
@@ -442,22 +406,27 @@ impl Service {
                     .map_err(failed)?;
             }
             (CapabilityId::Desktop, Enable) => {
-                let desktop = match self.detected_desktop(host).await {
-                    Some(desktop) => desktop,
-                    // One more look: a server that was just busy answers the second time.
-                    None => {
-                        tokio::time::sleep(Duration::from_millis(1500)).await;
-                        match self.detected_desktop(host).await {
-                            Some(desktop) => desktop,
-                            None => return Err(conflict(self.desktop_probe_report(host).await)),
+                if desktop_service::Provider::current() == desktop_service::Provider::Tailremote {
+                    host.desktop(desktop_service::Command::Start { port: 0 })
+                        .await
+                        .map_err(failed)?;
+                } else {
+                    let desktop = match self.detected_desktop(host).await {
+                        Some(desktop) => desktop,
+                        None => {
+                            tokio::time::sleep(Duration::from_millis(1500)).await;
+                            match self.detected_desktop(host).await {
+                                Some(desktop) => desktop,
+                                None => return Err(conflict(self.desktop_probe_report(host).await)),
+                            }
                         }
-                    }
-                };
-                share_desktop(&path, Some(desktop)).map_err(failed)?;
+                    };
+                    share_desktop(&path, Some(desktop)).map_err(failed)?;
+                }
             }
             (CapabilityId::Desktop, Disable) => {
                 let status = host.desktop(desktop_service::Command::Status {}).await.ok();
-                if status.as_ref().is_some_and(|s| s["enabled"] == true) {
+                if status.as_ref().is_some_and(|s| s["running"] == true) {
                     host.desktop(desktop_service::Command::Stop {})
                         .await
                         .map_err(failed)?;
@@ -545,15 +514,6 @@ impl Service {
         report
     }
     async fn detected_desktop(&self, host: &dyn Host) -> Option<Desktop> {
-        if cfg!(target_os = "macos") {
-            return desktop_service::rfb(SCREEN_SHARING)
-                .await
-                .ok()
-                .map(|_| Desktop {
-                    address: SCREEN_SHARING,
-                    protocol: DesktopProtocol::Vnc,
-                });
-        }
         if let Some((_, desktop)) = self
             .desktop_seen
             .lock()
@@ -577,12 +537,10 @@ impl Service {
                 })
             })
             .collect();
-        // Selkies streams the whole desktop over WebSockets and is what Cranibox
-        // workspaces ship; prefer it over VNC on Linux.
         let desktop = services
             .iter()
-            .find(|d| d.protocol == DesktopProtocol::Selkies)
-            .or_else(|| services.iter().find(|d| d.protocol == DesktopProtocol::Vnc))
+            .find(|d| d.protocol == DesktopProtocol::Tailremote)
+            .or_else(|| services.iter().find(|d| d.protocol == DesktopProtocol::Selkies))
             .or(services.first())
             .cloned()?;
         *self.desktop_seen.lock().unwrap() = Some((Instant::now(), desktop.clone()));
@@ -596,81 +554,64 @@ impl Service {
             address: shared.map(|d| d.address.to_string()),
             mode: None,
         };
-        if cfg!(target_os = "macos") {
-            let on = desktop_service::rfb(SCREEN_SHARING).await.is_ok();
-            let mut actions = vec![];
-            if sharing.enabled {
-                actions.push(Disable);
-            } else if on {
-                actions.push(Enable);
-            }
-            actions.extend([OpenSettings, Refresh]);
-            return CapabilityItem {
-                id: CapabilityId::Desktop,
-                provider: CapabilityProvider {
-                    kind: "screen_sharing".into(),
-                    installed: true,
-                    running: on,
-                    version: None,
-                    detail: Some(if on {
-                        format!("macOS Screen Sharing on {SCREEN_SHARING}")
-                    } else {
-                        "Turn on Screen Sharing in System Settings → General → Sharing.".into()
-                    }),
-                },
-                permissions: vec![],
-                sharing,
-                actions,
-                error: None,
-            };
-        }
         let status = host
             .desktop(desktop_service::Command::Status {})
             .await
             .unwrap_or_else(|e| json!({"error":format!("{e:#}")}));
-        let external = if status["running"] == true {
+        let provider = desktop_service::Provider::current();
+        let managed_running = status["running"] == true;
+        let external = if provider == desktop_service::Provider::Tailremote || managed_running {
             None
         } else {
             self.detected_desktop(host).await
         };
-        let managed_running = status["running"] == true;
         let installed = status["installed"] == true || external.is_some();
         let mut actions = vec![];
-        if status["installed"] != true
-            && external.is_none()
-            && status["can_install"] == true
-            && status["supported"] == true
-        {
-            actions.extend([InstallPlan, Install]);
-        }
-        if managed_running {
-            actions.push(Stop);
-        } else if status["installed"] == true && status["supported"] == true && !sharing.enabled {
-            actions.push(Start);
-        }
-        if sharing.enabled {
-            actions.push(Disable);
-        } else if external.is_some() {
-            actions.push(Enable);
+        if provider == desktop_service::Provider::Tailremote {
+            if managed_running || sharing.enabled {
+                actions.push(Stop);
+                actions.push(Disable);
+            } else {
+                actions.push(Start);
+                actions.push(Enable);
+            }
+            if cfg!(target_os = "macos") {
+                actions.push(OpenSettings);
+            }
+        } else {
+            if sharing.enabled {
+                actions.push(Disable);
+            } else if external.is_some() {
+                actions.push(Enable);
+            }
         }
         actions.push(Refresh);
         CapabilityItem {
             id: CapabilityId::Desktop,
             provider: CapabilityProvider {
-                kind: if external.is_some() && !managed_running {
-                    match external.as_ref().map(|d| d.protocol) {
-                        Some(DesktopProtocol::Selkies) => "selkies".into(),
-                        _ => "vnc".into(),
-                    }
-                } else {
-                    status["provider"].as_str().unwrap_or("vnc").into()
+                kind: match provider {
+                    desktop_service::Provider::Tailremote => "tailremote".into(),
+                    desktop_service::Provider::Selkies => "selkies".into(),
                 },
                 installed,
                 running: managed_running || external.is_some(),
                 version: None,
                 detail: external
-                    .map(|d| format!("Desktop server on {}", d.address))
-                    .or_else(|| status["unsupported_reason"].as_str().map(str::to_owned)),
+                    .map(|d| format!("Selkies desktop server on {}", d.address))
+                    .or_else(|| {
+                        if provider == desktop_service::Provider::Tailremote {
+                            Some(if managed_running {
+                                format!(
+                                    "Embedded TailRemote on {}",
+                                    status["address"].as_str().unwrap_or("loopback")
+                                )
+                            } else {
+                                "Embedded native TailRemote desktop engine (ready to start)".into()
+                            })
+                        } else {
+                            Some("Connect to an existing local Selkies server on 127.0.0.1:8082.".into())
+                        }
+                    }),
             },
             permissions: vec![],
             sharing,
@@ -1056,8 +997,8 @@ mod tests {
         async fn desktop(&self, command: desktop_service::Command) -> Result<Value> {
             Ok(match command {
                 desktop_service::Command::Discover {} => json!({"services":[]}),
-                _ => json!({"provider":"x11vnc","installed":false,"running":false,"enabled":false,
-                    "supported":true,"can_install":false,"error":null}),
+                _ => json!({"provider":"tailremote","installed":true,"running":false,"enabled":false,
+                    "supported":true,"error":null}),
             })
         }
         async fn browser(&self, command: manager::Command) -> Result<Value> {

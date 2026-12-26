@@ -1,0 +1,25 @@
+[package]
+name = "cranibox-desktop"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+rust-version = "1.89"
+description = "Cranibox remote desktop engine: source-embedded TailRemote (macOS/Windows/Hyprland) and Selkies fallback (other Linux)."
+
+[features]
+default = ["tailremote-native"]
+# Compiles and statically links the embedded headless TailRemote host engine on
+# supported platforms (macOS, Windows, Linux Hyprland). Disable for pure-Rust
+# unit checks or cross-compilation targets without native SDKs (e.g. Android).
+tailremote-native = []
+
+[dependencies]
+agent-workspace-runtime = { path = "../workspace-runtime", default-features = false, features = ["client"] }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "process", "signal", "sync", "time", "io-util", "io-std"] }
+tokio-util = "0.7"
+
+[dev-dependencies]
+tempfile = "3"

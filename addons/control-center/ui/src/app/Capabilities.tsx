@@ -2,7 +2,6 @@ import { CircleAlert, Download, ExternalLink, Globe, Play, RefreshCw, ShieldChec
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { notAvailable, type Capabilities as CapabilityList, type Capability, type CapabilityAction, type InstallPlan, type PermissionState } from "../personal/api";
-import { request } from "../workspace";
 import { ask } from "../confirm";
 import { useApp } from "./store";
 import { AccessLevels } from "../access/Access";
@@ -13,7 +12,7 @@ const order = ["terminal", "desktop", "computer", "browser"];
 function describe(id: string, t: Translate) {
   return ({
     terminal: [t("终端", "Terminal"), t("你的其他设备和 Agent 可以在这里打开持久终端会话。", "Your other devices and agents can open persistent terminal sessions here.")],
-    desktop: [t("远程桌面", "Remote desktop"), t("通过 VNC 共享这块屏幕，在其他设备上查看和操作。", "Share this screen over VNC to view and control it from your other devices.")],
+    desktop: [t("远程桌面", "Remote desktop"), t("通过内嵌 TailRemote（WebRTC 硬件加速）或 Selkies 共享这块屏幕，在其他设备上低延迟查看和操作。", "Share this screen via embedded TailRemote (hardware WebRTC) or Selkies for low-latency remote viewing and control.")],
     computer: ["Computer Use", t("让 Agent 看到屏幕并使用鼠标和键盘，每次会话都需要你确认。", "Let agents see the screen and use the mouse and keyboard. Each session asks you first.")],
     browser: [t("浏览器", "Browser"), t("让 Agent 使用你正在用的 Chrome（保留登录状态，每次连接 Chrome 会请你允许），或一个独立配置的托管浏览器。", "Let agents use the Chrome you already use (signed in; Chrome asks you to allow each connection), or a separate managed browser.")],
   } as Record<string, string[]>)[id] || [id, ""];
@@ -124,7 +123,6 @@ function CapabilityCard({ item, pending, act }: { item: Capability; pending: str
       <Switch label={t("共享这项能力", "Share this capability")} detail={item.sharing.enabled && item.sharing.address ? <span className="cx-mono">{item.sharing.address}</span> : undefined}
         checked={item.sharing.enabled} disabled={busy || !(item.sharing.enabled ? has("disable") : has("enable"))} onChange={on => void act(item, on ? "enable" : "disable")} />
 </div>
-    {item.id === "computer" && <AgentComputers />}
     {item.error && <p className="cx-error" role="alert"><CircleAlert size={14} aria-hidden="true" /> {localizeMessage(item.error, t)}</p>}
     {restart && <Sheet t={t} title={t("重启 Cranibox？", "Restart Cranibox?")} onClose={() => { if (!restarting) setRestart(false); }}>
       <p>{t("这会暂时断开此设备的会话，并重新打开应用以应用系统权限。", "This temporarily disconnects this device's sessions and reopens the app to apply system permissions.")}</p>
@@ -132,16 +130,4 @@ function CapabilityCard({ item, pending, act }: { item: Capability; pending: str
       <div className="cx-actions"><button className="cx-btn" disabled={restarting} onClick={() => setRestart(false)}>{t("取消", "Cancel")}</button><button className="cx-btn primary" disabled={restarting} onClick={() => void restartApp()}>{t("重启 Cranibox", "Restart Cranibox")}</button></div>
     </Sheet>}
   </Card>;
-}
-/** Besides this screen, agents can use their own computers: running virtual spaces. */
-function AgentComputers() {
-  const { t } = useApp();
-  const [running, setRunning] = useState<number | null>(null);
-  useEffect(() => { void request("/api/spaces", { operation: "list" }).then((value: { spaces?: { phase: string }[] }) => setRunning((value.spaces || []).filter(space => space.phase === "ready").length), () => setRunning(null)); }, []);
-  if (running === null) return null;
-  return <div className="cx-cap-section"><h4>{t("Agent 自己的电脑", "Agents' own computers")}</h4>
-    <p className="cx-muted cx-small">{running
-      ? t(running + " 个运行中的虚拟空间可作为 Agent 的电脑；无人值守的任务优先在那里操作，不占用你的屏幕。", running + (running === 1 ? " running virtual space is" : " running virtual spaces are") + " available as the agents' own computer; unattended work prefers it over your screen.")
-      : t("创建虚拟空间后，Agent 可以在那里操作自己的桌面，不占用你的屏幕。", "Create a virtual space and agents can work on their own desktop there instead of your screen.")}
-      {" "}<Link to="/spaces">{t("虚拟空间", "Virtual spaces")}</Link></p></div>;
 }

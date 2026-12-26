@@ -1,0 +1,7 @@
+# Workspace-wide Cargo configuration for fast local iteration.
+# Local machine caching (sccache) belongs in ~/.cargo/config.toml so CI and
+# fresh checkouts without sccache keep working out of the box.
+
+[alias]
+nt = "nextest run"
+c = "check --workspace"

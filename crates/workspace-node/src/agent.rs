@@ -23,11 +23,6 @@ pub enum Command {
         #[arg(long, value_parser = ["devices", "computer", "browser"])]
         service: String,
     },
-    /// Create and manage isolated container workspaces on this device.
-    Space {
-        #[command(subcommand)]
-        command: crate::spaces::Command,
-    },
     /// Manage target-owned direct connectivity without a Workspace connection.
     Peer {
         #[command(subcommand)]

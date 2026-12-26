@@ -8,8 +8,6 @@ use std::{
 };
 use tokio::sync::mpsc as async_mpsc;
 pub mod engine;
-#[cfg(feature = "herdr")]
-pub mod herdr;
 pub mod hosted;
 pub mod persistent;
 
@@ -198,25 +196,6 @@ impl Session {
             .ok_or_else(|| anyhow::anyhow!("terminal closed"))?
             .try_send(data)
             .map_err(|_| anyhow::anyhow!("terminal input queue full or closed"))
-    }
-    /// Wait until the external client has enabled raw input after its handshake.
-    #[cfg(feature = "herdr")]
-    pub async fn ready(&mut self) -> Result<()> {
-        #[cfg(unix)]
-        if let Some(fd) = self.master.as_raw_fd() {
-            for _ in 0..500 {
-                let mut attributes = std::mem::MaybeUninit::<libc::termios>::uninit();
-                let result = unsafe { libc::tcgetattr(fd, attributes.as_mut_ptr()) };
-                ensure!(result == 0, "terminal client closed during startup");
-                let attributes = unsafe { attributes.assume_init() };
-                if attributes.c_lflag & (libc::ICANON | libc::ISIG) == 0 {
-                    return Ok(());
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            }
-            anyhow::bail!("herdr attachment did not become ready");
-        }
-        Ok(())
     }
     pub fn resize(&self, cols: u16, rows: u16) -> Result<()> {
         validate_size(cols, rows)?;

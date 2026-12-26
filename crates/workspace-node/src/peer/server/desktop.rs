@@ -1,7 +1,7 @@
 use super::*;
 use agent_workspace_runtime::peers::{
     config::{Desktop, DesktopProtocol},
-    desktop::{Event, MAX_CHUNK, PAGE_UNAVAILABLE, Stream},
+    desktop::{Event, MAX_CHUNK, Stream},
 };
 
 /// The configured desktop and a check that stays true while sharing and the grant last.
@@ -52,37 +52,66 @@ pub(super) async fn open(app: &App, caller: Option<Caller>, direct: bool) -> Res
         return agent_workspace_runtime::peers::desktop::selkies::connect(address, permit, valid)
             .await;
     }
-    let tcp = tokio::time::timeout(
-        Duration::from_secs(5),
-        tokio::net::TcpStream::connect(address),
-    )
-    .await?
-    .context("local VNC server is unavailable")?;
-    tcp.set_nodelay(true)?;
-    Ok(Stream::from_tcp(tcp, permit, valid))
+    anyhow::bail!("Open TailRemote desktops through the desktop page tunnel")
 }
 
-/// One plain TCP connection to the shared Selkies server, which serves its own web
-/// page, API and stream on that port. The viewer sees Selkies' interface unchanged.
+/// One plain TCP connection to the shared desktop web server (TailRemote or Selkies),
+/// which serves its own web page, API and signaling/stream on that port.
 pub(super) async fn page(app: &App, caller: Option<Caller>, direct: bool) -> Result<Stream> {
     let (desktop, valid) = shared(app, caller, direct)?;
-    anyhow::ensure!(
-        desktop.protocol == DesktopProtocol::Selkies,
-        PAGE_UNAVAILABLE
-    );
     let permit = app
         .desktop_pages
         .clone()
         .try_acquire_owned()
         .context("too many desktop page connections")?;
+    let label = match desktop.protocol {
+        DesktopProtocol::Tailremote => "local TailRemote server is unavailable",
+        DesktopProtocol::Selkies => "local Selkies server is unavailable",
+    };
     let tcp = tokio::time::timeout(
         Duration::from_secs(5),
         tokio::net::TcpStream::connect(desktop.address),
     )
     .await?
-    .context("local Selkies server is unavailable")?;
+    .context(label)?;
     tcp.set_nodelay(true)?;
     Ok(Stream::from_tcp(tcp, permit, valid))
+}
+
+/// One message-framed UDP tunnel to an active in-process TailRemote WebRTC session port.
+pub(super) async fn udp(
+    app: &App,
+    caller: Option<Caller>,
+    direct: bool,
+    port: u16,
+) -> Result<Stream> {
+    let (desktop, valid) = shared(app, caller, direct)?;
+    anyhow::ensure!(
+        desktop.protocol == DesktopProtocol::Tailremote,
+        "UDP tunneling requires TailRemote desktop sharing"
+    );
+    anyhow::ensure!(
+        cranibox_desktop::tailremote::is_active_local_port(port),
+        "UDP port is not owned by an active TailRemote session"
+    );
+    let permit = app
+        .desktop_pages
+        .clone()
+        .try_acquire_owned()
+        .context("too many desktop connections")?;
+    let socket = tokio::net::UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .context("bind local TailRemote UDP bridge socket")?;
+    socket
+        .connect((std::net::Ipv4Addr::LOCALHOST, port))
+        .await
+        .context("connect local TailRemote UDP session")?;
+    Ok(Stream::from_udp(socket, permit, valid))
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct UdpQuery {
+    port: u16,
 }
 
 pub(super) async fn upgrade(
@@ -93,7 +122,7 @@ pub(super) async fn upgrade(
     ws: WebSocketUpgrade,
     Extension(access_key): Extension<access::AccessKey>,
 ) -> Result<Response<Body>, Failure> {
-    relay(app, caller, node, secret, ws, false, access_key).await
+    relay(app, caller, node, secret, ws, RelayMode::Ws, access_key).await
 }
 pub(super) async fn page_upgrade(
     State(app): State<App>,
@@ -103,15 +132,42 @@ pub(super) async fn page_upgrade(
     ws: WebSocketUpgrade,
     Extension(access_key): Extension<access::AccessKey>,
 ) -> Result<Response<Body>, Failure> {
-    relay(app, caller, node, secret, ws, true, access_key).await
+    relay(app, caller, node, secret, ws, RelayMode::Page, access_key).await
 }
+pub(super) async fn udp_upgrade(
+    State(app): State<App>,
+    Extension(caller): Extension<Caller>,
+    Path(node): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<UdpQuery>,
+    secret: Option<Extension<crate::peer::secure_ws::StreamSecret>>,
+    ws: WebSocketUpgrade,
+    Extension(access_key): Extension<access::AccessKey>,
+) -> Result<Response<Body>, Failure> {
+    relay(
+        app,
+        caller,
+        node,
+        secret,
+        ws,
+        RelayMode::Udp(query.port),
+        access_key,
+    )
+    .await
+}
+
+enum RelayMode {
+    Ws,
+    Page,
+    Udp(u16),
+}
+
 async fn relay(
     app: App,
     caller: Caller,
     node: String,
     secret: Option<Extension<crate::peer::secure_ws::StreamSecret>>,
     ws: WebSocketUpgrade,
-    web: bool,
+    mode: RelayMode,
     access_key: access::AccessKey,
 ) -> Result<Response<Body>, Failure> {
     check_target(&app, &node)?;
@@ -127,10 +183,10 @@ async fn relay(
         crate::access::Capability::Desktop,
         &access_key,
     )?;
-    let opened = if web {
-        page(&app, Some(caller), true).await
-    } else {
-        open(&app, Some(caller), true).await
+    let opened = match mode {
+        RelayMode::Page => page(&app, Some(caller), true).await,
+        RelayMode::Ws => open(&app, Some(caller), true).await,
+        RelayMode::Udp(port) => udp(&app, Some(caller), true, port).await,
     };
     let mut desktop = opened.map_err(|e| failure(StatusCode::CONFLICT, &e.to_string()))?;
     let margin = crate::peer::secure_ws::MARGIN;

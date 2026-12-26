@@ -43,7 +43,6 @@ mod multi_node;
 #[cfg(test)]
 mod multi_node_update;
 mod projects;
-mod spaces;
 mod tasks;
 mod update;
 mod vault;
@@ -1003,6 +1002,7 @@ pub(crate) fn mesh_router(app: App, network_discovery: bool) -> Router {
         .route("/nodes/{node}/terminal/ws", get(attach))
         .route("/nodes/{node}/desktop/ws", get(desktop::upgrade))
         .route("/nodes/{node}/desktop/page", get(desktop::page_upgrade))
+        .route("/nodes/{node}/desktop/udp", get(desktop::udp_upgrade))
         .route("/nodes/{node}/computer", post(computer::manage))
         .route("/nodes/{node}/browser", post(browser::manage))
         .route("/nodes/{node}/browser/ws", get(browser::upgrade))
@@ -1017,11 +1017,6 @@ pub(crate) fn mesh_router(app: App, network_discovery: bool) -> Router {
         .route(
             "/nodes/{node}/executions",
             post(executions::manage).layer(DefaultBodyLimit::max(128 * 1024)),
-        )
-        .route("/nodes/{node}/spaces", get(spaces::list))
-        .route(
-            "/nodes/{node}/spaces/control",
-            post(spaces::control).layer(DefaultBodyLimit::max(4 * 1024)),
         )
         .route(
             "/nodes/{node}/update",

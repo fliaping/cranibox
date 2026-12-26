@@ -677,11 +677,11 @@ impl Api {
     }
     /// Use a bound direct target, or a gateway with authenticated caller identity.
     pub async fn desktop(&self, node: &str) -> Result<crate::peers::desktop::Stream> {
-        self.desktop_stream(node, "ws").await
+        self.desktop_stream(node, "ws", None).await
     }
-    /// One TCP connection to the target's Selkies web page (its own UI, unchanged).
+    /// One TCP connection to the target's shared desktop web page (TailRemote or Selkies).
     pub async fn desktop_page(&self, node: &str) -> Result<crate::peers::desktop::Stream> {
-        self.desktop_stream(node, "page").await.map_err(|error| {
+        self.desktop_stream(node, "page", None).await.map_err(|error| {
             // Targets from before the page route answer 404.
             match error.downcast_ref::<tokio_tungstenite::tungstenite::Error>() {
                 Some(tokio_tungstenite::tungstenite::Error::Http(response))
@@ -693,10 +693,17 @@ impl Api {
             }
         })
     }
+    /// One UDP datagram tunnel to an active embedded TailRemote WebRTC session port.
+    pub async fn desktop_udp(&self, node: &str, port: u16) -> Result<crate::peers::desktop::Stream> {
+        anyhow::ensure!(port > 0, "invalid desktop UDP port");
+        self.desktop_stream(node, "udp", Some(&format!("port={port}")))
+            .await
+    }
     async fn desktop_stream(
         &self,
         node: &str,
         kind: &str,
+        query: Option<&str>,
     ) -> Result<crate::peers::desktop::Stream> {
         use tokio_tungstenite::tungstenite::client::IntoClientRequest;
         anyhow::ensure!(
@@ -710,6 +717,7 @@ impl Api {
         url.set_scheme(scheme)
             .map_err(|_| anyhow::anyhow!("invalid desktop URL"))?;
         url.set_path(&format!("/api/v1/mesh/nodes/{node}/desktop/{kind}"));
+        url.set_query(query);
         let mut request = url.as_str().into_client_request()?;
         let cipher = self
             .authorize_stream(&mut request, endpoint, url.path())
