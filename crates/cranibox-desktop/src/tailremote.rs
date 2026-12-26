@@ -184,6 +184,29 @@ mod tests {
         let i18n: serde_json::Value = serde_json::from_str(i18n_body).unwrap();
         assert!(i18n.get("conn.connecting").is_some());
 
+        // 4. Web JS must preserve gateway prefix on display navigation (never replaceState('/display/...'))
+        let app_js = http_get(addr, "/app.js");
+        assert!(app_js.starts_with("HTTP/1.1 200"));
+        assert!(!app_js.contains("replaceState(null, '', '/display/"));
+        assert!(!app_js.contains("const path = '/display/"));
+
+        // 5. POST /api/offer with Host: localhost + Origin: http://localhost must never return 403
+        let mut post = TcpStream::connect_timeout(&addr, Duration::from_secs(3)).unwrap();
+        post.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let payload = "{}";
+        let req = format!(
+            "POST /api/offer HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            payload.len(),
+            payload
+        );
+        post.write_all(req.as_bytes()).unwrap();
+        let mut offer_resp = String::new();
+        post.read_to_string(&mut offer_resp).unwrap();
+        assert!(
+            offer_resp.starts_with("HTTP/1.1 400"),
+            "expected 400 Invalid offer payload (not 403), got: {offer_resp}"
+        );
+
         drop(host);
         let _ = std::fs::remove_dir_all(&dir);
     }

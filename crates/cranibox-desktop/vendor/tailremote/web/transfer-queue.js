@@ -1,4 +1,4 @@
-import { api } from './api.js';
+import { api, resolveUrl } from './api.js';
 import { localizeError, t } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
@@ -62,7 +62,7 @@ function sendUploadXhr({ file, isDir = false, name = '', relPath, destination, d
     };
     const onAbort = () => xhr.abort();
     if (signal) signal.addEventListener('abort', onAbort, { once: true });
-    xhr.open('POST', 'api/files/upload');
+    xhr.open('POST', resolveUrl('/api/files/upload'));
     const leafName = isDir ? (name || 'folder') : (file?.name || name || 'file');
     xhr.setRequestHeader('X-Filename', encodeURIComponent(leafName));
     if (isDir) xhr.setRequestHeader('X-Entry-Type', 'directory');

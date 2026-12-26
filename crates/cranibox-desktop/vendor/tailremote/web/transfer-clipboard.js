@@ -1,4 +1,4 @@
-import { api } from './api.js';
+import { api, resolveUrl } from './api.js';
 import { copyTextViaExecCommand, extractClipboardData, hasHtmlMedia, mimeToExt } from './clipboard-data.js';
 import { t } from './i18n.js';
 import { formatBytes, uploadPastedFiles } from './transfer-queue.js';
@@ -699,7 +699,7 @@ export function installClipboard({
           if (activeSessionKey() !== sessKey) return;
           for (const file of files) {
             const link = document.createElement('a');
-            link.href = 'api/files/download?token=' + encodeURIComponent(file.token);
+            link.href = resolveUrl('/api/files/download?token=' + encodeURIComponent(file.token));
             link.download = file.name;
             document.body.append(link);
             link.click();

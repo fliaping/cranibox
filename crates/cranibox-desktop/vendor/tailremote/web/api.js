@@ -66,8 +66,18 @@ export function getClientId(storage) {
   return id;
 }
 
+export const BASE_PATH = (() => {
+  try {
+    return new URL('./', import.meta.url).pathname;
+  } catch {
+    return '/';
+  }
+})();
+
 export function resolveUrl(path) {
-  return path.startsWith('/') ? path.slice(1) : path;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(path)) return path;
+  const clean = path.startsWith('/') ? path.slice(1) : path;
+  return BASE_PATH + clean;
 }
 
 export async function api(path, method = 'GET', body, { signal } = {}) {

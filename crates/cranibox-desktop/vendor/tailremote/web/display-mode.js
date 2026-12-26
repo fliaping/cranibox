@@ -1,4 +1,4 @@
-import { api } from './api.js';
+import { api, resolveUrl } from './api.js';
 import { applyDomI18n, t } from './i18n.js';
 
 const size = (width, height) => width + ' × ' + height;
@@ -242,7 +242,7 @@ export function displayModeControls(content, id, onChange, initialHost) {
         const route = hasVirtual ? '/api/displays/virtual/mode' : '/api/displays';
         const next = await api(route, 'POST', target(matchScale() === '2', true));
         if (!active()) return;
-        location.assign('/display/' + encodeURIComponent(next.id));
+        location.assign(resolveUrl('/display/' + encodeURIComponent(next.id)));
         return;
       }
       const body =

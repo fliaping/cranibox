@@ -1,4 +1,4 @@
-import { api, readStorage, writeStorage } from './api.js';
+import { api, BASE_PATH, readStorage, resolveUrl, writeStorage } from './api.js';
 import { setAudioOffer } from './codec.js';
 import { resolveOfferMaxSize, sameOfferMaxSize, viewerMatchTarget } from './display-mode.js';
 import { installDisplaySwitcher } from './display-switcher.js';
@@ -326,9 +326,13 @@ async function startViewer() {
         $('reconnect').hidden = true;
         return;
       }
+      const relPath = location.pathname.startsWith(BASE_PATH)
+        ? location.pathname.slice(BASE_PATH.length)
+        : location.pathname.replace(/^\/+/, '');
+      const routeParts = relPath.split('/');
       const routeID =
-        location.pathname.split('/')[1] === 'display'
-          ? decodeURIComponent(location.pathname.split('/')[2] || '')
+        routeParts[0] === 'display'
+          ? decodeURIComponent(routeParts[1] || '')
           : null;
       const id = routeID ?? readStorage('localStorage', 'tailremote.lastDisplay');
       let next = host.displays.find((d) => d.id === id);
@@ -342,7 +346,7 @@ async function startViewer() {
         return;
       }
       if (fellBackFromRoute) {
-        history.replaceState(null, '', '/display/' + encodeURIComponent(next.id));
+        history.replaceState(null, '', resolveUrl('/display/' + encodeURIComponent(next.id)));
       }
       await selectDisplay(next, false, generation);
     } catch (error) {
@@ -398,9 +402,10 @@ async function startViewer() {
     if (prefs.codec !== 'auto' && !hostCodecs.includes(prefs.codec)) prefs.codec = 'auto';
     save();
     writeStorage('localStorage', 'tailremote.lastDisplay', display.id);
-    const path = '/display/' + encodeURIComponent(display.id) + location.search;
+    const displayPath = resolveUrl('/display/' + encodeURIComponent(display.id));
+    const path = displayPath + location.search;
     if (push) history.pushState(null, '', path);
-    else if (location.pathname !== path) history.replaceState(null, '', path);
+    else if (location.pathname !== displayPath) history.replaceState(null, '', path);
     document.title =
       host.displays.length > 1
         ? host.name + ' · ' + display.name + ' · TailRemote'
@@ -470,7 +475,7 @@ async function startViewer() {
         } else {
           const fallback = status.displays.find((d) => d.primary) || status.displays[0];
           if (fallback) {
-            history.replaceState(null, '', '/display/' + encodeURIComponent(fallback.id));
+            history.replaceState(null, '', resolveUrl('/display/' + encodeURIComponent(fallback.id)));
             await selectDisplay(fallback, false, beginSelection(), false);
           } else {
             panels?.closePanel();

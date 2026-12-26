@@ -225,10 +225,10 @@ impl Page {
             }
         }
         headers.insert("host", HeaderValue::from_static("localhost"));
-        if parts.headers.contains_key("origin") {
+        let send_body = !websocket && parts.method != "GET" && parts.method != "HEAD";
+        if parts.headers.contains_key("origin") || send_body {
             headers.insert("origin", HeaderValue::from_static("http://localhost"));
         }
-        let send_body = !websocket && parts.method != "GET" && parts.method != "HEAD";
         if websocket {
             headers.insert("connection", HeaderValue::from_static("Upgrade"));
             headers.insert("upgrade", HeaderValue::from_static("websocket"));
@@ -346,6 +346,44 @@ impl Page {
                 }
             } else {
                 raw.to_vec()
+            };
+            self.release(sender);
+            let mut output = Response::builder().status(head.status);
+            for (name, value) in &head.headers {
+                if blocked_response(name.as_str(), &head.headers) || name == "content-length" {
+                    continue;
+                }
+                output = output.header(name, value);
+            }
+            output = output.header("content-length", final_bytes.len().to_string());
+            return Ok(output.body(Body::from(final_bytes))?);
+        }
+        // Inject <base href="{prefix}"> into HTML entry pages so relative assets
+        // (style.css, app.js, api/status) still resolve inside the gateway prefix
+        // when opened or reloaded on sub-routes like `{prefix}display/<id>`.
+        let is_html = head.status == StatusCode::OK
+            && head
+                .headers
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|ct| ct.to_ascii_lowercase().starts_with("text/html"));
+        if is_html && parts.method == "GET" {
+            let raw = axum::body::to_bytes(Body::new(incoming), 512 * 1024)
+                .await
+                .context("Read desktop HTML page")?;
+            let final_bytes = match std::str::from_utf8(&raw) {
+                Ok(html) if !html.contains("<base ") => {
+                    let tag = format!("<head>\n    <base href=\"{prefix}\" />");
+                    if let Some(rewritten) = html
+                        .find("<head>")
+                        .map(|i| format!("{}{}{}", &html[..i], tag, &html[i + 6..]))
+                    {
+                        rewritten.into_bytes()
+                    } else {
+                        raw.to_vec()
+                    }
+                }
+                _ => raw.to_vec(),
             };
             self.release(sender);
             let mut output = Response::builder().status(head.status);
