@@ -1,15 +1,13 @@
 import { Globe, Monitor, Plug, SquareTerminal, Trash2, Users } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { DeviceAccess } from "../access/Access";
 import { DesktopViewer } from "../desktop/DesktopViewer";
 import { BrowserTargetPanel } from "../devices/BrowserTargetPanel";
 import type { DirectClient } from "../devices/DirectDevicesView";
 import { type Device } from "../personal/api";
-import { FederatedProjectsView } from "../projects/FederatedProjectsView";
-import type { ProjectClient } from "../projects/ProjectsView";
 import { useTerminalWindow } from "../terminal/TerminalWindowContext";
-import { request, useWorkspace } from "../workspace";
+import { request } from "../workspace";
 import { deviceCaps, devicePath, since } from "./Home";
 import { RenameDevice } from "./RenameDevice";
 import { relationLabel, relationOf, relationSentence, relationTones } from "./relations";
@@ -19,7 +17,7 @@ import { UpdatePanel } from "./UpdatePanel";
 import { Alert, capabilityIcons, capabilityName, Card, DeviceIcon, Empty, formatDeviceLabel, isThis, pathLabel, Pill, shortNodeId, Tabs } from "./ui";
 
 /** The terminal opens in its own window from the header, so it needs no tab of its own. */
-const tabs = ["overview", "desktop", "browser", "projects", "access"] as const;
+const tabs = ["overview", "desktop", "browser", "access"] as const;
 type Tab = (typeof tabs)[number];
 
 export function DeviceDetail() {
@@ -31,7 +29,7 @@ export function DeviceDetail() {
   if (!tabs.includes(tab)) return <Navigate to={"/app/device/" + encodeURIComponent(id)} replace />;
   if (!device) return loading ? null : <Empty icon={Plug} title={t("找不到这台设备", "Device not found")} actions={<Link className="cx-btn" to="/app/devices">{t("全部设备", "All devices")}</Link>}>{t("它可能已被移除，或尚未与本机配对。", "It may have been removed, or it is not paired with this device yet.")}</Empty>;
   const local = isThis(device), reachable = local || device.online;
-  const labels: Record<Tab, string> = { overview: t("概览", "Overview"), desktop: t("桌面", "Desktop"), browser: t("浏览器", "Browser"), projects: t("项目与会话", "Projects & sessions"), access: t("权限", "Access") };
+  const labels: Record<Tab, string> = { overview: t("概览", "Overview"), desktop: t("桌面", "Desktop"), browser: t("浏览器", "Browser"), access: t("权限", "Access") };
   const terminals = device.caps.terminals !== false && reachable;
   const seen = since(device.last_seen, t);
   // Seen moments ago yet not reachable: another device still talks to it, this one cannot.
@@ -56,7 +54,6 @@ export function DeviceDetail() {
     {tab === "overview" && <Overview device={device} />}
     {tab === "desktop" && <DesktopTab device={device} />}
     {tab === "browser" && <BrowserTab device={device} />}
-    {tab === "projects" && <ProjectsTab device={device} />}
     {tab === "access" && <AccessTab device={device} />}
   </>;
 }
@@ -167,17 +164,5 @@ function BrowserTab({ device }: { device: Device }) {
     <div className="cx-actions"><Link className="cx-btn primary" to="/app/this">{t("管理浏览器共享", "Manage browser sharing")}</Link></div></Card>;
   if (device.caps.browser === false) return <Alert tone="warn">{t("这台设备没有共享浏览器给你。", "This device does not share its browser with you.")}</Alert>;
   return <Card><BrowserTargetPanel client={directClient} node={device.node_id} language={locale} /></Card>;
-}
-function ProjectsTab({ device }: { device: Device }) {
-  const { locale } = useApp();
-  const { snapshot } = useWorkspace(), { openTerminal } = useTerminalWindow();
-  const client = useMemo<ProjectClient>(() => ({
-    projects: command => request("/api/projects", command),
-    terminals: (node, command) => request("/api/terminal/sessions", { ...command, node }),
-    open: (node, session) => openTerminal({ node: node || "", session: session.id }),
-  }), [openTerminal]);
-  const local = isThis(device);
-  return <FederatedProjectsView client={client} direct={directClient} language={locale} gatewayEnabled={!!snapshot}
-    devices={local && snapshot?.local_node ? [{ id: snapshot.local_node.id, name: device.name, online: true, terminal_sessions: true, can_copy: true }] : []} />;
 }
 function AccessTab({ device }: { device: Device }) { return <DeviceAccess device={device} />; }

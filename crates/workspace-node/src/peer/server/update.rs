@@ -235,12 +235,11 @@ mod tests {
         pinned.verified = true;
         let mut grant = Grant::issue("fixture-only", Permissions::default());
         grant.peer = Some(pinned);
-        let running = start_with_catalog(
+        let running = start_node(
             path.clone(),
             Engine::new(root.join("home")),
             Arc::new(Semaphore::new(1)),
             CancellationToken::new(),
-            agent_workspace_runtime::projects::Store::new(root.join("projects.json")),
         )
         .await
         .unwrap();

@@ -74,12 +74,6 @@ pub(crate) fn not_found(error: &anyhow::Error) -> bool {
 
 /// Only transport outages and explicit upstream outages may use an offline
 /// catalog. Authorization, identity and protocol failures must remain failures.
-/// The target asked us to slow down (HTTP 429); the same request may be retried later.
-pub(crate) fn rate_limited(error: &anyhow::Error) -> bool {
-    error
-        .downcast_ref::<HttpError>()
-        .is_some_and(|e| e.status == 429)
-}
 pub(crate) fn unavailable(error: &anyhow::Error) -> bool {
     error.is::<PathsUnavailable>()
         || error.is::<crate::peers::local_forward::Unavailable>()
@@ -866,15 +860,6 @@ impl Api {
     pub async fn get(&self, path: &str) -> Result<Value> {
         self.request(reqwest::Method::GET, path, None).await
     }
-    pub(crate) async fn activity(&self, path: &str) -> Result<Value> {
-        self.request_bounded(
-            reqwest::Method::GET,
-            path,
-            None,
-            crate::peers::activity::MAX_WIRE,
-        )
-        .await
-    }
     pub async fn post(&self, path: &str, body: Value) -> Result<Value> {
         self.request(reqwest::Method::POST, path, Some(body)).await
     }
@@ -887,16 +872,6 @@ impl Api {
             crate::peers::computer::MAX_RESPONSE,
             endpoint,
             Some(Duration::from_secs(15)),
-        )
-        .await
-    }
-    /// Only the explicitly bounded code snapshot endpoints use the larger frame.
-    pub(crate) async fn copy_request(&self, path: &str, body: Value) -> Result<Value> {
-        self.request_bounded(
-            reqwest::Method::POST,
-            path,
-            Some(body),
-            crate::projects::copy::MAX_WIRE,
         )
         .await
     }
@@ -961,13 +936,7 @@ fn tools() -> Value {
         {"name":"workspace_push","description":"Copy a file or folder from this machine to a connected node. Chunked and verified by SHA-256; a file replaces nothing until it has fully arrived. A folder's files land under remote, which is created as needed; links and empty folders are skipped. Needs the node's command (exec) permission.",
          "inputSchema":transfer},
         {"name":"workspace_pull","description":"Copy a file or folder from a connected node to this machine, verified by SHA-256. Needs the node's command (exec) permission.",
-         "inputSchema":transfer},
-        {"name":"workspace_projects","description":"Read or manage the authorized project catalog. Register records an existing absolute directory without copying files. Bind links an existing terminal UUID; unbind and forget keep files and shells. Direct connections require project permission, plus terminal permission for bind. A ProjectID may explicitly join working copies across nodes.",
-         "inputSchema":{"type":"object","properties":{"command":{"type":"object","properties":{
-            "operation":{"type":"string","enum":["list","register","bind","unbind","forget"]},
-            "name":{"type":"string"},"node":{"type":["string","null"]},"path":{"type":"string"},
-            "project_id":{"type":["string","null"]},"replica_id":{"type":"string"},"terminal_id":{"type":"string"}},
-            "required":["operation"],"additionalProperties":false}},"required":["command"],"additionalProperties":false}}
+         "inputSchema":transfer}
     ])
 }
 /// Arguments of `workspace_push` and `workspace_pull`.
@@ -1008,23 +977,6 @@ async fn call(api: &Api, params: &Value) -> Result<Value> {
     let args = params.get("arguments").cloned().unwrap_or(json!({}));
     match name {
         "workspace_nodes" => api.get("/api/v1/nodes").await,
-        "workspace_projects" => {
-            let mut command: crate::projects::Command =
-                serde_json::from_value(args["command"].clone())?;
-            let path = if let Some(target) = &api.target {
-                if let crate::projects::Command::Register { node, .. } = &mut command {
-                    anyhow::ensure!(
-                        node.as_ref().is_none_or(|node| node == target),
-                        "project target mismatch"
-                    );
-                    *node = Some(target.clone());
-                }
-                format!("/api/v1/nodes/{target}/projects")
-            } else {
-                "/api/v1/projects".into()
-            };
-            api.post(&path, serde_json::to_value(command)?).await
-        }
         "workspace_exec" => {
             let mut args = args
                 .as_object()
@@ -1209,12 +1161,6 @@ impl Fleet {
                     .run(&self.api(&request.node)?, name == "workspace_push")
                     .await
             }
-            "workspace_projects" => {
-                let node = args["command"]["node"]
-                    .as_str()
-                    .context("name the device in command.node")?;
-                call(&self.api(node)?, params).await
-            }
             _ => anyhow::bail!("unknown tool"),
         }
     }
@@ -1222,17 +1168,6 @@ impl Fleet {
 /// The Agent's device tools without a gateway (see [`Fleet`]).
 pub async fn fleet_mcp(peers: std::path::PathBuf) -> Result<()> {
     mcp_service(McpBackend::Fleet(Fleet::new(peers))).await
-}
-/// Local device messaging uses no Workspace administrator or relay credential.
-pub async fn messages_mcp(store: crate::peers::Store) -> Result<()> {
-    mcp_service(McpBackend::Messages(store)).await
-}
-/// Explicit process execution is opt-in; the message MCP keeps its existing tools.
-pub async fn executions_mcp(store: crate::peers::Store) -> Result<()> {
-    mcp_service(McpBackend::Executions(store)).await
-}
-pub async fn task_worker_mcp(worker: crate::peers::tasks::worker::Worker) -> Result<()> {
-    mcp_service(McpBackend::TaskWorker(worker)).await
 }
 pub async fn computer_mcp(
     store: crate::peers::Store,
@@ -1247,72 +1182,33 @@ pub async fn computer_mcp(
 enum McpBackend {
     Workspace(Api),
     Fleet(Fleet),
-    Messages(crate::peers::Store),
-    Executions(crate::peers::Store),
-    TaskWorker(crate::peers::tasks::worker::Worker),
     Computer(crate::peers::computer::Mcp),
 }
 impl McpBackend {
     fn name(&self) -> &'static str {
         match self {
             Self::Workspace(_) | Self::Fleet(_) => "agent-workspace-nodes",
-            Self::Messages(_) => "cranibox-device-messages",
-            Self::Executions(_) => "cranibox-device-runs",
-            Self::TaskWorker(_) => "cranibox-task-worker",
             Self::Computer(_) => "cranibox-device-computer",
         }
     }
     async fn tools(&self) -> Value {
         match self {
             Self::Workspace(_) | Self::Fleet(_) => tools(),
-            Self::Executions(_) => crate::peers::executions::mcp::tools(),
-            Self::TaskWorker(_) => crate::peers::tasks::worker::tools(),
             Self::Computer(computer) => computer.tools().await,
-            Self::Messages(_) => {
-                let mut tools = crate::peers::messages::tools().as_array().unwrap().clone();
-                tools.extend(
-                    crate::peers::tasks::tools()
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .cloned(),
-                );
-                tools.extend(
-                    crate::peers::agent_sessions::tools()
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .cloned(),
-                );
-                Value::Array(tools)
-            }
         }
     }
     async fn call(&self, parameters: &Value) -> Result<Value> {
         match self {
             Self::Workspace(api) => call(api, parameters).await,
             Self::Fleet(fleet) => fleet.call(parameters).await,
-            Self::Executions(store) => store.execution_tool(parameters).await,
-            Self::TaskWorker(worker) => worker.call(parameters).await,
             Self::Computer(computer) => computer.call(parameters).await,
-            Self::Messages(store) => match parameters["name"].as_str() {
-                Some("device_tasks") => store.task_tool(parameters).await,
-                Some("device_agent_sessions") => store.agent_session_tool(parameters).await,
-                _ => store.message_tool(parameters).await,
-            },
         }
     }
 }
 async fn mcp_service(backend: McpBackend) -> Result<()> {
     let mut input = BufReader::new(tokio::io::stdin());
     let mut output = tokio::io::stdout();
-    // JSON escaping can expand a valid 16 KiB prompt beyond 64 KiB. Keep the
-    // larger frame bound specific to the opt-in run server; field limits apply below.
-    let frame_limit = if matches!(backend, McpBackend::Executions(_)) {
-        128 * 1024
-    } else {
-        MAX_FRAME
-    };
+    let frame_limit = MAX_FRAME;
     loop {
         // Stdio frames are newline-delimited JSON, with a bound before allocation can grow.
         let mut line = vec![];

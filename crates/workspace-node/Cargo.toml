@@ -2,13 +2,12 @@
 name = "cranibox-node"
 version = "0.1.0"
 edition = "2024"
-license = "Apache-2.0"
+license = "AGPL-3.0-only"
 rust-version = "1.89"
 
 [dependencies]
 # Recovery passphrases chosen by the owner.
 argon2 = "0.5"
-cranibox-llm = { path = "../cranibox-llm" }
 cranibox-agents = { path = "../cranibox-agents" }
 async-trait = "0.1"
 anyhow = "1"

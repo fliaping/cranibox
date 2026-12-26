@@ -1,25 +1,15 @@
 //! Shared outbound routes for the node CLI, Web and Tauri.
-pub mod activity;
-mod activity_snapshots;
-pub mod agent_sessions;
-mod agent_snapshots;
 pub mod browser;
 pub mod computer;
 pub mod config;
-mod copies;
 pub mod desktop;
 pub mod discovery;
 pub mod e2e;
-pub mod executions;
 pub mod files;
 pub mod identity;
 pub mod local_forward;
-pub mod messages;
 mod paths;
-pub mod project_sync;
-mod projects;
 pub mod roster;
-pub mod tasks;
 pub mod terminal;
 pub mod transport;
 
@@ -37,69 +27,7 @@ use std::path::{Path, PathBuf};
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     List,
-    Activity {
-        node: Option<String>,
-    },
-    Messages {
-        command: messages::Command,
-    },
-    Tasks {
-        command: tasks::Command,
-    },
-    AgentSessions {
-        node: Option<String>,
-        command: agent_sessions::Command,
-    },
-    Executions {
-        node: Option<String>,
-        command: executions::Command,
-    },
     Identity,
-    CopyRoot {
-        path: Option<PathBuf>,
-    },
-    CopyPrepare {
-        source: String,
-        target: String,
-        replica_id: String,
-        handoff: Option<crate::projects::handoff::Handoff>,
-    },
-    CopyAgentPrepare {
-        id: String,
-        adapter: executions::Adapter,
-        access: executions::Access,
-    },
-    CopyAgentStart {
-        id: String,
-        adapter: executions::Adapter,
-        access: executions::Access,
-        digest: String,
-    },
-    CopyAgentStatus {
-        id: String,
-        #[serde(default)]
-        stdout_offset: u64,
-        #[serde(default)]
-        stderr_offset: u64,
-    },
-    CopyAgentStop {
-        id: String,
-    },
-    CopyCommit {
-        id: String,
-        digest: String,
-    },
-    CopyPrepareResume {
-        id: String,
-    },
-    CopyStatus {
-        id: String,
-    },
-    CopyList,
-    CopyActivity,
-    CopyDiscard {
-        id: String,
-    },
     Listener {
         listener: Option<config::Listener>,
     },
@@ -196,19 +124,6 @@ pub enum Command {
         node: String,
         command: Value,
     },
-    Projects {
-        node: String,
-        command: crate::projects::Command,
-    },
-    AgentSync {
-        command: project_sync::Command,
-    },
-    ActivitySync {
-        command: project_sync::Command,
-    },
-    ProjectSync {
-        command: project_sync::Command,
-    },
 }
 
 /// Mark pinned keys for `node` as verified when `code` equals their pairing code.
@@ -252,20 +167,10 @@ fn verify_pairing(path: &Path, node: &str, code: &str) -> Result<Value> {
 #[derive(Clone)]
 pub struct Store {
     path: PathBuf,
-    local_projects: crate::projects::Store,
 }
 impl Store {
     pub fn new(path: PathBuf) -> Self {
-        let local_projects = crate::projects::Store::new(path.with_file_name("node-projects.json"));
-        Self {
-            path,
-            local_projects,
-        }
-    }
-    /// Embedded hosts retain their existing catalog instead of opening a second one.
-    pub fn with_local_projects(mut self, catalog: crate::projects::Store) -> Self {
-        self.local_projects = catalog;
-        self
+        Self { path }
     }
     pub fn list(&self) -> Result<Value> {
         match Config::read(&self.path) {
@@ -361,11 +266,6 @@ impl Store {
             previous = existing
                 .map(|r| r.token_file.clone())
                 .filter(|p| p != &token_file);
-            if !token.is_empty() {
-                self.forget_project_snapshot(&node)?;
-                self.forget_agent_snapshot(&node)?;
-                self.forget_activity_snapshot(&node)?;
-            }
             value.routes.insert(
                 node.clone(),
                 Route {
@@ -428,73 +328,6 @@ impl Store {
     pub async fn manage(&self, command: Command) -> Result<Value> {
         match command {
             Command::List => self.list(),
-            Command::Activity { node } => self.activity(node).await,
-            Command::ActivitySync { command } => {
-                let path = self.path.clone();
-                tokio::task::spawn_blocking(move || {
-                    project_sync::manage_kind(&path, command, project_sync::Kind::Activity)
-                })
-                .await?
-            }
-            Command::AgentSync { command } => {
-                let path = self.path.clone();
-                tokio::task::spawn_blocking(move || {
-                    project_sync::manage_kind(&path, command, project_sync::Kind::Agents)
-                })
-                .await?
-            }
-            Command::ProjectSync { command } => {
-                let path = self.path.clone();
-                tokio::task::spawn_blocking(move || project_sync::manage(&path, command)).await?
-            }
-            Command::Messages { command } => self.messages(command).await,
-            Command::Tasks { command } => self.tasks(command).await,
-            Command::AgentSessions { node, command } => self.agent_sessions(node, command).await,
-            Command::Executions { node, command } => self.node_executions(node, command).await,
-            Command::CopyRoot { path: root } => {
-                let path = self.path.clone();
-                tokio::task::spawn_blocking(move || {
-                    let root = root.map(|p| crate::projects::copy::root(&p)).transpose()?;
-                    Config::update(&path, |c| {
-                        c.copy_root = root;
-                        Ok(())
-                    })
-                    .map(|c| c.public_view())
-                })
-                .await?
-            }
-            Command::CopyPrepare {
-                source,
-                target,
-                replica_id,
-                handoff,
-            } => self.copy_prepare(source, target, replica_id, handoff).await,
-            Command::CopyAgentPrepare {
-                id,
-                adapter,
-                access,
-            } => self.copy_agent_prepare(id, adapter, access).await,
-            Command::CopyAgentStart {
-                id,
-                adapter,
-                access,
-                digest,
-            } => self.copy_agent_start(id, adapter, access, digest).await,
-            Command::CopyAgentStatus {
-                id,
-                stdout_offset,
-                stderr_offset,
-            } => {
-                self.copy_agent_status(id, stdout_offset, stderr_offset)
-                    .await
-            }
-            Command::CopyAgentStop { id } => self.copy_agent_stop(id).await,
-            Command::CopyCommit { id, digest } => self.copy_commit(id, digest).await,
-            Command::CopyPrepareResume { id } => self.copy_prepare_resume(id).await,
-            Command::CopyStatus { id } => self.copy_status(id).await,
-            Command::CopyList => self.copy_list(),
-            Command::CopyActivity => self.copy_activity(),
-            Command::CopyDiscard { id } => self.copy_discard(id),
             Command::Listener { .. } => {
                 anyhow::bail!("listener changes require a running local node")
             }
@@ -661,9 +494,6 @@ impl Store {
                     ensure!(valid_node_id(&node), "invalid node ID");
                     let mut removed = None;
                     let value = Config::update(&store.path, |value| {
-                        store.forget_project_snapshot(&node)?;
-                        store.forget_agent_snapshot(&node)?;
-                        store.forget_activity_snapshot(&node)?;
                         removed = Some(
                             value
                                 .routes
@@ -707,7 +537,6 @@ impl Store {
                     .post(&format!("/api/v1/nodes/{node}/terminal/sessions"), command)
                     .await
             }
-            Command::Projects { node, command } => self.projects(node, command).await,
         }
     }
 }

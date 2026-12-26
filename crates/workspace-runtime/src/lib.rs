@@ -4,7 +4,6 @@ pub mod config;
 pub mod journal;
 #[cfg(feature = "client")]
 pub mod peers;
-pub mod projects;
 pub mod protocol;
 
 pub async fn shutdown_signal() {

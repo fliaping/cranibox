@@ -2,7 +2,7 @@
 name = "cranibox-contracts"
 version = "0.1.0"
 edition = "2024"
-license = "Apache-2.0"
+license = "AGPL-3.0-only"
 rust-version = "1.89"
 description = "Shared Phase 0 contracts (C1–C8) between Cranibox workstreams: types, traits, constants and fixtures only."
 

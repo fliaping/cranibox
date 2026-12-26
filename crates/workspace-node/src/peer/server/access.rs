@@ -413,9 +413,7 @@ async fn guarded(
     let (parts, body) = request.into_parts();
     let bytes = match axum::body::to_bytes(
         body,
-        agent_workspace_runtime::projects::copy::MAX_WIRE
-            .max(agent_workspace_runtime::peers::files::MAX_WIRE)
-            .max(32 * 1024 * 1024),
+        agent_workspace_runtime::peers::files::MAX_WIRE.max(32 * 1024 * 1024),
     )
     .await
     {
@@ -634,15 +632,7 @@ async fn review(
         detail: recorder.detail.clone(),
         context,
     };
-    let gateway = match settings.backend {
-        ReviewBackend::Model => app
-            .models()
-            .await
-            .ok()
-            .and_then(|m| m.proxy.addresses.first().map(ToString::to_string)),
-        _ => None,
-    };
-    let reviewer = decision::reviewer(&settings, key, gateway);
+    let reviewer = decision::reviewer(&settings, key, None);
     decision::review(&settings, reviewer, &request).await
 }
 #[cfg(test)]

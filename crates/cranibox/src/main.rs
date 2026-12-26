@@ -11,9 +11,6 @@ const VERSION: &str = match option_env!("CRANIBOX_BUILD_VERSION") {
 #[tokio::main(worker_threads = 2)]
 async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
-    if agent_workspace_runtime::peers::tasks::worker::maybe_serve(&args).await? {
-        return Ok(());
-    }
     // `serve --daemon|status|stop`: before the managed launcher, which would otherwise
     // run the service in the foreground.
     if let Some(code) = cranibox_node::daemon::intercept(&args) {

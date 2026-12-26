@@ -1,16 +1,13 @@
 import { AccessLog, AccessSurfaces } from "../access/Access";
 import { RemoteApprovals, useRemote } from "../access/Remote";
-import { Activity, Boxes, FolderGit2, Globe, Inbox, Languages, Menu, Monitor, Moon, Plus, RefreshCw, Search, Settings as SettingsIcon, Sparkles, SquareTerminal, Sun, X, type LucideIcon } from "lucide-react";
+import { Activity, Boxes, Globe, Inbox, Languages, Menu, Monitor, Moon, Plus, RefreshCw, Search, Settings as SettingsIcon, SquareTerminal, Sun, X, type LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Overlays } from "../overlays";
-import { Agents, Browser, Diagnostics, NetworkPage as DomainsPage, Overview, Resources, Services } from "../pages";
+import { Browser, Diagnostics, NetworkPage as DomainsPage, Overview, Resources, Services } from "../pages";
 import { Desktop } from "../pages/Desktop";
 import { History } from "../pages/History";
-import { Messages } from "../pages/Messages";
 import { Performance } from "../pages/Performance";
-import { Projects } from "../pages/Projects";
-import { Tasks } from "../pages/Tasks";
 import { Onboarding as WorkspaceOnboarding } from "../pages/Onboarding";
 import { TerminalWindow, TerminalWindowToggle } from "../terminal/TerminalWindow";
 import { useTerminalWindow } from "../terminal/TerminalWindowContext";
@@ -22,7 +19,6 @@ import { devicePath, Devices } from "./Home";
 import { AgentAccess, IdentitySettings } from "./Identity";
 import { NetworkPage } from "./Network";
 import { Approvals } from "./Inbox";
-import { Models } from "./Models";
 import { PairingSheet } from "./Pairing";
 import { Palette, type Command } from "./Palette";
 import { SetupGuide } from "./Setup";
@@ -31,10 +27,10 @@ import { useTerminalNode } from "./targets";
 import { Alert, DeviceIcon, Empty, Loading, PageHead, Sheet, StatusButton, SubTabs, Tabs, formatDeviceLabel, isThis, type TabItem, type Translate } from "./ui";
 import "./app.css";
 
-type SectionId = "devices" | "inbox" | "projects" | "models" | "settings";
+type SectionId = "devices" | "inbox" | "settings";
 type Page = { path: string; section: SectionId; title: (t: Translate) => string; description?: (t: Translate) => string; element: ReactNode; heading?: boolean | "hidden"; workspace?: boolean };
 const workspacePaths = ["/overview", "/desktop", "/network", "/services", "/resources", "/browser", "/performance", "/diagnostics", "/history"];
-function pages(models: ReactNode): Page[] {
+function pages(): Page[] {
   return [
     // Devices are the home of the app: what you have, how it is connected, and one click into each.
     { path: "/app/devices", section: "devices", title: t => t("设备", "Devices"), element: <Devices /> },
@@ -42,12 +38,7 @@ function pages(models: ReactNode): Page[] {
     // Inbox: everything that waits for a decision, and the record of what was decided.
     { path: "/app/inbox", section: "inbox", title: t => t("审批", "Approvals"), heading: true, description: t => t("配对、Agent 工具、屏幕控制：重要的事先经过你。", "Pairing, agent tools, screen control: important things come to you first."), element: <Approvals /> },
     { path: "/app/approvals", section: "inbox", title: t => t("其他设备的请求", "On other devices"), element: <RemoteApprovals /> },
-    { path: "/tasks", section: "inbox", title: t => t("任务", "Tasks"), heading: "hidden", element: <Tasks /> },
-    { path: "/messages", section: "inbox", title: t => t("消息", "Messages"), heading: "hidden", element: <Messages /> },
     { path: "/app/access-log", section: "inbox", title: t => t("操作记录", "Operation log"), element: <AccessLog /> },
-    { path: "/projects", section: "projects", title: t => t("项目与会话", "Projects & sessions"), element: <Projects /> },
-    { path: "/app/models", section: "models", title: t => t("模型与 Agent", "Models & agents"), heading: true, description: t => t("连接订阅，为每个 Agent 选择模型。", "Connect subscriptions and choose a model for each agent."), element: models },
-    { path: "/agents", section: "models", title: t => t("工作区 Agent", "Workspace agents"), element: <Agents />, workspace: true },
     { path: "/app/settings", section: "settings", title: t => t("通用", "General"), heading: true, description: t => t("更新、外观、语言与隐私。", "Updates, appearance, language and privacy."), element: <Settings /> },
     { path: "/app/this", section: "settings", title: t => t("能力与权限", "Capabilities & permissions"), heading: true, description: t => t("这台设备提供的终端、桌面、Computer Use 与浏览器：安装、系统授权与共享。", "Terminal, desktop, Computer Use and browser on this device: install, system permissions and sharing."), element: <Capabilities /> },
     { path: "/nodes", section: "settings", title: t => t("网络", "Network"), element: <NetworkPage /> },
@@ -68,13 +59,10 @@ function pages(models: ReactNode): Page[] {
 const sections: { id: SectionId; to: string; icon: LucideIcon; label: (t: Translate) => string }[] = [
   { id: "devices", to: "/app/devices", icon: Monitor, label: t => t("设备", "Devices") },
   { id: "inbox", to: "/app/inbox", icon: Inbox, label: t => t("待办", "Inbox") },
-  { id: "projects", to: "/projects", icon: FolderGit2, label: t => t("项目与会话", "Projects & sessions") },
-  { id: "models", to: "/app/models", icon: Sparkles, label: t => t("Agent 与模型", "Agents & models") },
   { id: "settings", to: "/app/settings", icon: SettingsIcon, label: t => t("设置", "Settings") },
 ];
 function sectionTabs(section: SectionId, t: Translate, workspace: boolean, approvals: number, remote: number): TabItem[] {
-  if (section === "inbox") return [{ to: "/app/inbox", label: t("审批", "Approvals"), count: approvals }, { to: "/app/approvals", label: t("其他设备的请求", "On other devices"), count: remote }, { to: "/tasks", label: t("任务", "Tasks") }, { to: "/messages", label: t("消息", "Messages") }, { to: "/app/access-log", label: t("操作记录", "Operation log") }];
-  if (section === "models") return workspace ? [{ to: "/app/models", label: t("模型与 Agent", "Models & agents") }, { to: "/agents", label: t("工作区 Agent", "Workspace agents") }] : [];
+  if (section === "inbox") return [{ to: "/app/inbox", label: t("审批", "Approvals"), count: approvals }, { to: "/app/approvals", label: t("其他设备的请求", "On other devices"), count: remote }, { to: "/app/access-log", label: t("操作记录", "Operation log") }];
   if (section === "settings") return [{ to: "/app/settings", label: t("通用", "General") }, { to: "/app/this", label: t("能力与权限", "Capabilities") }, { to: "/nodes", label: t("网络", "Network") }, { to: "/app/identity", label: t("身份与安全", "Identity & security") }, { to: "/app/agent-access", label: t("Agent 接入", "Agent access") }, ...(workspace ? [{ to: "/overview", label: t("工作区", "Workspace") }] : [])];
   return [];
 }
@@ -100,15 +88,15 @@ function TerminalRoute() {
   return null;
 }
 const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K";
-export function Shell({ chatUrl = "/proxy/3080/" }: { chatUrl?: string }) {
+export function Shell(_props: { chatUrl?: string }) {
   const app = useApp(), { t, approvals, status, loading, error, notice, setNotice, refresh, thisDevice, theme, setTheme, locale, setLocale, devices, setPairing } = app;
   const workspace = useWorkspace(), remote = useRemote();
   const location = useLocation(), navigate = useNavigate();
   const { openTerminal } = useTerminalWindow(), terminalNode = useTerminalNode();
-  const [menu, setMenu] = useState(false), [statusOpen, setStatusOpen] = useState(false), [adding, setAdding] = useState(false), [palette, setPalette] = useState(false);
+  const [menu, setMenu] = useState(false), [statusOpen, setStatusOpen] = useState(false), [palette, setPalette] = useState(false);
   const main = useRef<HTMLElement>(null), sidebar = useRef<HTMLElement>(null), trigger = useRef<HTMLButtonElement>(null);
   const hasWorkspace = workspace.available === true;
-  const all = pages(<Models chatUrl={chatUrl} adding={adding} setAdding={setAdding} />);
+  const all = pages();
   const path = location.pathname;
   const device = path.startsWith("/app/device/");
   const page = all.find(item => item.path === path);
@@ -250,8 +238,8 @@ export function Shell({ chatUrl = "/proxy/3080/" }: { chatUrl?: string }) {
       <p>{status?.state === "local" ? t("暂时连不上你的其他设备。本机的一切照常可用，恢复连接后会自动同步。", "None of your other devices are reachable right now. Everything on this device keeps working and syncs once they reconnect.")
         : status?.state === "offline" ? t("本机节点暂时离线。", "This device's node is offline.")
         : t("设备之间端到端加密：", "End-to-end encrypted between your devices: ") + pathSummary(devices, t) + t("。", ".")}</p>
-      <p>{t("可用模型：", "Available models: ")}{status?.models_available || 0} · {t("待审批：", "Pending approvals: ")}{approvals.length}</p>
-      <div className="cx-actions"><button className="cx-btn" onClick={() => { setStatusOpen(false); navigate("/nodes"); }}>{t("网络设置", "Network settings")}</button><button className="cx-btn" onClick={() => { setStatusOpen(false); navigate("/app/models"); }}>{t("管理模型", "Manage models")}</button><button className="cx-btn" onClick={() => { setStatusOpen(false); navigate("/app/inbox"); }}>{t("打开待办", "Open inbox")}</button></div>
+      <p>{t("待审批：", "Pending approvals: ")}{approvals.length}</p>
+      <div className="cx-actions"><button className="cx-btn" onClick={() => { setStatusOpen(false); navigate("/nodes"); }}>{t("网络设置", "Network settings")}</button><button className="cx-btn" onClick={() => { setStatusOpen(false); navigate("/app/inbox"); }}>{t("打开待办", "Open inbox")}</button></div>
     </Sheet>}
   </div>;
 }

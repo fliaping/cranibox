@@ -1,12 +1,11 @@
-//! The device owns its shells and catalog; peer connections are only transports.
+//! The device owns its shells; peer connections are only transports.
 use crate::peer::{self, config::Config};
 use agent_workspace_pty::engine::{Engine, Manage};
 use agent_workspace_runtime::{
     peers::terminal::{Event, Input},
-    projects::{Catalog, Command, Store},
     protocol::MAX_PARALLEL,
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::{Mutex, Semaphore, mpsc};
@@ -16,7 +15,6 @@ pub struct LocalNode {
     pub id: String,
     app: tokio::sync::OnceCell<Arc<crate::app::Service>>,
     path: PathBuf,
-    catalog: Store,
     pub(crate) engine: Engine,
     stop: CancellationToken,
     peer: Mutex<Option<peer::Running>>,
@@ -24,10 +22,6 @@ pub struct LocalNode {
     browser_service: agent_workspace_runtime::peers::browser::manager::Service,
     network: crate::network::Service,
     iroh: Mutex<Option<peer::transport_iroh::Service>>,
-    messages: crate::messages::Service,
-    supervisor: crate::supervisor::Service,
-    task_worker: crate::task_worker::Service,
-    project_sync: crate::project_sync::Service,
     paths_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     identity_lock: Mutex<Option<std::fs::File>>,
     /// Pairing requests received on this device's public relay address.
@@ -35,40 +29,18 @@ pub struct LocalNode {
 }
 impl LocalNode {
     pub async fn start(path: PathBuf) -> Result<Self> {
-        let catalog = Store::new(path.with_file_name("node-projects.json"));
         let state = std::path::absolute(path.parent().unwrap_or(std::path::Path::new(".")))?;
         let engine = Engine::hosted(peer::home()?, state).await;
-        Self::start_with(path, engine, catalog).await
+        Self::start_with(path, engine).await
     }
     /// Embed a node in an existing host without starting another terminal engine.
-    pub async fn start_with(path: PathBuf, engine: Engine, catalog: Store) -> Result<Self> {
+    pub async fn start_with(path: PathBuf, engine: Engine) -> Result<Self> {
         let lock = peer::service_lock(&path)?;
         let config = Config::update(&path, |_| Ok(()))?;
-        let migration = catalog.clone();
-        let owner = config.node_id.clone();
-        tokio::task::spawn_blocking(move || migration.claim_host(&owner)).await??;
         let slots = Arc::new(Semaphore::new(MAX_PARALLEL));
         let stop = CancellationToken::new();
-        let peer = peer::start_with_catalog(
-            path.clone(),
-            engine.clone(),
-            slots.clone(),
-            stop.clone(),
-            catalog.clone(),
-        )
-        .await?;
-        let supervisor = match crate::supervisor::Service::start(
-            path.clone(),
-            config.node_id.clone(),
-            stop.clone(),
-        ) {
-            Ok(service) => service,
-            Err(error) => {
-                stop.cancel();
-                let _ = peer.shutdown().await;
-                return Err(error);
-            }
-        };
+        let peer =
+            peer::start_node(path.clone(), engine.clone(), slots.clone(), stop.clone()).await?;
         if let Some(dir) = path.parent() {
             agent_workspace_runtime::peers::computer::cua::embedded::configure(dir);
         }
@@ -94,9 +66,6 @@ impl LocalNode {
             path.clone(),
             stop.clone().cancelled_owned(),
         );
-        let task_worker = crate::task_worker::Service::start(path.clone(), stop.clone());
-        let project_sync = crate::project_sync::Service::start(path.clone(), stop.clone());
-        let messages = crate::messages::Service::start(path.clone(), stop.clone());
         let network =
             crate::network::Service::start(path.clone(), peer.network_endpoint(), stop.clone());
         let iroh = peer::transport_iroh::Service::start(
@@ -111,16 +80,11 @@ impl LocalNode {
             app: tokio::sync::OnceCell::new(),
             id: config.node_id,
             path,
-            catalog,
             engine,
             desktop_service,
             browser_service,
             network,
             iroh: Mutex::new(Some(iroh)),
-            messages,
-            supervisor,
-            task_worker,
-            project_sync,
             paths_task: Mutex::new(Some(paths_task)),
             stop,
             peer: Mutex::new(Some(peer)),
@@ -156,7 +120,7 @@ impl LocalNode {
         command: agent_workspace_runtime::peers::Command,
     ) -> Result<Value> {
         use agent_workspace_runtime::peers::{Command, Store};
-        let store = Store::new(self.path.clone()).with_local_projects(self.catalog.clone());
+        let store = Store::new(self.path.clone());
         if matches!(
             &command,
             Command::BrowserOwner {
@@ -172,7 +136,6 @@ impl LocalNode {
                     .context("local node is stopping")?
                     .computer_owner(command)
             };
-            // A slow provider request must not hold the host lock and delay emergency stop.
             action.await?
         } else if let Command::Listener { listener } = command {
             let mut peer = self.peer.lock().await;
@@ -216,18 +179,6 @@ impl LocalNode {
     }
     pub async fn manage_network(&self, command: crate::network::Command) -> Result<Value> {
         self.network.manage(command).await
-    }
-    pub async fn projects(&self, mut command: Command) -> Result<Value> {
-        if let Command::Register { node, .. } = &mut command
-            && node.is_none()
-        {
-            *node = Some(self.id.clone());
-        }
-        let catalog = projects_in(self.catalog.clone(), &self.id, &self.engine, command).await?;
-        Ok(
-            json!({"owner":self.id,"revision":catalog.revision,"projects":catalog.projects,
-            "permissions":{"projects":true,"terminals":true}}),
-        )
     }
     pub async fn sessions(&self, command: Manage) -> Result<Value> {
         self.engine.manage(command).await
@@ -292,11 +243,7 @@ impl LocalNode {
             },
             self.network.shutdown(),
             self.desktop_service.shutdown(),
-            self.browser_service.shutdown(),
-            self.messages.shutdown(),
-            self.task_worker.shutdown(),
-            self.project_sync.shutdown(),
-            self.supervisor.shutdown()
+            self.browser_service.shutdown()
         );
         let result = if let Some(peer) = self.peer.lock().await.take() {
             peer.shutdown().await
@@ -304,8 +251,6 @@ impl LocalNode {
             Ok(())
         };
         self.engine.shutdown().await;
-        // Ownership ends after shutdown, even when callers retain an Arc or
-        // a concurrently spawned child briefly inherits the file descriptor.
         if let Some(lock) = self.identity_lock.lock().await.take() {
             fs2::FileExt::unlock(&lock)
                 .context("release the stopped local node's identity lock")?;
@@ -330,25 +275,6 @@ impl LocalNode {
             .desktop_page()
             .await
     }
-}
-
-pub(crate) async fn projects_in(
-    store: Store,
-    owner: &str,
-    engine: &Engine,
-    command: Command,
-) -> Result<Catalog> {
-    if let Command::Bind { terminal_id, .. } = &command {
-        let sessions = engine.manage(Manage::List).await?;
-        ensure!(
-            sessions["sessions"]
-                .as_array()
-                .is_some_and(|values| values.iter().any(|s| s["id"].as_str() == Some(terminal_id))),
-            "terminal session unavailable"
-        );
-    }
-    let owner = owner.to_owned();
-    tokio::task::spawn_blocking(move || store.apply_owned(command, &owner)).await?
 }
 
 pub struct Terminal {
@@ -398,14 +324,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn local_catalog_and_shell_survive_detach_and_restart() {
+    async fn local_shell_survives_detach_and_restart() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("peers.json");
-        // This test exercises the embedded native engine's shutdown contract.
         async fn start(path: PathBuf) -> Result<LocalNode> {
-            let catalog = Store::new(path.with_file_name("node-projects.json"));
             let home = path.parent().unwrap().to_owned();
-            LocalNode::start_with(path, Engine::new(home), catalog).await
+            LocalNode::start_with(path, Engine::new(home)).await
         }
         let local = Arc::new(start(path.clone()).await.unwrap());
         assert!(
@@ -413,20 +337,6 @@ mod tests {
             "one Shell owner per identity"
         );
         assert!(!root.path().join("settings.json").exists());
-        let catalog = local
-            .projects(Command::Register {
-                project_id: None,
-                name: "Local project".into(),
-                node: None,
-                path: root.path().to_string_lossy().into(),
-            })
-            .await
-            .unwrap();
-        let replica = catalog["projects"][0]["replicas"][0]["id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        assert_eq!(catalog["projects"][0]["replicas"][0]["node"], local.id);
         let shell = local
             .sessions(Manage::Create {
                 name: "Device Shell".into(),
@@ -435,31 +345,6 @@ mod tests {
             .await
             .unwrap();
         let id = shell["session"]["id"].as_str().unwrap().to_owned();
-        assert!(
-            local
-                .projects(Command::Bind {
-                    replica_id: replica.clone(),
-                    terminal_id: uuid::Uuid::new_v4().to_string()
-                })
-                .await
-                .is_err()
-        );
-        let saved = local
-            .projects(Command::Bind {
-                replica_id: replica,
-                terminal_id: id.clone(),
-            })
-            .await
-            .unwrap();
-        let remote = projects_in(
-            local.catalog.clone(),
-            &local.id,
-            &local.engine,
-            Command::List {},
-        )
-        .await
-        .unwrap();
-        assert_eq!(remote.projects[0].replicas[0].sessions[0].terminal_id, id);
         let mut first = local.attach(&id, 80, 24, false).await.unwrap();
         first
             .send(Input::Input {
@@ -476,7 +361,6 @@ mod tests {
             })
             .unwrap();
         expect(&mut second, "LOCAL_VALUE:kept").await;
-        assert_eq!(local.projects(Command::List {}).await.unwrap(), saved);
         assert_eq!(
             local.sessions(Manage::List).await.unwrap()["sessions"][0]["id"],
             id
@@ -493,13 +377,12 @@ mod tests {
         let reopened = start(path).await.unwrap();
         drop(local);
         assert_eq!(reopened.id, identity);
-        assert_eq!(reopened.projects(Command::List {}).await.unwrap(), saved);
         assert!(
             reopened.sessions(Manage::List).await.unwrap()["sessions"]
                 .as_array()
                 .unwrap()
                 .is_empty(),
-            "restart must not silently recreate a bound Shell"
+            "restart must not silently recreate a Shell"
         );
         reopened.shutdown().await.unwrap();
     }

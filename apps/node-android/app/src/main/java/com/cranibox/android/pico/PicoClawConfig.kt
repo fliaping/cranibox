@@ -43,7 +43,7 @@ object PicoClawConfig {
 
     @Serializable
     data class ModelSettings(
-        val useLocalGateway: Boolean = true,
+        val useLocalGateway: Boolean = false,
         val customApiBase: String = "",
         val customApiKey: String = "",
         val customModel: String = "gpt-4o-mini",

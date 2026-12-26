@@ -65,8 +65,8 @@ export function AppProvider({ api, language, openExternal, onLocale, children }:
   const t = useCallback<Translate>((zh, en) => (locale.startsWith("zh") ? zh : en), [locale]);
   const [status, setStatus] = useState<Pill | null>(null), [devices, setDevices] = useState<Device[]>([]),
     [approvals, setApprovals] = useState<Approval[]>([]), [agents, setAgents] = useState<Agent[]>([]),
-    [models, setModels] = useState<Model[]>([]), [accounts, setAccounts] = useState<Account[]>([]),
-    [presets, setPresets] = useState<Preset[]>([]);
+    [models] = useState<Model[]>([]), [accounts] = useState<Account[]>([]),
+    [presets] = useState<Preset[]>([]);
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
   const [pairing, setPairing] = useState(false);
   const [access, setAccess] = useState<AccessView | null>(null), [accessError, setAccessError] = useState("");
@@ -80,9 +80,6 @@ export function AppProvider({ api, language, openExternal, onLocale, children }:
         api.call<Device[]>("GET", "/devices").then(setDevices),
         api.call<Approval[]>("GET", "/approvals").then(setApprovals),
         api.call<Agent[]>("GET", "/agents").then(setAgents),
-        api.call<Model[]>("GET", "/models/models").then(setModels),
-        api.call<Account[]>("GET", "/models/accounts").then(setAccounts),
-        api.call<Preset[]>("GET", "/models/presets").then(setPresets),
       ]);
       const failed = results.find(result => result.status === "rejected");
       setError(failed?.status === "rejected" ? String(failed.reason instanceof Error ? failed.reason.message : failed.reason) : "");

@@ -2,14 +2,11 @@
 //! Reads the existing mailbox count; approving still happens in the Web UI or CLI.
 use std::path::PathBuf;
 
-/// Messages held for the owner, or 0 when the mailbox is unavailable.
+/// Pending access approvals waiting for the owner, or 0 when unavailable.
 pub async fn held(path: PathBuf) -> u64 {
-    use agent_workspace_runtime::peers::{Store, messages::Command};
-    Store::new(path)
-        .messages(Command::Held)
-        .await
-        .ok()
-        .and_then(|view| view["held"].as_array().map(|held| held.len() as u64))
+    cranibox_node::access::Store::new(&path)
+        .view()
+        .map(|view| view.pending.len() as u64)
         .unwrap_or(0)
 }
 

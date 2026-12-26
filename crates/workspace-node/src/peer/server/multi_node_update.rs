@@ -13,7 +13,6 @@ use agent_workspace_runtime::{
     },
 };
 use cranibox_contracts::roster::{Role, RosterMember, RosterView};
-use cranibox_llm::vault::VaultKeys;
 use flate2::{Compression, write::GzEncoder};
 use sha2::{Digest, Sha512};
 use std::{fs, path::Path as FsPath};
@@ -175,16 +174,10 @@ async fn exercise_nodes(root: &FsPath) {
         .enumerate()
         .map(|(n, identity)| {
             let public = identity.public();
-            let keys = VaultKeys::new(
-                public.node_id.clone(),
-                public.signing_key.clone(),
-                *identity.noise_private(),
-                Arc::new(|_| String::new()),
-            );
             RosterMember {
                 node_id: public.node_id.clone(),
                 signing_key: public.signing_key.clone(),
-                x25519_pub: keys.encryption_public(),
+                x25519_pub: public.noise_key.clone(),
                 role: if n == 0 { Role::Hub } else { Role::Node },
                 priority: n as u8,
                 is_claude_node: false,
@@ -224,12 +217,11 @@ async fn exercise_nodes(root: &FsPath) {
     let mut running = Vec::new();
     let mut addresses = Vec::new();
     for path in &paths {
-        let node = start_with_catalog(
+        let node = start_node(
             path.clone(),
             Engine::new(path.with_file_name("home")),
             Arc::new(Semaphore::new(1)),
             stop.clone(),
-            agent_workspace_runtime::projects::Store::new(path.with_file_name("projects.json")),
         )
         .await
         .unwrap();

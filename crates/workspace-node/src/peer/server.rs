@@ -27,23 +27,15 @@ use std::{
 use tokio::sync::{Mutex, Semaphore, mpsc};
 use tokio_util::sync::CancellationToken;
 mod access;
-mod activity;
-mod agent_sessions;
 mod browser;
 mod computer;
-mod copies;
 mod desktop;
 mod e2e;
-mod executions;
-mod llm;
-mod messages;
 use crate::peer::secure_ws::SecureSocket;
 #[cfg(test)]
 mod multi_node;
 #[cfg(test)]
 mod multi_node_update;
-mod projects;
-mod tasks;
 mod update;
 mod vault;
 
@@ -84,7 +76,6 @@ pub(crate) struct App {
     path: PathBuf,
     node: String,
     engine: Engine,
-    catalog: agent_workspace_runtime::projects::Store,
     jobs: Arc<Mutex<BTreeMap<String, Job>>>,
     slots: Arc<Semaphore>,
     streams: Arc<Semaphore>,
@@ -908,21 +899,18 @@ pub async fn start(
     if !path.try_exists()? || Config::read(&path)?.listener.is_none() {
         return Ok(None);
     }
-    let catalog =
-        agent_workspace_runtime::projects::Store::new(path.with_file_name("node-projects.json"));
-    let running = start_with_catalog(path, engine, slots, stop, catalog).await?;
+    let running = start_node(path, engine, slots, stop).await?;
     if let Some(error) = &running.listener_error {
         anyhow::bail!("{error}");
     }
     Ok(Some(running))
 }
 
-pub(crate) async fn start_with_catalog(
+pub(crate) async fn start_node(
     path: PathBuf,
     engine: Engine,
     slots: Arc<Semaphore>,
     stop: CancellationToken,
-    catalog: agent_workspace_runtime::projects::Store,
 ) -> Result<Running> {
     // Migrate plaintext grants to digests, create the node key and sign grants once.
     let configuration = match Config::read(&path) {
@@ -944,7 +932,6 @@ pub(crate) async fn start_with_catalog(
         path,
         node: configuration.node_id,
         engine,
-        catalog,
         jobs: Arc::default(),
         slots,
         streams: Arc::new(Semaphore::new(4)),
@@ -1008,18 +995,6 @@ pub(crate) fn mesh_router(app: App, network_discovery: bool) -> Router {
         .route("/nodes/{node}/computer", post(computer::manage))
         .route("/nodes/{node}/browser", post(browser::manage))
         .route("/nodes/{node}/browser/ws", get(browser::upgrade))
-        .route("/nodes/{node}/projects", post(projects::manage))
-        .route("/nodes/{node}/projects/sync", post(projects::sync))
-        .route("/nodes/{node}/messages", post(messages::receive))
-        .route("/nodes/{node}/activity", get(activity::read))
-        .route("/nodes/{node}/messages/{id}", get(messages::receipt))
-        .route("/nodes/{node}/tasks", post(tasks::receive))
-        .route("/nodes/{node}/tasks/{id}/{dispatch}", get(tasks::receipt))
-        .route("/nodes/{node}/agent-sessions", get(agent_sessions::list))
-        .route(
-            "/nodes/{node}/executions",
-            post(executions::manage).layer(DefaultBodyLimit::max(128 * 1024)),
-        )
         .route(
             "/nodes/{node}/update",
             get(update::read)
@@ -1036,25 +1011,6 @@ pub(crate) fn mesh_router(app: App, network_discovery: bool) -> Router {
         )
         .route("/nodes/{node}/files/read", post(file_read))
         .route("/nodes/{node}/files/list", post(file_list))
-        .route("/nodes/{node}/projects/export", post(copies::export))
-        .route(
-            "/nodes/{node}/projects/import",
-            post(copies::import).layer(DefaultBodyLimit::max(
-                agent_workspace_runtime::projects::copy::MAX_WIRE,
-            )),
-        )
-        .route("/nodes/{node}/projects/copy-status", post(copies::status))
-        .route(
-            "/nodes/{node}/projects/transfer",
-            post(copies::transfer).layer(DefaultBodyLimit::max(
-                agent_workspace_runtime::projects::copy::MAX_WIRE,
-            )),
-        )
-        // Phase 0 mount points (C2); WS6 implements llm.rs and vault.rs.
-        .nest(
-            cranibox_contracts::net::routes::LLM_MOUNT,
-            llm::routes(app.clone()),
-        )
         .nest(
             cranibox_contracts::net::routes::VAULT_MOUNT,
             vault::routes(app.clone()),
@@ -1202,14 +1158,11 @@ mod mesh_tests {
             Ok(())
         })
         .unwrap();
-        let running = start_with_catalog(
+        let running = start_node(
             path.clone(),
             Engine::new(root.path().join("home")),
             Arc::new(Semaphore::new(1)),
             CancellationToken::new(),
-            agent_workspace_runtime::projects::Store::new(
-                path.with_file_name("node-projects.json"),
-            ),
         )
         .await
         .unwrap();
@@ -1316,35 +1269,31 @@ mod mesh_tests {
     }
 
     #[tokio::test]
-    async fn model_routes_require_roster_membership_as_well_as_a_grant() {
+    async fn roster_route_requires_owner_membership_and_verified_transport() {
         let f = fixture(
             Permissions {
-                llm: true,
+                exec: true,
                 ..Permissions::default()
             },
             true,
         )
         .await;
-        let llm = format!("/api/v1/mesh/nodes/{}/llm/health", f.target);
-        let chat = format!("/api/v1/mesh/nodes/{}/llm/v1/chat/completions", f.target);
-        let vault = format!("/api/v1/mesh/nodes/{}/vault/pull", f.target);
+        let roster = format!("/api/v1/mesh/nodes/{}/vault/roster", f.target);
         let auth = || iroh(&f.caller, f.caller_key);
-        assert_eq!(call(&f, &llm, auth()).await, StatusCode::FORBIDDEN);
-        assert_eq!(call(&f, &chat, auth()).await, StatusCode::FORBIDDEN);
-        // Granted llm only: vault is forbidden.
-        assert_eq!(call(&f, &vault, auth()).await, StatusCode::FORBIDDEN);
+        // Paired peer not in owner roster: forbidden.
+        assert_eq!(call(&f, &roster, auth()).await, StatusCode::FORBIDDEN);
         // Existing routes see the same caller.
         let nodes = call(&f, "/api/v1/mesh/nodes", auth()).await;
         assert_eq!(nodes, StatusCode::OK);
         // Wrong key, unknown node, missing key, or no credential at all: rejected.
         assert_eq!(
-            call(&f, &llm, iroh(&f.caller, [7; 32])).await,
+            call(&f, &roster, iroh(&f.caller, [7; 32])).await,
             StatusCode::UNAUTHORIZED
         );
         assert_eq!(
             call(
                 &f,
-                &llm,
+                &roster,
                 iroh("node-3d4e5f60718293a4b5c6d7e8f90a1b2c", f.caller_key)
             )
             .await,
@@ -1353,12 +1302,12 @@ mod mesh_tests {
         let mut keyless = auth().unwrap();
         keyless.endpoint_id = None;
         assert_eq!(
-            call(&f, &llm, Some(keyless)).await,
+            call(&f, &roster, Some(keyless)).await,
             StatusCode::UNAUTHORIZED
         );
-        assert_eq!(call(&f, &llm, None).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(call(&f, &roster, None).await, StatusCode::UNAUTHORIZED);
         // Another target node in the path is not served here.
-        let elsewhere = "/api/v1/mesh/nodes/node-3d4e5f60718293a4b5c6d7e8f90a1b2c/llm/health";
+        let elsewhere = "/api/v1/mesh/nodes/node-3d4e5f60718293a4b5c6d7e8f90a1b2c/vault/roster";
         assert_eq!(call(&f, elsewhere, auth()).await, StatusCode::NOT_FOUND);
         f.running.shutdown().await.unwrap();
     }

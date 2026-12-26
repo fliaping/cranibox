@@ -90,24 +90,19 @@ async fn a_new_member_propagates_without_model_access_or_pairing_every_pair() {
                 .issue(&owner, members.clone())
                 .unwrap();
         }
-        let node = start_with_catalog(
+        let node = start_node(
             path.clone(),
             Engine::new(path.with_file_name("home")),
             Arc::new(Semaphore::new(1)),
             stop.clone(),
-            agent_workspace_runtime::projects::Store::new(path.with_file_name("projects.json")),
         )
         .await
         .unwrap();
         let model_stop = CancellationToken::new();
         model_stop.cancel();
-        let service = crate::models::Models::start_on(
-            path.clone(),
-            model_stop,
-            Some(vec!["127.0.0.1:0".parse().unwrap()]),
-        )
-        .await
-        .unwrap();
+        let service = crate::models::Models::start(path.clone(), model_stop)
+            .await
+            .unwrap();
         assert!(node.app.models.set(service.clone()).is_ok());
         running.push(node);
         models.push(service);
@@ -182,7 +177,6 @@ async fn a_new_member_propagates_without_model_access_or_pairing_every_pair() {
         transports.push(transport);
     }
     assert!(!models[0].roster.is_owner_node(&members[2].node_id));
-    assert!(!models[0].router.probe(&members[1].node_id).await);
     models[0].tick().await.unwrap();
     assert!(
         models[0].roster.is_owner_node(&members[2].node_id),

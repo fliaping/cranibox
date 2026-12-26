@@ -43,7 +43,7 @@ pub async fn observe(
     }
     path.rtt_ms = path.rtt_ms.or(Some(fallback_rtt.min(MAX_RTT)));
     let _ = record(peers, &config.node_id, peer, path, now());
-    let _ = super::known::update(peers, peer, |k| k.learn(answer, cranibox_llm::auth::now()));
+    let _ = super::known::update(peers, peer, |k| k.learn(answer, crate::models::now()));
     let owner = RosterStore::load(peers.with_file_name("models").join("roster.json"))
         .is_ok_and(|r| r.is_owner_node(&config.node_id) && r.is_owner_node(peer));
     if owner {

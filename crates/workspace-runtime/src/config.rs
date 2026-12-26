@@ -59,16 +59,6 @@ pub fn lock_credentials(path: &Path) -> Result<fs::File> {
     fs2::FileExt::lock_exclusive(&file)?;
     Ok(file)
 }
-/// Background readers yield to an operator's in-flight request instead of
-/// occupying a blocking thread waiting for the same remote connection.
-pub(crate) fn try_lock_credentials(path: &Path) -> Result<Option<fs::File>> {
-    let file = credentials_lock_file(path)?;
-    match fs2::FileExt::try_lock_exclusive(&file) {
-        Ok(()) => Ok(Some(file)),
-        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(None),
-        Err(error) => Err(error.into()),
-    }
-}
 pub fn write_private(path: &Path, bytes: &[u8], replace: bool) -> Result<()> {
     let parent = path
         .parent()

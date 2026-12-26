@@ -32,13 +32,6 @@ pub async fn run_program(mut args: Vec<String>, version: &str) -> anyhow::Result
 }
 
 pub async fn run_from(args: Vec<String>) -> anyhow::Result<()> {
-    if agent_workspace_runtime::peers::tasks::worker::maybe_serve(
-        &std::env::args().collect::<Vec<_>>(),
-    )
-    .await?
-    {
-        return Ok(());
-    }
     // `serve --daemon`, `serve status` and `serve stop` (normally handled before this,
     // so that a managed runtime is not started in the foreground).
     if let Some(code) = crate::daemon::intercept(&args) {
@@ -115,20 +108,6 @@ pub async fn run_from(args: Vec<String>) -> anyhow::Result<()> {
         }
         Some(agent::Command::AppMcp { data, service }) => {
             return crate::app_mcp::run(peer_path, data, &service).await;
-        }
-        Some(agent::Command::Peer {
-            command:
-                crate::peer::Command::Messages {
-                    action:
-                        crate::peer::Messages::HookConfig {
-                            harness,
-                            wake_on_stop,
-                        },
-                },
-        }) => {
-            let config = crate::peer::hook::config(harness, wake_on_stop, &args.config)?;
-            println!("{}", serde_json::to_string_pretty(&config)?);
-            return Ok(());
         }
         Some(agent::Command::Peer { command }) => {
             return Box::pin(crate::peer::run(peer_path, command)).await;

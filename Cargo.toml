@@ -3,7 +3,6 @@ members = [
     "crates/cranibox-contracts",
     "crates/cranibox-net",
     "crates/cranibox-desktop",
-    "crates/cranibox-llm",
     "crates/cranibox-agents",
     "crates/workspace-runtime",
     "crates/cranibox",
