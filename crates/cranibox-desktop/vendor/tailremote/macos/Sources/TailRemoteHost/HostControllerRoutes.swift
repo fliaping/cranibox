@@ -433,6 +433,13 @@ extension HostController {
             throw PlatformError("Supply width, height and hiDPI, or request restore.", status: 400)
         }
         try await runDisplayMutation {
+            if JSONObject.bool(mode, "autoResize") == true {
+                guard let sid = mode["sessionID"] as? String, id == displays.resolve("virtual"),
+                      media.exclusivelyViews(id, sessionID: sid) else {
+                    throw PlatformError("The virtual display is no longer exclusive.", status: 409)
+                }
+                try authorizeSessionAccess(req, sessionID: sid)
+            }
             if let target {
                 try await displays.match(
                     id,

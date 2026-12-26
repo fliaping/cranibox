@@ -50,6 +50,41 @@ pub async fn with_display_events(
     service.await
 }
 
+#[cfg(windows)]
+pub fn setup_display_driver() -> i32 {
+    #[cfg(has_tailremote_native)]
+    {
+        unsafe extern "C" {
+            fn tr_embedded_setup_display_driver() -> i32;
+        }
+        // SAFETY: local setup has no arguments and runs synchronously.
+        unsafe { tr_embedded_setup_display_driver() }
+    }
+    #[cfg(not(has_tailremote_native))]
+    {
+        3
+    }
+}
+
+#[cfg(windows)]
+pub fn install_display_driver(package: &std::ffi::OsStr) -> i32 {
+    #[cfg(has_tailremote_native)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        unsafe extern "C" {
+            fn tr_embedded_install_display_driver(package: *const u16) -> i32;
+        }
+        let path: Vec<_> = package.encode_wide().chain([0]).collect();
+        // SAFETY: the native helper consumes the terminated path during this call.
+        unsafe { tr_embedded_install_display_driver(path.as_ptr()) }
+    }
+    #[cfg(not(has_tailremote_native))]
+    {
+        let _ = package;
+        3
+    }
+}
+
 pub fn compiled_in() -> bool {
     cfg!(has_tailremote_native)
 }

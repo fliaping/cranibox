@@ -538,6 +538,13 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         if (!physicalModes && !isVirt) return replyError(res, "Physical display modes unavailable", 404);
         if (state.embedded && (isCurrentProcessSessionDisconnected() || isCurrentProcessSessionLocked()))
             return replyError(res, "Windows desktop session unavailable", 409);
+        if (body.boolean("autoResize", false)) {
+            std::lock_guard lock(mutex);
+            const auto it = sessions.find(body.str("sessionID"));
+            if (!isVirt || sessions.size() != 1 || it == sessions.end() ||
+                it->second.owner != ownerOf(r) || it->second.session->currentDisplayId() != d->id)
+                return replyError(res, "The virtual display is no longer exclusive.", 409);
+        }
         bool ok = false;
         if (body.boolean("restore", false)) {
             ok = isVirt ? true : modes::restore(*d);

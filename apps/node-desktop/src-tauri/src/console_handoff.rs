@@ -19,7 +19,7 @@ impl Desktop {
 }
 
 #[cfg(windows)]
-pub use native::{available, confirm};
+pub use native::{available, confirm, setup_driver};
 
 #[cfg(windows)]
 mod native {
@@ -127,6 +127,42 @@ mod native {
             .creation_flags(0x08000000) // CREATE_NO_WINDOW
             .status()
             .is_ok_and(|s| s.success())
+    }
+
+    pub fn setup_driver() {
+        use std::sync::Mutex;
+        static SETUP: Mutex<()> = Mutex::new(());
+        let Ok(_guard) = SETUP.try_lock() else {
+            return;
+        };
+        if dialog(
+            "安装虚拟显示驱动 MttVDD？Windows 将请求管理员确认。安装后可在远程桌面的显示器菜单中添加虚拟屏。\n\nInstall the verified MttVDD driver? Windows may ask for administrator approval.",
+            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
+        ) != IDYES
+        {
+            return;
+        }
+        match cranibox_node::desktop_service::tailremote::setup_display_driver() {
+            0 => {
+                dialog(
+                    "虚拟显示驱动已就绪。请重新打开显示器菜单。\n\nDriver ready. Reopen the display menu.",
+                    MB_ICONINFORMATION,
+                );
+            }
+            1 => {}
+            2 => {
+                dialog(
+                    "请在设备管理器中启用 MttVDD。\n\nEnable MttVDD in Device Manager.",
+                    MB_ICONWARNING,
+                );
+            }
+            _ => {
+                dialog(
+                    "安装失败，请检查网络、驱动签名和管理员权限。\n\nInstallation failed. Check connectivity, driver signature and administrator permissions.",
+                    MB_ICONERROR,
+                );
+            }
+        }
     }
 
     pub fn confirm() {

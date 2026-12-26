@@ -688,6 +688,24 @@ void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailh
             int h = (int)tr_jv_i64(tr_jv_get(body, "height"), 1080);
             bool hidpi = tr_jv_bool(tr_jv_get(body, "hiDPI"), false);
             int refresh = virtual_refresh_rate(body);
+            if (tr_jv_bool(tr_jv_get(body, "autoResize"), false)) {
+                const char *sid = tr_jv_str(tr_jv_get(body, "sessionID"), "");
+                int active = 0;
+                bool matches = false;
+                pthread_mutex_lock(&host->mu);
+                for (int i = 0; i < TR_MAX_SESSIONS; ++i) {
+                    tr_session_t *s = host->sessions[i];
+                    if (!s) continue;
+                    active++;
+                    if (strcmp(s->id, sid) == 0 && strcmp(s->display_id, disp_id) == 0) matches = true;
+                }
+                pthread_mutex_unlock(&host->mu);
+                if (active != 1 || !matches) {
+                    tr_json_free(body);
+                    tailhttp_send_error(conn, 409, "The virtual display is no longer exclusive.", NULL, false);
+                    return;
+                }
+            }
             tr_json_free(body);
 
             if (w < 640 || w > (hidpi ? 4096 : 8192) || h < 480 || h > (hidpi ? 4096 : 8192)) {

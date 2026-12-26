@@ -1,5 +1,6 @@
 #include <winsock2.h>
 #include "Host.h"
+#include "VirtualDisplay.h"
 #include "tailrtc.h"
 #include <atomic>
 #include <chrono>
@@ -38,6 +39,20 @@ std::wstring utf8ToWide(const char* s) {
 } // namespace
 
 extern "C" {
+
+// Only the local tray invokes setup. The viewer must never trigger UAC.
+int tr_embedded_setup_display_driver() {
+    using namespace tv::vdd;
+    if (isDriverInstalled()) return queryDriverState() == DriverState::Disabled ? 2 : 0;
+    auto result = downloadAndInstallDriver(nullptr, 1920, 1080, false, nullptr);
+    return result.ok ? 0 : result.cancelled ? 1 : 3;
+}
+
+int tr_embedded_install_display_driver(const wchar_t* package) {
+    if (!package || !*package) return 2;
+    // The elevated helper re-verifies the pinned archive and its signed payload.
+    return tv::vdd::runInstallVdd({L"--install-vdd", package, L"0", L"1920", L"1080"});
+}
 
 void* tr_embedded_start(uint16_t port, const char* web_dir, char* err_buf, size_t err_cap) {
     if (!web_dir || !*web_dir) {

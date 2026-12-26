@@ -43,7 +43,7 @@
   "conn.displayGone": "此顯示器已中斷連線。",
   "conn.needScreenPerm": "請在主機開啟「螢幕錄製」權限以檢視桌面。",
   "conn.creatingDisplay": "正在依視窗大小建立虛擬顯示器…",
-  "conn.driverMissing": "請在 Windows 主機安裝 Virtual Display Driver（MttVDD），然後重新連線。",
+  "conn.driverMissing": "請在 Windows 主機的 CraniBox 系統匣選單安裝虛擬顯示驅動程式（MttVDD），完成後重新連線。",
   "conn.driverDisabled": "請在 Windows 裝置管理員中啟用虛擬顯示器驅動程式，然後重新連線。",
   "conn.waylandRequired": "沒有可用的顯示器，目前的 Wayland 工作階段不支援虛擬顯示器。",
   "conn.noDisplay": "此裝置未連接任何顯示器。",

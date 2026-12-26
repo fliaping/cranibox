@@ -443,6 +443,11 @@ async fn quit(app: tauri::AppHandle, state: State<'_, Arc<AppState>>) -> Result<
 }
 
 fn main() -> anyhow::Result<()> {
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--cranibox-install-vdd")) {
+        let package = std::env::args_os().nth(2).ok_or_else(|| anyhow::anyhow!("Missing driver package"))?;
+        std::process::exit(cranibox_node::desktop_service::tailremote::install_display_driver(&package));
+    }
     let argv: Vec<String> = std::env::args().collect();
     let args = &argv[1..];
     // With a command the app is the `cranibox` command line; without one it opens the window.
@@ -513,6 +518,8 @@ fn main() -> anyhow::Result<()> {
             let console_item = MenuItem::with_id(app, "console-handoff", "断开 RDP 并保留桌面… / Return to console…", console_handoff::available(), None::<&str>)?;
             #[cfg(windows)]
             menu.insert(&console_item, 5)?;
+            #[cfg(windows)]
+            menu.insert(&MenuItem::with_id(app, "virtual-driver", "安装虚拟显示驱动… / Virtual display driver…", true, None::<&str>)?, 5)?;
             // macOS menu bars take a monochrome template that follows light and dark
             // mode; other trays show the colored app icon.
             let tray_icon: &[u8] = if cfg!(target_os = "macos") {
@@ -529,6 +536,8 @@ fn main() -> anyhow::Result<()> {
                     "open" => show(app),
                     #[cfg(windows)]
                     "console-handoff" => console_handoff::confirm(),
+                    #[cfg(windows)]
+                    "virtual-driver" => { tauri::async_runtime::spawn_blocking(console_handoff::setup_driver); }
                     "held" => approvals::inbox(app),
                     "pause-screen" => {
                         let state = app.state::<Arc<AppState>>().inner().clone();

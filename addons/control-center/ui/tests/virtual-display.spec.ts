@@ -73,3 +73,33 @@ for (const race of [false, true]) {
     expect(errors).toEqual([]);
   });
 }
+
+for (const platform of ['windows', 'macos', 'linux']) {
+  test(platform + ' debounces virtual resize and stops on sharing or selection change', async ({ page }) => {
+    await viewer(page, { platform, displays: [virtual], connections: 1 });
+    const result = await page.evaluate(async ({ base, platform, virtual }) => {
+      const { virtualResizeController } = await import(base + 'display-mode.js');
+      const changes: unknown[] = [];
+      let generation = 1, connections = 1, stale = false, physical = false, applied = 0;
+      const schedule = virtualResizeController({
+        current: () => ({id: 'virtual', sessionID: 'test', generation}), delay: 10,
+        request: async (path: string, method: string, body: unknown) => {
+          if (path === '/api/status') return { platform, connections, sessions: [{id:'test'}], displays: [{...virtual, isVirtual: !physical}] };
+          if (stale) generation++;
+          changes.push({path, method, body});
+          return virtual;
+        },
+        changed: () => { applied++; }, failed: (e: Error) => { throw e; },
+      });
+      const tick = () => new Promise(resolve => setTimeout(resolve, 60));
+      schedule(); schedule(); schedule(); await tick();
+      connections = 2; schedule(); await tick();
+      connections = 1; physical = true; schedule(); await tick();
+      physical = false; stale = true; schedule(); await tick();
+      return { changes, applied };
+    }, {base, platform, virtual});
+    const size = platform === 'windows' ? {width:2400, height:1500, hiDPI:false} : {width:1200, height:750, hiDPI:true};
+    expect(result.applied).toBe(1);
+    expect(result.changes).toEqual(Array(2).fill({path:'/api/displays/virtual/mode',method:'POST',body:{...size,sessionID:'test',autoResize:true}}));
+  });
+}

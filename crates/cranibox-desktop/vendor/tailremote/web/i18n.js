@@ -68,7 +68,7 @@ const EN_DICT = {
   "conn.displayGone": "This display is no longer connected.",
   "conn.needScreenPerm": "Screen Recording is not enabled on the host. On that Mac, open Cranibox → Settings → Capabilities → Remote desktop, grant Screen Recording, restart Cranibox, then click Reconnect.",
   "conn.creatingDisplay": "Creating a virtual display…",
-  "conn.driverMissing": "Install Virtual Display Driver (MttVDD) on the Windows host, then reconnect.",
+  "conn.driverMissing": "On the Windows host, open the CraniBox tray menu, install the virtual display driver (MttVDD), then reconnect.",
   "conn.driverDisabled": "Enable Virtual Display Driver in Windows Device Manager, then reconnect.",
   "conn.waylandRequired": "No output available. This Wayland session does not support virtual displays.",
   "conn.noDisplay": "No display connected on this device.",

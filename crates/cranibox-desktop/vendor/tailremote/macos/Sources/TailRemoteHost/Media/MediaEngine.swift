@@ -327,6 +327,10 @@ final class MediaEngine {
         }
     }
 
+    func exclusivelyViews(_ displayID: CGDirectDisplayID, sessionID: String) -> Bool {
+        sessions.count == 1 && sessions[sessionID]?.displayID == displayID
+    }
+
     func refreshDisplayGeometry(displayID: CGDirectDisplayID) async {
         for (id, session) in Array(sessions) where session.displayID == displayID {
             _ = try? await session.serializedSwitch { [weak self] in

@@ -1,6 +1,6 @@
 import { api, BASE_PATH, readStorage, resolveUrl, writeStorage } from './api.js';
 import { setAudioOffer } from './codec.js';
-import { createVirtualDisplay, virtualDisplayBlocker, resolveOfferMaxSize, sameOfferMaxSize, viewerMatchTarget } from './display-mode.js';
+import { virtualResizeController, createVirtualDisplay, virtualDisplayBlocker, resolveOfferMaxSize, sameOfferMaxSize, viewerMatchTarget } from './display-mode.js';
 import { installDisplaySwitcher } from './display-switcher.js';
 import { initLanguage, onLanguageChange, t } from './i18n.js';
 import { createZoom, createDesktopView } from './zoom.js';
@@ -230,6 +230,24 @@ async function startViewer() {
     !document.fullscreenElement &&
     (window.matchMedia('(display-mode: fullscreen)').matches ||
       (window.innerWidth >= screen.width - 2 && window.innerHeight >= screen.availHeight - 2));
+  const scheduleVirtualResize = virtualResizeController({
+    current() {
+      const active = getCurrent();
+      if (!display?.isVirtual || !active?.id || active.pc?.connectionState !== 'connected' ||
+          document.hidden || overlay?.hostUpdating || window.innerWidth < 240 || window.innerHeight < 240 ||
+          document.activeElement === $('softKeyboard') || prefs?.view === 'actual') return null;
+      return { id: display.id, sessionID: active.id, generation: selectionGeneration };
+    },
+    changed(updated) {
+      host.displays = host.displays.map(d => d.id === display.id ? updated : d);
+      setDisplay(updated);
+      refreshBadges();
+      if (updated.reconnectRequired || !sameOfferMaxSize(getCurrent()?.offerMaxSize,
+          resolveOfferMaxSize(touchViewer, updated, Boolean(prefs?.dataSaver)))) session.connect();
+      else getCurrent()?.sendRaw?.('request-keyframe');
+    },
+    failed(error) { transfer?.showToast?.(error.message, 4000); },
+  });
   const syncFullscreenButton = () => {
     const active = Boolean(document.fullscreenElement);
     const hideFull = !document.fullscreenEnabled || isMacStandalone() || (!active && isOsFullscreen());
@@ -243,6 +261,7 @@ async function startViewer() {
     const active = Boolean(document.fullscreenElement);
     syncFullscreenButton();
     refreshBadges();
+    scheduleVirtualResize();
     if (active) navigator.keyboard?.lock?.()?.catch?.(() => {});
     else {
       navigator.keyboard?.unlock?.();
@@ -250,10 +269,12 @@ async function startViewer() {
     }
   });
   const onViewportChange = () => {
+    scheduleVirtualResize();
     syncFullscreenButton();
     refreshBadges();
   };
   window.addEventListener('resize', onViewportChange);
+  document.addEventListener('visibilitychange', scheduleVirtualResize);
   screen?.orientation?.addEventListener?.('change', onViewportChange);
   syncFullscreenButton();
   $('full').onclick = async () => {

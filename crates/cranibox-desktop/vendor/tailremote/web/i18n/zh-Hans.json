@@ -43,7 +43,7 @@
   "conn.displayGone": "该显示器已断开连接。",
   "conn.needScreenPerm": "被控端尚未开启「屏幕录制」权限。请在对方设备的 Cranibox「设置 → 能力与权限 → 远程桌面」中点击「去开启」，在系统设置中打开 Cranibox 并重启 Cranibox，然后点击下方「重新连接」。",
   "conn.creatingDisplay": "正在按窗口大小创建虚拟显示器…",
-  "conn.driverMissing": "请在 Windows 主机安装 Virtual Display Driver（MttVDD），然后重新连接。",
+  "conn.driverMissing": "请在 Windows 主机的 CraniBox 托盘菜单选择「安装虚拟显示驱动」（MttVDD），完成后重新连接。",
   "conn.driverDisabled": "请在 Windows 设备管理器中启用虚拟显示器驱动，然后重新连接。",
   "conn.waylandRequired": "没有可用的显示器，当前 Wayland 会话不支持创建虚拟显示器。",
   "conn.noDisplay": "该设备未连接任何显示器。",

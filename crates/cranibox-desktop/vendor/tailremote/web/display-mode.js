@@ -84,9 +84,10 @@ export function normalizeWindowsVirtualTarget({ width, height, hiDPI }) {
   if (!(Number.isFinite(width) && Number.isFinite(height) && width >= 1 && height >= 1 && width <= 32768 && height <= 32768)) {
     return { width, height, hiDPI: false };
   }
+  const scale = Math.min(8192 / Math.max(width, height), Math.max(1, 640 / width, 480 / height));
   return {
-    width: Math.min(8192, Math.max(640, Math.round(width))) & ~1,
-    height: Math.min(8192, Math.max(480, Math.round(height))) & ~1,
+    width: Math.max(640, Math.round(width * scale)) & ~1,
+    height: Math.max(480, Math.round(height * scale)) & ~1,
     hiDPI: false,
   };
 }
@@ -107,6 +108,48 @@ export function viewerMatchTarget(platform, { hiDPI, virtual = false } = {}) {
   if (!virtual) return target;
   const factor = Math.min(1, (target.hiDPI ? 4096 : 8192) / Math.max(width, height));
   return normalizeMacVirtualTarget({ ...target, width: Math.round(width * factor), height: Math.round(height * factor) });
+}
+
+// A virtual output belongs to the host. Only resize a live, exclusive stream.
+// Coalesce drag events and recheck ownership after each asynchronous request.
+export function virtualResizeController({ current, changed, failed, request = api, delay = 650 }) {
+  let timer, running = false, queued = false;
+  async function update() {
+    if (running) { queued = true; return; }
+    const ctx = current();
+    if (!ctx) return;
+    const { id, sessionID, generation } = ctx;
+    const valid = () => {
+      const now = current();
+      return now?.sessionID === sessionID && now.id === id && now.generation === generation;
+    };
+    running = true;
+    try {
+      const state = await request('/api/status');
+      if (!valid() || state.connections !== 1 || state.sessionLocked || state.sessionDisconnected ||
+          (state.virtualDisplayModes ?? state.displayModes) === false) return;
+      const row = state.displays.find(d => d.id === id && d.isVirtual);
+      if (!row || (state.sessions?.length && !state.sessions.some(s => s.id === sessionID))) return;
+      const target = viewerMatchTarget(state.platform, { virtual: true });
+      const win = state.platform === 'windows';
+      const w = win ? row.pixelWidth || row.width : row.width;
+      const h = win ? row.pixelHeight || row.height : row.height;
+      if (w === target.width && h === target.height && (!win && row.pixelWidth > row.width) === target.hiDPI) return;
+      const result = await request('/api/displays/' + encodeURIComponent(id) + '/mode', 'POST',
+        { ...target, sessionID, autoResize: true });
+      if (valid() && result.isVirtual) changed(result);
+    } catch (error) {
+      if (valid()) failed(error);
+    } finally {
+      running = false;
+      if (queued) { queued = false; schedule(); }
+    }
+  }
+  function schedule() {
+    clearTimeout(timer);
+    if (current()) timer = setTimeout(update, delay);
+  }
+  return schedule;
 }
 
 export function virtualDisplayBlocker(host) {

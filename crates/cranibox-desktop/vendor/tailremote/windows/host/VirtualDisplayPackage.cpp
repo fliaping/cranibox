@@ -325,15 +325,15 @@ InstallResult downloadAndInstallDriver(HWND parentHwnd,
 
     if (onStage) onStage("installing");
     wchar_t selfPath[MAX_PATH]{};
-    GetModuleFileNameW(nullptr, selfPath, MAX_PATH);
-    auto hostExe = fs::join(fs::parentPath(selfPath), L"TailRemote.exe");
-    if (!fs::exists(hostExe)) {
+    const DWORD length = GetModuleFileNameW(nullptr, selfPath, MAX_PATH);
+    if (!length || length >= MAX_PATH) {
         fs::removeAll(prep.workDir);
-        res.error = "TailRemote.exe not found next to panel.";
+        res.error = "Cannot locate the CraniBox application.";
         return res;
     }
+    const std::wstring hostExe(selfPath, length);
 
-    std::wstring params = L"--install-vdd \"" + prep.zipPath + L"\" " +
+    std::wstring params = L"--cranibox-install-vdd \"" + prep.zipPath + L"\" " +
                           (createDisplay ? L"1 " : L"0 ") +
                           std::to_wstring(policy::virtualPixelSide(initialWidth, false, 640)) + L" " +
                           std::to_wstring(policy::virtualPixelSide(initialHeight, false, 480));
