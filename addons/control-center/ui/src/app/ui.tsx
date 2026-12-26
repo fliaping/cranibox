@@ -117,6 +117,12 @@ export function capabilityName(id: string, t: Translate) {
     spaces: t("虚拟空间", "Virtual spaces"), llm: t("模型调用", "Model access"), vault: t("凭据同步", "Credential sync"),
   } as Record<string, string>)[id] || id;
 }
+export function deviceKind(d: Device) {
+  if (/book|laptop|notebook/i.test(d.name+" "+d.kind)) return "laptop";
+  if (/phone|mobile/i.test(d.kind)) return "phone";
+  if (/linux|ubuntu|debian|server|nas|fnos/i.test([d.kind,d.os_version,d.name].join(" "))) return "server";
+  return "desktop";
+}
 export function DeviceIcon({ kind, size = 22 }: { kind: string; size?: number }) {
   const Icon = kind === "server" ? Server : kind === "phone" || kind === "mobile" ? Smartphone : kind === "desktop" ? Monitor : Laptop;
   return <Icon size={size} aria-hidden="true" />;

@@ -43,17 +43,17 @@ export function purposeInfo(purpose: PairPurpose, t: Translate) {
     owner_device: {
       title: t("对等设备", "Peer device"), kicker: t("我的另一台设备", "Another device of mine"),
       from: t("这台", "This"), to: t("新设备", "New"), both: true,
-      text: t("加入你的身份：共享设备名单和模型订阅，可以互相打开终端、桌面和浏览器。只用于你自己、信任的设备。", "Joins your identity: shares the device list and model subscriptions, and each can open the other's terminal, desktop and browser. Only for devices you own and trust."),
+      text: t("仅限你信任的自有设备。双方共享身份、设备名单和模型订阅，可互访终端、桌面和浏览器。", "Joins your identity: shares the device list and model subscriptions, and each can open the other's terminal, desktop and browser. Only for devices you own and trust."),
     },
     worker: {
       title: t("受控设备", "Controlled device"), kicker: "Worker",
       from: t("这台", "This"), to: t("新设备", "New"), both: false,
-      text: t("这台设备可以在新设备上执行命令、打开终端和管理项目；新设备不能访问你的任何设备。适合不完全信任的执行节点。", "This device can run commands, open terminals and manage projects on the new one. The new device cannot reach any of your devices. For workers you do not fully trust."),
+      text: t("你可以在新设备上运行命令和打开终端。它无法访问你的设备。", "This device can run commands, open terminals and manage projects on the new one. The new device cannot reach any of your devices. For workers you do not fully trust."),
     },
     guest: {
       title: t("访客", "Guest"), kicker: t("别人的设备", "Someone else's device"),
       from: t("新设备", "New"), to: t("这台", "This"), both: false,
-      text: t("新设备只能使用这台设备上你逐项允许的功能，不能使用模型订阅；这台设备不能访问它。", "The new device can use only what you allow on this device, never your model subscriptions. This device cannot reach it."),
+      text: t("访客只能使用你允许的功能，无法使用模型订阅。你无法访问访客设备。", "The new device can use only what you allow on this device, never your model subscriptions. This device cannot reach it."),
     },
   } as const)[purpose];
 }

@@ -1,6 +1,6 @@
-import { Bell, ChevronRight, ExternalLink, Globe, Lock, Monitor, Plus, ShieldAlert, SlidersHorizontal, SquareTerminal } from "lucide-react";
+import { List, Workflow, Search, Bell, ChevronRight, ExternalLink, Globe, Lock, Monitor, Plus, ShieldAlert, SlidersHorizontal, SquareTerminal } from "lucide-react";
 import { useCallback, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import type { Capabilities, Capability, Device, Relation } from "../personal/api";
 import { macProvider, pendingPermission, RestartAppButton, usePermissionRefresh } from "./Capabilities";
 import { DeviceGraph } from "./DeviceGraph";
@@ -8,7 +8,7 @@ import { RenameDevice } from "./RenameDevice";
 import { relationLabel, relationOf, relationTones } from "./relations";
 import { useTerminalWindow } from "../terminal/TerminalWindowContext";
 import { useApp } from "./store";
-import { approvalTitle, DeviceIcon, formatDeviceLabel, isThis, pathLabel, Pill, type Translate } from "./ui";
+import { approvalTitle, deviceKind, DeviceIcon, formatDeviceLabel, isThis, pathLabel, Pill, type Translate } from "./ui";
 import { useTerminalNode } from "./targets";
 
 export const deviceCaps = ["terminals", "desktop", "computer", "browser"] as const;
@@ -25,7 +25,7 @@ export function since(seconds: number | null | undefined, t: Translate) {
 }
 
 /** Proactive macOS permission alert on the home screen so missing Screen Recording / Accessibility is immediately actionable. */
-function MacPermissionBanner() {
+export function MacPermissionBanner() {
   const { t, api } = useApp();
   const [desktop, setDesktop] = useState<Capability | null>(null);
   const [busy, setBusy] = useState(false);
@@ -90,7 +90,7 @@ function DeviceRow({ device }: { device: Device }) {
   // Seen moments ago yet not reachable: another device still talks to it, this one cannot.
   const recent = !!device.last_seen && Date.now() / 1000 - device.last_seen < 120;
   return <section className={"cx-device " + (reachable ? "" : "offline")} aria-label={device.name}>
-    <span className="cx-card-icon"><DeviceIcon kind={device.kind} size={20} /></span>
+    <span className="cx-card-icon"><DeviceIcon kind={deviceKind(device)} size={20} /></span>
     <div className="cx-grow">
       <div className="cx-device-title">
         <Link className="cx-device-name" to={devicePath(device)}><h3>{info.label}{info.rawHidden && <span className="cx-sr"> {info.rawHidden}</span>}</h3></Link>
@@ -116,8 +116,13 @@ function DeviceRow({ device }: { device: Device }) {
 /** The home of the app: every device, how it is connected, and one click into each. */
 export function Devices() {
   const { t, devices, approvals, setPairing, deviceName } = useApp();
+  const [params,setParams]=useSearchParams();
+  const map=params.get("view")==="map" && devices.length>1;
+  const [query,setQuery]=useState(""),[onlyOnline,setOnline]=useState(false);
   const order = (a: Device, b: Device) => Number(isThis(b)) - Number(isThis(a)) || Number(b.online) - Number(a.online) || a.name.localeCompare(b.name);
-  const of = (relation: Relation) => devices.filter(device => (isThis(device) ? "peer" : relationOf(device)) === relation).sort(order);
+  const of = (relation: Relation) => devices.filter(device => (isThis(device) ? "peer" : relationOf(device)) === relation
+    && (!onlyOnline || isThis(device) || device.online)
+    && [device.name,device.os_version,device.node_id,device.model].join(" ").toLowerCase().includes(query.trim().toLowerCase())).sort(order);
   // Who may use whom decides the group: a device you control is not one that controls you.
   const groups = ([
     ["peer", t("我的设备", "My devices"), t("同一身份，可以互相使用", "one identity, each can use the other")],
@@ -146,13 +151,17 @@ export function Devices() {
         <span className="cx-muted">{approvalTitle(first, t)} · {first.from_node ? deviceName(first.from_node) : first.agent || deviceName(first.on_node)}{approvals.length > 1 && t(" 等", " and more")}</span></span>
       <span className="cx-strip-go">{t("去处理", "Review")}<ChevronRight size={16} aria-hidden="true" /></span>
     </Link>}
-    {groups.map(group => <div key={group.relation}>
+    <div className="cb-filters">
+      {!map && <><label className="cb-search"><Search size={16}/><input type="search" aria-label={t("搜索设备","Search devices")} placeholder={t("按名称、系统或 ID 搜索","Find by name, OS or ID")} value={query} onChange={e=>setQuery(e.target.value)}/></label>
+      <button className="cx-btn small" aria-pressed={onlyOnline} onClick={()=>setOnline(!onlyOnline)}>{t("仅在线","Online only")}</button></>}
+      {devices.length>1 && <div className="cb-switch"><button aria-pressed={!map} onClick={()=>setParams({})}><List size={15}/>{t("列表","List")}</button><button aria-pressed={map} onClick={()=>setParams({view:"map"})}><Workflow size={15}/>{t("拓扑","Map")}</button></div>}
+    </div>
+    {map ? <DeviceGraph/> : !groups.length ? <p className="cb-note">{t("没有匹配的设备","No matching devices")}</p> : groups.map(group => <div key={group.relation}>
       {groups.length > 1 && <div className="cx-list-title"><h2>{group.title}</h2><small>{group.note}</small></div>}
       <div className="cx-device-list">{group.list.map(device => <DeviceRow key={device.node_id} device={device} />)}</div>
     </div>)}
     {!others.length && <button className="cx-add-device" onClick={() => setPairing(true)}><Plus size={22} aria-hidden="true" /><span>{t("添加第二台设备", "Add a second device")}</span>
       <small className="cx-muted">{t("在另一台电脑、服务器或手机上安装 Cranibox，然后扫码或粘贴配对链接。", "Install Cranibox on another computer, server or phone, then scan the code or paste the pairing link.")}</small></button>}
-    {/* The list is for doing; the graph below explains who may use whom. */}
-    <DeviceGraph />
+
   </>;
 }

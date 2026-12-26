@@ -1,19 +1,14 @@
-# Design System Master File
+# 脑壳 CraniBox
 
-> **LOGIC:** When building a specific page, first check `design-system/pages/[page-name].md`.
-> If that file exists, its rules **override** this Master file.
-> If not, strictly follow the rules below.
+CraniBox connects personal computers, remote workstations and AI agents.
+Start with the device where the work runs. Show what a user can open there
+and let them resume the same session from another paired device.
 
----
+- [Control center](pages/dashboard.md) defines the desktop and browser shell, navigation, brand, colors and interaction rules.
+- [Terminal](pages/terminal.md) covers tabs, input, attachment and keyboard behavior.
+- The existing generated reference below applies only to legacy surfaces without a page guide.
 
-**Project:** Cranibox
-**Generated:** 2026-10-12 15:26:24
-**Category:** Smart Home/IoT Dashboard
-**Design Dials:** Variance 3/10 (Centered / Minimal) | Density 8/10 (Dense / Dashboard)
-
----
-
-## Global Rules
+## Legacy design reference
 
 ### Color Palette
 

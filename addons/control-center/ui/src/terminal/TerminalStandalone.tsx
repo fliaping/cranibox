@@ -11,7 +11,7 @@ export function TerminalStandalone() {
       const [path, query = ''] = location.hash.slice(1).split('?');
       if (path !== '/launch') return;
       const params = new URLSearchParams(query);
-      openTerminal({ node: params.get('node') || '', session: params.get('session') || undefined, command: params.get('command') || undefined, cwd: params.get('cwd') || undefined, create: params.get('create') === '1' });
+      openTerminal({ node: params.get('node') || '', session: params.get('session') || undefined, command: params.get('command') || undefined, cwd: params.get('cwd') || undefined, fresh: params.get('fresh') === '1', create: params.get('create') === '1' });
     };
     handle();
     window.addEventListener('hashchange', handle);

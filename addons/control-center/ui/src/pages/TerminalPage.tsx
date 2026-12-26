@@ -141,13 +141,13 @@ export function TerminalPage({ visible = true }: { visible?: boolean }) {
     consume(launch.serial);
     if (launch.session) return;
     if (!online || !catalog?.installed) { setError(target && target !== localNode ? t('节点终端暂不可用，请检查客户端连接。', 'Terminals are unavailable. Check the node connection.') : t('工作区终端暂不可用，请检查 herdr。', 'Workspace terminals are unavailable. Check herdr.')); return; }
-    if (!launch.command) {
+    if (!launch.command && !launch.fresh) {
       const existing = catalog.sessions.find(item => item.id === selected && item.status === 'running') || catalog.sessions.find(item => item.status === 'running');
       if (existing) { openSession(existing); return; }
     }
     if (tabs.length >= maxTabs) { setError(t('最多同时打开 4 个标签。先关闭一个标签，后台会话会保留。', 'Up to 4 tabs can be open. Close a tab to keep its session running.')); return; }
     mutation.current = true; setPending(true); setError('');
-    void manage(target, { operation: 'create', name: launch.name || automaticName(target, launch.cwd), cwd: launch.cwd || null }).then(value => {
+    void manage(target, { operation: 'create', name: launch.name || automaticName(target, launch.cwd, launch.fresh ? launch.command : undefined), cwd: launch.cwd || null }).then(value => {
       if (!mounted.current) return;
       setTabs(previous => [...previous, { node: target, id: value.session.id, name: value.session.name, cwd: value.session.cwd, initialCommand: launch.command }]);
       navigate({ node: target, id: value.session.id });
@@ -156,8 +156,9 @@ export function TerminalPage({ visible = true }: { visible?: boolean }) {
   }, [launch, visible, loading, target, localNode, catalog, online, selected, tabs.length, consume]);
   function createDialog() { setName(''); setCwd(''); setCommand(''); setError(''); setDrawer(false); setDialog({ operation: 'create' }); }
   function sessionDialog(operation: 'rename' | 'end', item: Session, node = target) { setRename(item.name); setError(''); setDrawer(false); setDialog({ operation, session: item, node }); }
-  function automaticName(node: string, directory = '') {
-    const base = (directory.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || machineName(node)).slice(0, 65);
+  function automaticName(node: string, directory = '', agent = '') {
+    const location = (directory.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || machineName(node)).slice(0, 65);
+    const base = agent ? (agent + " · " + location).slice(0, 65) : location;
     const names = new Set([...tabs.filter(item => item.node === node).map(item => item.name), ...(node === target ? sessions.map(item => item.name) : [])]);
     let number = 1;
     while (names.has(base + ' ' + number)) number++;

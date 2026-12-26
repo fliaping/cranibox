@@ -19,20 +19,22 @@ const capabilities = {
 test('one navigation: home shows peers, approvals and no hub wording', async ({ page }) => {
   // The setup guide opens by itself on nodes that send preferences; it never blocks.
   await page.goto('/#/app/setup');
-  await expect(page.locator('main h1')).toHaveText('Set up Cranibox');
+  await expect(page.locator('main h1')).toHaveText('Welcome to CraniBox');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByRole('button', { name: 'Skip setup' }).click();
-  // Devices are the home of the app; the old home address still lands there.
-  await expect(page).toHaveURL(/#\/app\/devices$/);
+  await expect(page).toHaveURL(/#\/app\/home$/);
   await page.reload();
-  await expect(page.locator('main h1')).toHaveText('Devices');
-  await expect(page.locator('.cx-summary')).toContainText('other devices online');
-  await expect(page).toHaveTitle(/Cranibox/);
+  await expect(page.locator('main h1')).toHaveText('My network');
+  await expect(page.getByRole('region', { name: 'Connection overview' })).toContainText('Home server');
+  await expect(page).toHaveTitle(/CraniBox/);
   const nav = page.getByRole('navigation', { name: 'Main navigation' });
-  for (const name of ['Devices', 'Inbox', 'Projects & sessions', 'Virtual spaces', 'Agents & models', 'Settings']) await expect(nav.getByRole('link', { name: new RegExp('^' + name) })).toBeVisible();
-  await expect(nav.getByRole('link')).toHaveCount(6);
+  for (const name of ['Home', 'Devices', 'Inbox', 'Sessions', 'Agents', 'Settings']) {
+    await expect(nav.locator(':scope > a').filter({ hasText: new RegExp('^' + name) })).toBeVisible();
+  }
+  await expect(nav.locator(':scope > a')).toHaveCount(6);
   await expect(page.locator('body')).not.toContainText(/\bHub\b|常驻节点|Advanced/);
-  await expect(page.getByRole('region', { name: 'Network map' })).toHaveCount(0);
+  await nav.getByRole('link', { name: 'Devices', exact: true }).click();
+  await expect(page.locator('.cx-summary')).toContainText('other devices online');
   // A row offers only what the device lets you open, and says so when that is nothing.
   const server = page.getByRole('region', { name: 'Home server', exact: true });
   await expect(server).toContainText('Relayed · 38 ms');
@@ -42,9 +44,9 @@ test('one navigation: home shows peers, approvals and no hub wording', async ({ 
   await expect(studio).toContainText('Offline');
   await expect(studio.getByRole('button', { name: 'Rename Studio' })).toBeVisible();
   await expect(studio.getByRole('button', { name: /Terminal|Desktop|Browser/ })).toHaveCount(0);
-  await page.goto('/#/app/home');
-  await expect(page).toHaveURL(/#\/app\/devices$/);
   await expect(page.locator('.cx-approval-strip')).toContainText('Verify a new device');
+  await page.goto('/#/app/home');
+  await expect(page.locator('.cx-approval-strip')).toContainText('Review inbox');
   await page.getByRole('link', { name: /Review/ }).click();
   await expect(page).toHaveURL(/#\/app\/inbox$/);
 });
@@ -156,7 +158,7 @@ test('setup guide asks for every permission in one pass', async ({ page }) => {
     return route.fulfill({ json: {} });
   });
   await page.goto('/#/app/setup');
-  await expect(page.locator('main h1')).toHaveText('Set up Cranibox');
+  await expect(page.locator('main h1')).toHaveText('Welcome to CraniBox');
   await page.getByRole('button', { name: 'Turn on all' }).click();
   await expect.poll(() => calls).toEqual(['desktop:enable', 'computer:request_permissions', 'computer:enable']);
   await page.getByRole('button', { name: 'Next' }).click();
@@ -270,6 +272,7 @@ test('device pairing uses the invitation and SAS confirmation contract', async (
   await page.getByRole('button', { name: 'Create QR code and link', exact: true }).click();
   const link = await page.getByLabel('Invitation link', { exact: true }).inputValue();
   expect(link.startsWith('cranibox://pair/')).toBe(true);
+  await page.getByRole('button', { name: 'Join a network' }).click();
   await page.getByLabel('Pairing link or server address', { exact: true }).fill(link);
   await page.getByRole('button', { name: 'Continue to verification', exact: true }).click();
   await expect(page.locator('.cx-sas code')).toHaveText(/[0-9]{4}-[0-9]{4}-[0-9]{4}/);
@@ -443,7 +446,7 @@ for (const embedded of [true, false]) {
 }
 
 test('the command palette finds devices, pages and actions from the keyboard', async ({ page }) => {
-  await ready(page, '/app/models');
+  await ready(page, '/app/home');
   await page.keyboard.press('Control+k');
   const palette = page.getByRole('dialog', { name: 'Search and jump' });
   const search = palette.getByRole('combobox');
@@ -519,7 +522,7 @@ test('can rename a device from the list and the device page', async ({ page }) =
   }
 });
 
-for (const path of ['/app/devices', '/app/setup', '/app/this']) {
+for (const path of ['/app/home', '/app/devices', '/app/setup', '/app/this']) {
   test('macOS permissions update individually without prompting on reload ' + path, async ({ page }) => {
     let screen = 'denied', control = 'denied', checks = 0;
     const requests: string[] = [];
@@ -536,7 +539,7 @@ for (const path of ['/app/devices', '/app/setup', '/app/this']) {
       return route.fulfill({ json: {} });
     });
     await ready(page, path);
-    const home = path === '/app/devices';
+    const home = path === '/app/home' || path === '/app/devices';
     const prompts = page.locator(home ? '.cx-perm-banner button' : '.cx-perm-row');
     await expect(prompts).toHaveCount(2);
     screen = 'granted';

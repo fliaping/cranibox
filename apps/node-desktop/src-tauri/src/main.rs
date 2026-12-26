@@ -269,6 +269,9 @@ fn open_terminal(app: &tauri::AppHandle, sign_in: &str, body: &Value) -> anyhow:
     if body["create"].as_bool() == Some(true) {
         query.append_pair("create", "1");
     }
+    if body["fresh"].as_bool() == Some(true) {
+        query.append_pair("fresh", "1");
+    }
     // A fresh counter makes every request a hash change, even for the same target.
     let serial = TERMINAL_LAUNCHES.fetch_add(1, Ordering::Relaxed);
     query.append_pair("n", &serial.to_string());

@@ -1,6 +1,6 @@
 import { AccessLog, AccessSurfaces } from "../access/Access";
 import { RemoteApprovals, useRemote } from "../access/Remote";
-import { Activity, Boxes, Globe, Inbox, Languages, Menu, Monitor, Moon, Plus, RefreshCw, Search, Settings as SettingsIcon, SquareTerminal, Sun, X, type LucideIcon } from "lucide-react";
+import { Activity, Bot, LayoutDashboard, PanelsTopLeft, ShieldCheck, Boxes, Globe, Inbox, Languages, Menu, Monitor, Moon, Plus, RefreshCw, Search, Settings as SettingsIcon, SquareTerminal, Sun, X, type LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Overlays } from "../overlays";
@@ -24,15 +24,20 @@ import { Palette, type Command } from "./Palette";
 import { SetupGuide } from "./Setup";
 import { resolvedTheme, stored, useApp } from "./store";
 import { useTerminalNode } from "./targets";
-import { Alert, DeviceIcon, Empty, Loading, PageHead, Sheet, StatusButton, SubTabs, Tabs, formatDeviceLabel, isThis, type TabItem, type Translate } from "./ui";
+import { Alert, deviceKind, DeviceIcon, Empty, Loading, PageHead, Sheet, StatusButton, SubTabs, Tabs, formatDeviceLabel, isThis, type TabItem, type Translate } from "./ui";
+import { agentNames } from "../personal/api";
+import { Agents, Brand, NewSession, Sessions, startPath, Studio } from "./Studio";
 import "./app.css";
+import "./studio.css";
 
-type SectionId = "devices" | "inbox" | "settings";
+type SectionId = "studio" | "agents" | "sessions" | "devices" | "inbox" | "settings";
 type Page = { path: string; section: SectionId; title: (t: Translate) => string; description?: (t: Translate) => string; element: ReactNode; heading?: boolean | "hidden"; workspace?: boolean };
 const workspacePaths = ["/overview", "/desktop", "/network", "/services", "/resources", "/browser", "/performance", "/diagnostics", "/history"];
-function pages(): Page[] {
+function pages(waiting: number): Page[] {
   return [
-    // Devices are the home of the app: what you have, how it is connected, and one click into each.
+    { path: "/app/home", section: "studio", title: t => t("工作台", "Home"), element: <Studio waiting={waiting} /> },
+    { path: "/app/agents", section: "agents", title: t => t("Agent 中心", "Agents"), element: <Agents /> },
+    { path: "/app/sessions", section: "sessions", title: t => t("会话", "Sessions"), element: <Sessions /> },
     { path: "/app/devices", section: "devices", title: t => t("设备", "Devices"), element: <Devices /> },
     { path: "/app/setup", section: "devices", title: t => t("设置向导", "Setup guide"), element: <SetupGuide /> },
     // Inbox: everything that waits for a decision, and the record of what was decided.
@@ -57,7 +62,10 @@ function pages(): Page[] {
 }
 /** What you work with, then how the app is set up: the sidebar keeps the two apart. */
 const sections: { id: SectionId; to: string; icon: LucideIcon; label: (t: Translate) => string }[] = [
+  { id: "studio", to: "/app/home", icon: LayoutDashboard, label: t => t("工作台","Home") },
   { id: "devices", to: "/app/devices", icon: Monitor, label: t => t("设备", "Devices") },
+  { id: "agents", to: "/app/agents", icon: Bot, label: t => t("Agent 中心","Agents") },
+  { id: "sessions", to: "/app/sessions", icon: PanelsTopLeft, label: t => t("会话","Sessions") },
   { id: "inbox", to: "/app/inbox", icon: Inbox, label: t => t("待办", "Inbox") },
   { id: "settings", to: "/app/settings", icon: SettingsIcon, label: t => t("设置", "Settings") },
 ];
@@ -89,23 +97,24 @@ function TerminalRoute() {
 }
 const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K";
 export function Shell(_props: { chatUrl?: string }) {
-  const app = useApp(), { t, approvals, status, loading, error, notice, setNotice, refresh, thisDevice, theme, setTheme, locale, setLocale, devices, setPairing } = app;
+  const app = useApp(), { t, approvals, status, loading, error, notice, setNotice, refresh, theme, setTheme, locale, setLocale, devices, setPairing } = app;
   const workspace = useWorkspace(), remote = useRemote();
   const location = useLocation(), navigate = useNavigate();
   const { openTerminal } = useTerminalWindow(), terminalNode = useTerminalNode();
+  const [refreshing, setRefreshing] = useState(false);
   const [menu, setMenu] = useState(false), [statusOpen, setStatusOpen] = useState(false), [palette, setPalette] = useState(false);
   const main = useRef<HTMLElement>(null), sidebar = useRef<HTMLElement>(null), trigger = useRef<HTMLButtonElement>(null);
   const hasWorkspace = workspace.available === true;
-  const all = pages();
+  const remoteWaiting = (remote.view?.devices || []).reduce((sum, item) => sum + item.requests.length, 0);
+  const waiting = approvals.length + remoteWaiting;
+  const all = pages(waiting);
   const path = location.pathname;
   const device = path.startsWith("/app/device/");
   const page = all.find(item => item.path === path);
   const section: SectionId = device ? "devices" : page?.section || "devices";
-  const remoteWaiting = (remote.view?.devices || []).reduce((sum, item) => sum + item.requests.length, 0);
-  const waiting = approvals.length + remoteWaiting;
   const dark = resolvedTheme(theme) === "dark";
-  useEffect(() => { setMenu(false); main.current?.scrollTo?.(0, 0); }, [path]);
-  useEffect(() => { document.title = (device ? t("设备", "Device") : page ? page.title(t) : "Cranibox") + " · Cranibox"; }, [path, t]);
+  useEffect(() => { setMenu(false); main.current?.scrollTo?.(0, 0); window.scrollTo(0, 0); }, [path]);
+  useEffect(() => { document.title = (device ? t("设备", "Device") : page ? page.title(t) : "CraniBox") + " · CraniBox"; }, [path, t]);
   useEffect(() => {
     if (!menu) return;
     const controls = () => Array.from(sidebar.current?.querySelectorAll<HTMLElement>("a[href], button:not(:disabled)") || []);
@@ -150,6 +159,10 @@ export function Shell(_props: { chatUrl?: string }) {
       if (!local && item.caps.desktop !== false) result.push({ id: "desktop-" + item.node_id, group: actionGroup, label: t("连接 " + name + " 的桌面", "Connect to the desktop of " + name), words: "desktop screen vnc 桌面 远程", icon: Monitor, run: () => navigate(devicePath(item, "desktop"), { state: { connect: true } }) });
       if (!local && item.caps.browser !== false) result.push({ id: "browser-" + item.node_id, group: actionGroup, label: t("使用 " + name + " 的浏览器", "Use the browser on " + name), words: "browser chrome 浏览器", icon: Globe, run: () => navigate(devicePath(item, "browser")) });
     }
+    result.push({ id:"new-session", group:actionGroup, label:t("新建会话","New session"), words:"agent terminal 终端", icon: PanelsTopLeft, run:()=>navigate(startPath()) });
+    for (const agent of app.agents.filter(a=>a.installed)) {
+      result.push({ id:"agent-"+agent.id, group:t("本机 Agent","Local agents"), label:agentNames[agent.id] || agent.id, hint:t("新建会话","New session"), icon: Bot, run:()=>navigate(startPath(agent.id)) });
+    }
     result.push({ id: "add-device", group: actionGroup, label: t("添加设备", "Add device"), words: "pair 配对 invite", icon: Plus, run: () => setPairing(true) });
     for (const item of sections) {
       result.push({ id: "section-" + item.id, group: pageGroup, label: item.label(t), icon: item.icon, run: () => navigate(item.to) });
@@ -158,7 +171,7 @@ export function Shell(_props: { chatUrl?: string }) {
     result.push({ id: "theme", group: preferenceGroup, label: dark ? t("切换到浅色主题", "Switch to the light theme") : t("切换到深色主题", "Switch to the dark theme"), words: "theme dark light 主题", icon: dark ? Sun : Moon, run: () => setTheme(dark ? "light" : "dark") });
     result.push({ id: "language", group: preferenceGroup, label: locale.startsWith("zh") ? "Switch to English" : "切换到中文", words: "language 语言", icon: Languages, run: () => setLocale(locale.startsWith("zh") ? "en" : "zh-cn") });
     return result;
-  }, [devices, t, hasWorkspace, dark, locale, navigate, openTerminal, terminalNode, setPairing, setTheme, setLocale]);
+  }, [app.agents, devices, t, hasWorkspace, dark, locale, navigate, openTerminal, terminalNode, setPairing, setTheme, setLocale]);
   const tabs = device ? [] : sectionTabs(section, t, hasWorkspace, approvals.length, remoteWaiting);
   const workspaceTabs: TabItem[] = [{ to: "/overview", label: t("概览", "Overview") }, { to: "/desktop", label: t("桌面", "Desktop") }, { to: "/services", label: t("服务", "Services") }, { to: "/network", label: t("域名与路由", "Domains & routes") }, { to: "/resources", label: "MCP & Skills" }, { to: "/browser", label: t("托管浏览器", "Managed browser") }, { to: "/performance", label: t("性能", "Performance") }, { to: "/diagnostics", label: t("诊断", "Diagnostics") }, { to: "/history", label: t("操作历史", "History") }];
   const inWorkspace = workspacePaths.includes(path);
@@ -171,28 +184,33 @@ export function Shell(_props: { chatUrl?: string }) {
     // Views that open with their own heading and actions keep the page title for assistive technology only.
     return <>{item.heading === "hidden" ? <h1 className="cx-sr">{item.title(t)}</h1> : item.heading && <PageHead title={item.title(t)} description={item.description?.(t)} />}{item.element}</>;
   }
-  const thisInfo = formatDeviceLabel(thisDevice?.name || workspace.snapshot?.access?.hostname || "Cranibox", thisDevice?.node_id, t);
   return <div className="cx-app">
     <a className="cx-skip" href="#main-content" onClick={event => { event.preventDefault(); main.current?.focus(); }}>{t("跳至主要内容", "Skip to main content")}</a>
     <aside ref={sidebar} id="app-navigation" className={"cx-sidebar " + (menu ? "open" : "")} role={menu ? "dialog" : undefined} aria-modal={menu || undefined} aria-label={menu ? t("导航", "Navigation") : undefined}>
       <div className="cx-sidebar-head">
-        <Link className="cx-brand" to="/app/devices"><span className="cx-brand-mark"><Boxes size={18} aria-hidden="true" /></span><strong>Cranibox</strong></Link>
+        <Link className="cx-brand" to="/app/home"><Brand/><strong>CraniBox</strong>{locale.startsWith("zh") && <small>脑壳</small>}</Link>
         {menu && <button className="cx-icon-btn" aria-label={t("关闭导航", "Close navigation")} onClick={() => closeMenu("trigger")}><X size={18} aria-hidden="true" /></button>}
       </div>
       <button className="cx-search" onClick={() => { setMenu(false); setPalette(true); }}><Search size={15} aria-hidden="true" /><span>{t("搜索或跳转…", "Search or jump to…")}</span><kbd aria-hidden="true">{shortcut}</kbd></button>
       <nav className="cx-nav" aria-label={t("主导航", "Main navigation")}>
-        {sections.map(item => <Link key={item.id} to={item.to} className={"cx-nav-link" + (item.id === "settings" ? " cx-nav-end" : "")} onClick={() => { if (menu) closeMenu("main"); }} aria-current={item.id === section ? "page" : undefined}>
+        {sections.filter(item=>item.id !== "settings").map(item => <Link key={item.id} to={item.to} className="cx-nav-link" onClick={() => { if (menu) closeMenu("main"); }} aria-current={item.id === section ? "page" : undefined}>
           <item.icon size={18} aria-hidden="true" /><span>{item.label(t)}</span>{item.id === "inbox" && waiting > 0 && <span className="cx-count" aria-label={t(waiting + " 项待处理", waiting + " pending")}>{waiting}</span>}
         </Link>)}
+        <div className="cb-shortcuts">
+          <div className="cb-nav-title">{t("我的设备","My devices")}<button className="cx-icon-btn small" onClick={()=>{setMenu(false);setPairing(true)}} aria-label={t("配对设备","Pair device")}><Plus size={15}/></button></div>
+          {devices.filter(d=>isThis(d)||!d.relation||d.relation==="peer").filter(d=>!d.guest).sort((a,b)=>Number(isThis(b))-Number(isThis(a))||Number(b.online)-Number(a.online)||a.name.localeCompare(b.name)).slice(0,8).map(d=><Link className="cx-nav-link" to={devicePath(d)} key={d.node_id} aria-current={path.startsWith(devicePath(d))?"page":undefined} title={d.name}>
+            <DeviceIcon kind={deviceKind(d)} size={16}/><span className="cx-grow">{formatDeviceLabel(d.name,d.node_id,t).label}</span>
+            {isThis(d) ? <small>{t("本机","Local")}</small> : <i className={"cb-dot "+(d.online?"on":"")} aria-label={d.online?t("在线","Online"):t("离线","Offline")}/>}
+          </Link>)}
+        </div>
+        <Link className="cx-nav-link cx-nav-end" to="/app/settings" aria-current={section==="settings"?"page":undefined}><SettingsIcon size={18}/>{t("设置","Settings")}</Link>
       </nav>
       <div className="cx-sidebar-foot">
         <div className="cx-this">
-          <DeviceIcon kind={thisDevice?.kind || "desktop"} size={16} />
-          {thisDevice ? <Link className="cx-grow" to={devicePath(thisDevice)} title={t("这台设备", "This device")}><strong>{thisInfo.label}{thisInfo.rawHidden && <span className="cx-sr"> {thisInfo.rawHidden}</span>}</strong></Link> : <strong className="cx-grow">{thisInfo.label}</strong>}
+          <StatusButton status={status?.state === "no_models" ? { ...status, state: devices.some(device => !isThis(device) && device.online) ? "connected" : "local" } : status} t={t} onClick={() => setStatusOpen(true)} detail={pathSummary(devices, t)} />
           <button className="cx-icon-btn small cx-lang" aria-label={t("切换到 English", "Switch to 中文")} title={t("语言", "Language")} onClick={() => setLocale(locale.startsWith("zh") ? "en" : "zh-cn")}><Languages size={15} aria-hidden="true" /></button>
           <button className="cx-icon-btn small" aria-label={dark ? t("切换浅色主题", "Switch to light theme") : t("切换深色主题", "Switch to dark theme")} title={t("主题", "Theme")} onClick={() => setTheme(dark ? "light" : "dark")}>{dark ? <Sun size={15} aria-hidden="true" /> : <Moon size={15} aria-hidden="true" />}</button>
         </div>
-        <StatusButton status={status?.state === "no_models" ? { ...status, state: devices.some(device => !isThis(device) && device.online) ? "connected" : "local" } : status} t={t} onClick={() => setStatusOpen(true)} detail={pathSummary(devices, t)} />
         {workspace.snapshot?.revision && <span className="cx-revision sidebar-revision cx-sr">{t("版本 ", "Revision ")}{workspace.snapshot.revision}</span>}
       </div>
     </aside>
@@ -201,9 +219,10 @@ export function Shell(_props: { chatUrl?: string }) {
       <header className="cx-topbar">
         <div className="cx-crumbs">
           <button ref={trigger} className="cx-icon-btn cx-menu-button" aria-label={t("打开导航", "Open navigation")} aria-expanded={menu} aria-controls="app-navigation" onClick={() => setMenu(!menu)}><Menu size={19} aria-hidden="true" />{waiting > 0 && <span className="cx-count">{waiting}</span>}</button>
-          {sub ? <><Link to={currentSection.to}>{currentSection.label(t)}</Link><span aria-hidden="true">/</span><strong>{sub}</strong></> : <strong>{currentSection.label(t)}</strong>}
+          <currentSection.icon className="cb-crumb-icon" size={16}/>{sub ? <><Link to={currentSection.to}>{currentSection.label(t)}</Link><span aria-hidden="true">/</span><strong>{sub}</strong></> : <strong>{currentSection.label(t)}</strong>}
         </div>
         <div className="cx-top-actions">
+          {!inWorkspace && <><Link className="cb-safe" to="/app/this"><ShieldCheck size={15}/>{t("共享与权限","Sharing & permissions")}</Link><button className="cx-icon-btn" aria-label={t("刷新状态","Refresh status")} title={t("刷新状态","Refresh status")} disabled={refreshing} onClick={async () => { setRefreshing(true); try { await refresh(); } finally { setRefreshing(false); } }}><RefreshCw size={16}/></button></>}
           {inWorkspace && hasWorkspace && <><button className="cx-icon-btn" aria-label={t("操作日志", "Activity log")} onClick={() => workspace.setOutputOpen(true)}><Activity size={18} aria-hidden="true" /></button>
             <button className="cx-icon-btn" aria-label={t("刷新状态", "Refresh status")} disabled={workspace.state.refreshing} onClick={workspace.refresh}><RefreshCw size={18} aria-hidden="true" /></button></>}
           <button className="cx-icon-btn cx-search-narrow" aria-label={t("搜索或跳转", "Search or jump")} onClick={() => setPalette(true)}><Search size={18} aria-hidden="true" /></button>
@@ -219,9 +238,7 @@ export function Shell(_props: { chatUrl?: string }) {
         {tabs.length > 0 && <Tabs label={t("分区", "Sections")} items={tabs.map(item => item.to === "/overview" ? { ...item, to: inWorkspace ? path : "/overview" } : item)} />}
         {inWorkspace && hasWorkspace && <SubTabs label={t("工作区", "Workspace")} items={workspaceTabs} />}
         {loading ? <Loading label={t("正在连接你的设备…", "Connecting to your devices…")} /> : <Routes>
-          <Route path="/" element={<Navigate to="/app/home" replace />} />
-          {/* The old home page became the device list; first launch still starts with the guide. */}
-          <Route path="/app/home" element={<Navigate to={needsSetup() ? "/app/setup" : "/app/devices"} replace />} />
+          <Route path="/" element={<Navigate to={needsSetup()?"/app/setup":"/app/home"} replace />} />
           {all.map(item => <Route key={item.path} path={item.path} element={render(item)} />)}
           <Route path="/app/device/:id/:tab?" element={<DeviceDetail />} />
           <Route path="/terminal" element={<TerminalRoute />} />
@@ -233,12 +250,13 @@ export function Shell(_props: { chatUrl?: string }) {
     <TerminalWindow suspended={menu} />
     <Overlays />
     <PairingSheet />
+    {!loading && <NewSession/>}
     {palette && <Palette commands={commands} t={t} onClose={() => setPalette(false)} />}
     {statusOpen && <Sheet title={t("当前状态", "Current status")} t={t} onClose={() => setStatusOpen(false)}>
       <p>{status?.state === "local" ? t("暂时连不上你的其他设备。本机的一切照常可用，恢复连接后会自动同步。", "None of your other devices are reachable right now. Everything on this device keeps working and syncs once they reconnect.")
         : status?.state === "offline" ? t("本机节点暂时离线。", "This device's node is offline.")
         : t("设备之间端到端加密：", "End-to-end encrypted between your devices: ") + pathSummary(devices, t) + t("。", ".")}</p>
-      <p>{t("待审批：", "Pending approvals: ")}{approvals.length}</p>
+      <p>{t("待审批：", "Pending approvals: ")}{waiting}</p>
       <div className="cx-actions"><button className="cx-btn" onClick={() => { setStatusOpen(false); navigate("/nodes"); }}>{t("网络设置", "Network settings")}</button><button className="cx-btn" onClick={() => { setStatusOpen(false); navigate("/app/inbox"); }}>{t("打开待办", "Open inbox")}</button></div>
     </Sheet>}
   </div>;
