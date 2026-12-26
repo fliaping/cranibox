@@ -90,7 +90,7 @@ const messages: [RegExp, string][] = [
   [/^The installation plan changed, expired or was already used\. Review a new plan\.?$/, "安装方案已变更、过期或已使用，请重新查看方案。"],
   [/^The cua-driver download does not match its published checksum\.?$/, "下载的 cua-driver 与官方校验值不一致，已停止安装。"],
   [/^Browser sharing was changed elsewhere; the managed browser stopped\.?$/, "浏览器共享在别处被修改，托管浏览器已停止。"],
-  [/^The managed browser exited; restarting it\.?$/, "托管浏览器已退出，正在重新启动。"],
+  [/^The managed browser exited and stays closed; start it again to use it\.?$/, "托管浏览器已退出，保持关闭；需要时请重新启动。"],
 ];
 export function localizeMessage(text: string | null | undefined, t: Translate) {
   if (!text || t("zh", "en") === "en") return text || "";
