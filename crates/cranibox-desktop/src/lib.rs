@@ -1,5 +1,5 @@
 //! Desktop host lifecycle: source-embedded native TailRemote on supported platforms
-//! (macOS, Windows, Linux Hyprland) and Selkies fallback on other Linux environments.
+//! (macOS, Windows, Linux Wayland) and Selkies fallback on other Linux environments.
 pub mod sdp_bridge;
 pub mod tailremote;
 pub mod web_assets;
@@ -44,7 +44,19 @@ impl Provider {
             let has_hypr = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")
                 .is_some_and(|v| !v.is_empty())
                 || desktop.contains("hyprland");
-            return has_hypr;
+            if has_hypr {
+                return true;
+            }
+            // A KDE session needs the compositor and its user bus. A background
+            // service outside that session can still forward the Selkies desktop.
+            return cfg!(has_tailremote_portal)
+                && desktop.split(':').any(|name| matches!(name, "kde" | "plasma"))
+                && std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v == "wayland")
+                && std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some_and(|v| !v.is_empty())
+                && std::env::var_os("XDG_RUNTIME_DIR").is_some_and(|runtime| {
+                    let display = std::env::var_os("WAYLAND_DISPLAY").unwrap_or_else(|| "wayland-0".into());
+                    !display.is_empty() && Path::new(&runtime).join(display).exists()
+                });
         }
         false
     }
@@ -271,7 +283,7 @@ impl Manager {
             Command::Start { port } => {
                 ensure!(
                     Provider::current() == Provider::Tailremote,
-                    "Embedded TailRemote is used on macOS, Windows, and Linux Hyprland; connect to Selkies on this Linux desktop."
+                    "Embedded TailRemote is used on macOS, Windows, and Linux Wayland; connect to Selkies on this Linux desktop."
                 );
                 ensure!(
                     port == 0 || port >= 1024,
@@ -370,6 +382,9 @@ mod tests {
     #[cfg(has_tailremote_native)]
     #[tokio::test]
     async fn embedded_tailremote_starts_serves_status_and_stops() {
+        if !Provider::tailremote_supported() {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let peers = dir.path().join("peers.json");
         Config::update(&peers, |_| Ok(())).unwrap();

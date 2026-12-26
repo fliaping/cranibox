@@ -6,6 +6,7 @@ use std::{
 
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(has_tailremote_native)");
+    println!("cargo:rustc-check-cfg=cfg(has_tailremote_portal)");
     println!("cargo:rerun-if-env-changed=TAILRTC_MBEDTLS_PREFIX");
     println!("cargo:rerun-if-env-changed=CRANIBOX_DISABLE_TAILREMOTE_NATIVE");
 
@@ -202,7 +203,6 @@ fn build_linux(vendor_dir: &Path, out_dir: &Path, profile: &str) {
             "wayland-protocols",
             "libdrm",
             "openssl >= 3",
-            "pam",
         ])
         .status()
         .is_ok_and(|s| s.success());
@@ -215,9 +215,15 @@ fn build_linux(vendor_dir: &Path, out_dir: &Path, profile: &str) {
         .status()
         .is_ok_and(|s| s.success());
 
-    if !has_wayland || !has_scanner || !has_cmake {
+    // PAM is loaded dynamically. Its pkg-config metadata may require unrelated
+    // private build dependencies, while only the headers are needed here.
+    let has_pam = Command::new("cc")
+        .args(["-E", "-include", "security/pam_appl.h", "-x", "c", "/dev/null"])
+        .output()
+        .is_ok_and(|result| result.status.success());
+    if !has_wayland || !has_scanner || !has_cmake || !has_pam {
         println!(
-            "cargo:warning=Wayland, DRM, PAM, OpenSSL 3 or CMake development files missing on Linux; building without native Hyprland TailRemote (Selkies remains enabled)"
+            "cargo:warning=Wayland, DRM, PAM, OpenSSL 3 or CMake development files missing on Linux; building without native Wayland TailRemote (Selkies remains enabled)"
         );
         return;
     }
@@ -264,12 +270,23 @@ fn build_linux(vendor_dir: &Path, out_dir: &Path, profile: &str) {
     for sys in ["wayland-client", "ssl", "crypto", "pthread", "dl", "m"] {
         println!("cargo:rustc-link-lib={sys}");
     }
-    if Command::new("pkg-config")
-        .args(["--exists", "libpipewire-0.3"])
+    let available = |package: &str| Command::new("pkg-config")
+        .args(["--exists", package])
         .status()
-        .is_ok_and(|s| s.success())
-    {
+        .is_ok_and(|s| s.success());
+    let pipewire = available("libpipewire-0.3");
+    let systemd = available("libsystemd");
+    if pipewire {
         println!("cargo:rustc-link-lib=pipewire-0.3");
+    }
+    if systemd {
+        println!("cargo:rustc-link-lib=systemd");
+    }
+    if available("libei-1.0 >= 1.1") {
+        println!("cargo:rustc-link-lib=ei");
+    }
+    if pipewire && systemd {
+        println!("cargo:rustc-cfg=has_tailremote_portal");
     }
 
     println!("cargo:rustc-cfg=has_tailremote_native");

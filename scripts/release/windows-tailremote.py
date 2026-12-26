@@ -3,6 +3,7 @@ import hashlib
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tarfile
 import tempfile
 import urllib.request
@@ -20,6 +21,9 @@ def build(root):
         raise RuntimeError("Unexpected mbedTLS archive checksum")
     with tarfile.open(archive) as package:
         package.extractall(root, filter="data")
+    # The default mbedTLS configuration omits the SRTP negotiation used by WebRTC.
+    subprocess.run([sys.executable, "scripts/config.py", "set", "MBEDTLS_SSL_DTLS_SRTP"],
+                   cwd=root / name, check=True)
     build_dir = root / "build"
     prefix = root / "install"
     subprocess.run([
