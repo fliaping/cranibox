@@ -12,126 +12,153 @@ struct ColorParams {
 };
 static_assert(sizeof(ColorParams) == 16);
 
-const char kRgbToNv12Hlsl[] = R"(
-Texture2D srcTex : register(t0);
-SamplerState srcSampler : register(s0);
-
-cbuffer ColorParams : register(b0) {
-    uint mode;
-    float sdrWhiteScale;
-    float dstWidth;
-    float dstHeight;
-};
-
-struct VSOut {
-    float4 pos : SV_Position;
-};
-
-VSOut vsMain(uint id : SV_VertexID) {
-    VSOut o;
-    float2 uv = float2((id << 1) & 2, id & 2);
-    o.pos = float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
-    return o;
+const char kRgbToNv12Hlsl[] = R"(Texture2D srcTex:register(t0);
+SamplerState srcSampler:register(s0);
+cbuffer ColorParams:register(b0){uint mode;float sdrWhiteScale;float dstWidth;float dstHeight;};
+struct VSOut{float4 pos:SV_Position;};
+VSOut vsMain(uint id:SV_VertexID){
+VSOut o;
+float2 uv=float2((id<<1)&2,id&2);
+o.pos=float4(uv*float2(2.0,-2.0)+float2(-1.0,1.0),0.0,1.0);
+return o;
 }
-
-float3 linearToSrgb(float3 c) {
-    c = saturate(c);
-    float3 lo = 12.92 * c;
-    float3 hi = 1.055 * pow(max(c, 0.0031308), 1.0 / 2.4) - 0.055;
-    return lerp(lo, hi, step(0.0031308, c));
+float3 linearToSrgb(float3 c){
+c=saturate(c);
+float3 lo=12.92*c;
+float3 hi=1.055*pow(max(c,0.0031308),1.0/2.4)-0.055;
+return lerp(lo,hi,step(0.0031308,c));
 }
-
-float3 pqToLinearNits(float3 pq) {
-    const float m1 = 2610.0 / 16384.0;
-    const float m2 = 2523.0 / 32.0;
-    const float c1 = 3424.0 / 4096.0;
-    const float c2 = 2413.0 / 128.0;
-    const float c3 = 2392.0 / 128.0;
-    float3 np = pow(saturate(pq), 1.0 / m2);
-    float3 num = max(np - c1, 0.0);
-    float3 den = max(c2 - c3 * np, 1e-6);
-    return pow(num / den, 1.0 / m1) * 10000.0;
+float3 pqToLinearNits(float3 pq){
+const float m1=2610.0/16384.0;
+const float m2=2523.0/32.0;
+const float c1=3424.0/4096.0;
+const float c2=2413.0/128.0;
+const float c3=2392.0/128.0;
+float3 np=pow(saturate(pq),1.0/m2);
+float3 num=max(np-c1,0.0);
+float3 den=max(c2-c3*np,1e-6);
+return pow(num/den,1.0/m1)*10000.0;
 }
-
-float3 toSrgb(float3 rgb) {
-    if (mode == 0u) return rgb;
-    float white = max(sdrWhiteScale, 1.0);
-    if (mode == 1u) {
-        rgb = max(rgb, 0.0) / white;
-    } else {
-        float3 nits2020 = pqToLinearNits(rgb);
-        float3 nits709 = float3(
-            dot(nits2020, float3( 1.6604910, -0.5876411, -0.0728499)),
-            dot(nits2020, float3(-0.1245505,  1.1328999, -0.0083494)),
-            dot(nits2020, float3(-0.0181508, -0.1005789,  1.1187297))
-        );
-        rgb = max(nits709, 0.0) / (white * 80.0);
-    }
-    float peak = max(rgb.r, max(rgb.g, rgb.b));
-    if (peak > 1.0) {
-        rgb /= peak;
-    }
-    return linearToSrgb(rgb);
+float3 toSrgb(float3 rgb){
+if(mode==0u)return rgb;
+float white=max(sdrWhiteScale,1.0);
+if(mode==1u){rgb=max(rgb,0.0)/white;}
+else{
+float3 nits2020=pqToLinearNits(rgb);
+float3 nits709=float3(dot(nits2020,float3(1.6604910,-0.5876411,-0.0728499)),dot(nits2020,float3(-0.1245505,1.1328999,-0.0083494)),dot(nits2020,float3(-0.0181508,-0.1005789,1.1187297)));
+rgb=max(nits709,0.0)/(white*80.0);
 }
-
-float psY(VSOut i) : SV_Target {
-    uint texW, texH;
-    srcTex.GetDimensions(texW, texH);
-    float3 rgb;
-    if (texW == uint(dstWidth) && texH == uint(dstHeight)) {
-        rgb = toSrgb(srcTex.Load(int3(int2(i.pos.xy), 0)).rgb);
-    } else {
-        float2 uv = i.pos.xy / float2(dstWidth, dstHeight);
-        rgb = toSrgb(srcTex.SampleLevel(srcSampler, uv, 0).rgb);
-    }
-    return saturate((16.0 + 219.0 * dot(rgb, float3(0.2126, 0.7152, 0.0722))) / 255.0);
+float peak=max(rgb.r,max(rgb.g,rgb.b));
+if(peak>1.0)rgb/=peak;
+return linearToSrgb(rgb);
 }
-
-float2 psUV(VSOut i) : SV_Target {
-    uint texW, texH;
-    srcTex.GetDimensions(texW, texH);
-    float3 rgb;
-    if (texW != uint(dstWidth) || texH != uint(dstHeight)) {
-        float2 invDst = 1.0 / float2(dstWidth, dstHeight);
-        float2 base = float2(2.0, 2.0) * floor(i.pos.xy);
-        float3 rgbL = toSrgb(srcTex.SampleLevel(srcSampler, (base + float2(0.0, 1.0)) * invDst, 0).rgb);
-        float3 rgbR = toSrgb(srcTex.SampleLevel(srcSampler, (base + float2(1.0, 1.0)) * invDst, 0).rgb);
-        rgb = 0.5 * (rgbL + rgbR);
-    } else if (mode == 0u) {
-        // BT.709 4:2:0 left-sited [1,2,1]/4 horizontal + [1,1]/2 vertical chroma prefilter.
-        float2 inv = 1.0 / float2(texW, texH);
-        float2 base = float2(2.0, 2.0) * floor(i.pos.xy);
-        float3 rgbL = srcTex.SampleLevel(srcSampler, (base + float2(0.0, 1.0)) * inv, 0).rgb;
-        float3 rgbR = srcTex.SampleLevel(srcSampler, (base + float2(1.0, 1.0)) * inv, 0).rgb;
-        rgb = 0.5 * (rgbL + rgbR);
-    } else {
-        // Convert HDR to sRGB per texel before chroma averaging.
-        int2 p = 2 * int2(i.pos.xy);
-        int maxX = int(texW) - 1;
-        int maxY = int(texH) - 1;
-        int x0 = max(p.x - 1, 0);
-        int x1 = min(p.x, maxX);
-        int x2 = min(p.x + 1, maxX);
-        int y0 = min(p.y, maxY);
-        int y1 = min(p.y + 1, maxY);
-        float3 r0 = 0.25 * toSrgb(srcTex.Load(int3(x0, y0, 0)).rgb)
-                  + 0.50 * toSrgb(srcTex.Load(int3(x1, y0, 0)).rgb)
-                  + 0.25 * toSrgb(srcTex.Load(int3(x2, y0, 0)).rgb);
-        float3 r1 = 0.25 * toSrgb(srcTex.Load(int3(x0, y1, 0)).rgb)
-                  + 0.50 * toSrgb(srcTex.Load(int3(x1, y1, 0)).rgb)
-                  + 0.25 * toSrgb(srcTex.Load(int3(x2, y1, 0)).rgb);
-        rgb = 0.5 * (r0 + r1);
-    }
-    float cb = (128.0 + 224.0 * dot(rgb, float3(-0.114572, -0.385428, 0.5))) / 255.0;
-    float cr = (128.0 + 224.0 * dot(rgb, float3(0.5, -0.454153, -0.045847))) / 255.0;
-    return saturate(float2(cb, cr));
+float psY(VSOut i):SV_Target{
+uint texW,texH;
+srcTex.GetDimensions(texW,texH);
+float3 rgb;
+if(texW==uint(dstWidth)&&texH==uint(dstHeight)){rgb=toSrgb(srcTex.Load(int3(int2(i.pos.xy),0)).rgb);}
+else{float2 uv=i.pos.xy/float2(dstWidth,dstHeight);rgb=toSrgb(srcTex.SampleLevel(srcSampler,uv,0).rgb);}
+return saturate((16.0+219.0*dot(rgb,float3(0.2126,0.7152,0.0722)))/255.0);
 }
-
-float4 psTonemap(VSOut i) : SV_Target {
-    float3 rgb = toSrgb(srcTex.Load(int3(int2(i.pos.xy), 0)).rgb);
-    return float4(rgb, 1.0);
+float2 psUV(VSOut i):SV_Target{
+uint texW,texH;
+srcTex.GetDimensions(texW,texH);
+float3 rgb;
+if(texW!=uint(dstWidth)||texH!=uint(dstHeight)){
+float2 invDst=1.0/float2(dstWidth,dstHeight);
+float2 base=float2(2.0,2.0)*floor(i.pos.xy);
+float3 rgbL=toSrgb(srcTex.SampleLevel(srcSampler,(base+float2(0.0,1.0))*invDst,0).rgb);
+float3 rgbR=toSrgb(srcTex.SampleLevel(srcSampler,(base+float2(1.0,1.0))*invDst,0).rgb);
+rgb=0.5*(rgbL+rgbR);
+}else if(mode==0u){
+float2 inv=1.0/float2(texW,texH);
+float2 base=float2(2.0,2.0)*floor(i.pos.xy);
+float3 rgbL=srcTex.SampleLevel(srcSampler,(base+float2(0.0,1.0))*inv,0).rgb;
+float3 rgbR=srcTex.SampleLevel(srcSampler,(base+float2(1.0,1.0))*inv,0).rgb;
+rgb=0.5*(rgbL+rgbR);
+}else{
+int2 p=2*int2(i.pos.xy);
+int maxX=int(texW)-1;
+int maxY=int(texH)-1;
+int x0=max(p.x-1,0);
+int x1=min(p.x,maxX);
+int x2=min(p.x+1,maxX);
+int y0=min(p.y,maxY);
+int y1=min(p.y+1,maxY);
+float3 r0=0.25*toSrgb(srcTex.Load(int3(x0,y0,0)).rgb)+0.50*toSrgb(srcTex.Load(int3(x1,y0,0)).rgb)+0.25*toSrgb(srcTex.Load(int3(x2,y0,0)).rgb);
+float3 r1=0.25*toSrgb(srcTex.Load(int3(x0,y1,0)).rgb)+0.50*toSrgb(srcTex.Load(int3(x1,y1,0)).rgb)+0.25*toSrgb(srcTex.Load(int3(x2,y1,0)).rgb);
+rgb=0.5*(r0+r1);
 }
-)";
+float cb=(128.0+224.0*dot(rgb,float3(-0.114572,-0.385428,0.5)))/255.0;
+float cr=(128.0+224.0*dot(rgb,float3(0.5,-0.454153,-0.045847)))/255.0;
+return saturate(float2(cb,cr));
+}
+float4 psTonemap(VSOut i):SV_Target{
+float3 rgb=toSrgb(srcTex.Load(int3(int2(i.pos.xy),0)).rgb);
+return float4(rgb,1.0);
+}
+float3 srgbToLinear(float3 c){
+c=saturate(c);
+float3 lo=c/12.92;
+float3 hi=pow(max((c+0.055)/1.055,1e-6),2.4);
+return lerp(lo,hi,step(0.04045,c));
+}
+float3 linearToPq(float3 nits2020){
+const float m1=2610.0/16384.0;
+const float m2=2523.0/32.0;
+const float c1=3424.0/4096.0;
+const float c2=2413.0/128.0;
+const float c3=2392.0/128.0;
+float3 y=saturate(max(nits2020,0.0)/10000.0);
+float3 ym1=(y>0.0)?pow(max(y,1e-12),m1):0.0;
+float3 base=saturate((c1+c2*ym1)/(1.0+c3*ym1));
+return (y>0.0)?pow(max(base,1e-12),m2):0.0;
+}
+float3 toPq2020(float3 rgb){
+if(mode==2u)return saturate(rgb);
+float3 nits709=(mode==1u)?(max(rgb,0.0)*80.0):(srgbToLinear(rgb)*max(sdrWhiteScale,1.0)*80.0);
+float3 nits2020=float3(
+dot(nits709,float3(0.6274040,0.3292820,0.0433136)),
+dot(nits709,float3(0.0690970,0.9195400,0.0113612)),
+dot(nits709,float3(0.0163916,0.0880132,0.8955950)));
+return linearToPq(nits2020);
+}
+float psYP010(VSOut i):SV_Target{
+uint texW,texH;
+srcTex.GetDimensions(texW,texH);
+float3 pq;
+if(texW==uint(dstWidth)&&texH==uint(dstHeight)){pq=toPq2020(srcTex.Load(int3(int2(i.pos.xy),0)).rgb);}
+else{float2 uv=i.pos.xy/float2(dstWidth,dstHeight);pq=toPq2020(srcTex.SampleLevel(srcSampler,uv,0).rgb);}
+float y10=round(clamp(64.0+876.0*dot(pq,float3(0.2627,0.6780,0.0593)),64.0,940.0));
+return (y10*64.0)/65535.0;
+}
+float2 psUVP010(VSOut i):SV_Target{
+uint texW,texH;
+srcTex.GetDimensions(texW,texH);
+float3 pq;
+if(texW!=uint(dstWidth)||texH!=uint(dstHeight)){
+float2 invDst=1.0/float2(dstWidth,dstHeight);
+float2 base=float2(2.0,2.0)*floor(i.pos.xy);
+float3 pqL=toPq2020(srcTex.SampleLevel(srcSampler,(base+float2(0.0,1.0))*invDst,0).rgb);
+float3 pqR=toPq2020(srcTex.SampleLevel(srcSampler,(base+float2(1.0,1.0))*invDst,0).rgb);
+pq=0.5*(pqL+pqR);
+}else{
+int2 p=2*int2(i.pos.xy);
+int maxX=int(texW)-1;
+int maxY=int(texH)-1;
+int x0=max(p.x-1,0);
+int x1=min(p.x,maxX);
+int x2=min(p.x+1,maxX);
+int y0=min(p.y,maxY);
+int y1=min(p.y+1,maxY);
+float3 r0=0.25*toPq2020(srcTex.Load(int3(x0,y0,0)).rgb)+0.50*toPq2020(srcTex.Load(int3(x1,y0,0)).rgb)+0.25*toPq2020(srcTex.Load(int3(x2,y0,0)).rgb);
+float3 r1=0.25*toPq2020(srcTex.Load(int3(x0,y1,0)).rgb)+0.50*toPq2020(srcTex.Load(int3(x1,y1,0)).rgb)+0.25*toPq2020(srcTex.Load(int3(x2,y1,0)).rgb);
+pq=0.5*(r0+r1);
+}
+float cb10=round(clamp(512.0+896.0*dot(pq,float3(-0.139630,-0.360370,0.5)),64.0,960.0));
+float cr10=round(clamp(512.0+896.0*dot(pq,float3(0.5,-0.459786,-0.040214)),64.0,960.0));
+return (float2(cb10,cr10)*64.0)/65535.0;
+})";
 
 DXGI_FORMAT resolveSrvFormat(DXGI_FORMAT format) {
     switch (format) {
@@ -202,7 +229,7 @@ bool Desktop::initNv12Shader() {
     }
 
     D3D11_RENDER_TARGET_VIEW_DESC yDesc{};
-    yDesc.Format = DXGI_FORMAT_R8_UNORM;
+    yDesc.Format = hdrOutput_ ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R8_UNORM;
     yDesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
     if (FAILED(device_->CreateRenderTargetView(surface_.Get(), &yDesc, &yRtv_))) {
         resetNv12Only();
@@ -210,7 +237,7 @@ bool Desktop::initNv12Shader() {
     }
 
     D3D11_RENDER_TARGET_VIEW_DESC uvDesc{};
-    uvDesc.Format = DXGI_FORMAT_R8G8_UNORM;
+    uvDesc.Format = hdrOutput_ ? DXGI_FORMAT_R16G16_UNORM : DXGI_FORMAT_R8G8_UNORM;
     uvDesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
     if (FAILED(device_->CreateRenderTargetView(surface_.Get(), &uvDesc, &uvRtv_))) {
         resetNv12Only();
@@ -218,8 +245,8 @@ bool Desktop::initNv12Shader() {
     }
 
     ComPtr<ID3DBlob> yBlob, uvBlob;
-    if (!compileHlsl("psY", "ps_4_0", yBlob) ||
-        !compileHlsl("psUV", "ps_4_0", uvBlob) ||
+    if (!compileHlsl(hdrOutput_ ? "psYP010" : "psY", "ps_4_0", yBlob) ||
+        !compileHlsl(hdrOutput_ ? "psUVP010" : "psUV", "ps_4_0", uvBlob) ||
         FAILED(device_->CreatePixelShader(yBlob->GetBufferPointer(), yBlob->GetBufferSize(), nullptr, &yPs_)) ||
         FAILED(device_->CreatePixelShader(uvBlob->GetBufferPointer(), uvBlob->GetBufferSize(), nullptr, &uvPs_))) {
         resetNv12Only();
@@ -237,7 +264,7 @@ bool Desktop::initNv12Shader() {
         resetNv12Only();
         return false;
     }
-    colorConvertMode_ = "hlsl_bt709";
+    colorConvertMode_ = hdrOutput_ ? "hlsl_bt2020_pq" : "hlsl_bt709";
     return true;
 }
 
@@ -293,8 +320,7 @@ ID3D11Texture2D* Desktop::tonemapToBgra(ID3D11Texture2D* texture, const D3D11_TE
     if (!fullscreenVs_ || !tonemapPs_ || !colorParamsCb_ || !compositedRtv_) {
         return nullptr;
     }
-    ComPtr<ID3D11ShaderResourceView> directSrv;
-    ID3D11ShaderResourceView* srv = resolveSourceSrv(texture, srcDesc, directSrv, nullptr);
+    ID3D11ShaderResourceView* srv = resolveSourceSrv(texture, srcDesc, nullptr);
     if (!srv) return nullptr;
     const DXGI_FORMAT viewFormat = resolveSrvFormat(srcDesc.Format);
     const ColorParams params{resolveColorMode(viewFormat, hdr_), sdrWhiteScale_,
@@ -325,8 +351,14 @@ ID3D11Texture2D* Desktop::tonemapToBgra(ID3D11Texture2D* texture, const D3D11_TE
 }
 
 ID3D11ShaderResourceView* Desktop::resolveSourceSrv(ID3D11Texture2D* texture,
-    const D3D11_TEXTURE2D_DESC& srcDesc, ComPtr<ID3D11ShaderResourceView>& directSrv, std::string* err) {
+    const D3D11_TEXTURE2D_DESC& srcDesc, std::string* err) {
+    if (texture == composited_.Get() && compositedSrv_) {
+        return compositedSrv_.Get();
+    }
     const DXGI_FORMAT viewFormat = resolveSrvFormat(srcDesc.Format);
+    if (texture == cachedSrcTex_.Get() && viewFormat == cachedSrcFormat_ && cachedSrcSrv_) {
+        return cachedSrcSrv_.Get();
+    }
     if ((srcDesc.BindFlags & D3D11_BIND_SHADER_RESOURCE) != 0) {
         D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
         const D3D11_SHADER_RESOURCE_VIEW_DESC* descPtr = nullptr;
@@ -336,8 +368,12 @@ ID3D11ShaderResourceView* Desktop::resolveSourceSrv(ID3D11Texture2D* texture,
             srvDesc.Texture2D.MipLevels = 1;
             descPtr = &srvDesc;
         }
-        if (SUCCEEDED(device_->CreateShaderResourceView(texture, descPtr, &directSrv))) {
-            return directSrv.Get();
+        ComPtr<ID3D11ShaderResourceView> srv;
+        if (SUCCEEDED(device_->CreateShaderResourceView(texture, descPtr, &srv))) {
+            cachedSrcTex_ = texture;
+            cachedSrcFormat_ = viewFormat;
+            cachedSrcSrv_ = std::move(srv);
+            return cachedSrcSrv_.Get();
         }
     }
     bool recreate = !srvScratch_ || !srvScratchView_;
@@ -371,8 +407,7 @@ bool Desktop::convertWithShader(ID3D11Texture2D* texture, std::string* err) {
     D3D11_TEXTURE2D_DESC srcDesc{};
     texture->GetDesc(&srcDesc);
 
-    ComPtr<ID3D11ShaderResourceView> directSrv;
-    ID3D11ShaderResourceView* srv = resolveSourceSrv(texture, srcDesc, directSrv, err);
+    ID3D11ShaderResourceView* srv = resolveSourceSrv(texture, srcDesc, err);
     if (!srv) return false;
 
     const DXGI_FORMAT viewFormat = resolveSrvFormat(srcDesc.Format);
@@ -416,6 +451,23 @@ bool Desktop::convertWithShader(ID3D11Texture2D* texture, std::string* err) {
 }
 
 bool Desktop::convert(ID3D11Texture2D* texture, std::string* err) {
+    if (texture != capturedFrame_.Get()) {
+        D3D11_TEXTURE2D_DESC desc{};
+        texture->GetDesc(&desc);
+        D3D11_TEXTURE2D_DESC cached{};
+        if (capturedFrame_) capturedFrame_->GetDesc(&cached);
+        if (cached.Width != desc.Width || cached.Height != desc.Height || cached.Format != desc.Format) {
+            desc.Usage = D3D11_USAGE_DEFAULT;
+            desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+            desc.CPUAccessFlags = desc.MiscFlags = 0;
+            ComPtr<ID3D11Texture2D> captured;
+            if (!setHrError(device_->CreateTexture2D(&desc, nullptr, &captured), "Create captured desktop texture", err))
+                return false;
+            capturedFrame_ = std::move(captured);
+        }
+        context_->CopyResource(capturedFrame_.Get(), texture);
+        texture = capturedFrame_.Get();
+    }
     if (yRtv_ && uvRtv_ && fullscreenVs_ && yPs_ && uvPs_ && colorParamsCb_) {
         return convertWithShader(texture, err);
     }
@@ -438,6 +490,7 @@ bool Desktop::convert(ID3D11Texture2D* texture, std::string* err) {
     D3D11_VIDEO_PROCESSOR_STREAM stream{};
     stream.Enable = TRUE;
     stream.pInputSurface = input.Get();
-    return setHrError(processorContext_->VideoProcessorBlt(processor_.Get(), output_.Get(), 0, 1, &stream), "Convert desktop to NV12", err);
+    if (!setHrError(processorContext_->VideoProcessorBlt(processor_.Get(), output_.Get(), 0, 1, &stream), "Convert desktop to NV12", err)) return false;
+    return true;
 }
 } // namespace tv

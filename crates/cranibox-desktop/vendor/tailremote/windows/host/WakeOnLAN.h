@@ -23,6 +23,7 @@ struct LanInterface {
 struct CachedPeerWol {
     std::string id;
     std::string name;
+    std::string hostName;
     std::string dns;
     std::string deviceType;
     std::string mac;
@@ -61,12 +62,20 @@ bool computeSubnet(uint32_t ipHostOrder, uint8_t prefixLength, uint32_t& network
 bool parseCIDR(std::string_view cidr, uint32_t& networkOut, uint32_t& maskOut, uint8_t& prefixOut);
 bool ipInSubnet(std::string_view ip, std::string_view cidr);
 bool subnetsMatch(std::string_view a, std::string_view b);
+const LanInterface* findMatchingLan(const std::vector<LanInterface>& interfaces, std::string_view subnet, std::string_view ip = {});
 bool matchesSubnet(const std::vector<LanInterface>& interfaces, std::string_view subnet, std::string_view ip = {});
 std::vector<LanInterface> resolveInterfaces(std::string_view query, const CachedPeerWol* cached);
 
 #ifdef _WIN32
+using LocalWakeHook = bool (*)(std::string_view mac, std::string_view broadcast,
+                               const std::vector<LanInterface>* localLans,
+                               std::string* errOut, int* statusOut, void* ctx);
+using RelayWakeHook = bool (*)(const std::string& dns, std::string_view mac, std::string_view broadcast,
+                               std::string& viaOut, std::string& errOut, void* ctx);
+
 std::vector<LanInterface> activeLanInterfaces();
-bool sendMagicPacket(std::string_view mac, std::string_view broadcast, std::string* errOut = nullptr, int* statusOut = nullptr);
+bool sendMagicPacket(std::string_view mac, std::string_view broadcast, std::string* errOut = nullptr,
+                     int* statusOut = nullptr, const std::vector<LanInterface>* localLans = nullptr);
 
 std::vector<CachedPeerWol> loadCachedPeers();
 void cacheOnlinePeers(const std::vector<TailnetPeer>& peers);
@@ -76,7 +85,11 @@ WakeResult wakeInterfaces(
     const std::vector<LanInterface>& interfaces,
     std::string_view broadcastOverride,
     const std::vector<TailnetPeer>& onlinePeers,
-    std::string_view localDeviceName);
+    std::string_view localDeviceName,
+    const std::vector<LanInterface>* localLans = nullptr,
+    LocalWakeHook localHook = nullptr,
+    RelayWakeHook relayHook = nullptr,
+    void* hookCtx = nullptr);
 #endif
 
 } // namespace wol

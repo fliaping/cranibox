@@ -267,12 +267,124 @@ int tr_vaapi_build_h264_buffers(tr_vaapi_ctx_t *enc, bool is_idr,
                       &slice, (unsigned int)sizeof(slice), bufs, nbufs, max_bufs);
 }
 
+_Static_assert(sizeof(VAConfigAttribValEncHEVCBlockSizes) == sizeof(uint32_t),
+               "VAConfigAttribValEncHEVCBlockSizes must be 32 bits");
+
+static uint8_t clamp_hevc_tf_depth(uint8_t min_d, uint8_t max_d, uint8_t max_allowed) {
+    if (min_d > max_d) {
+        return (2U <= max_allowed) ? 2U : max_allowed;
+    }
+    uint8_t hi = (max_d <= max_allowed) ? max_d : max_allowed;
+    uint8_t lo = (min_d <= hi) ? min_d : hi;
+    uint8_t d  = 2U;
+    if (d > hi) {
+        d = hi;
+    }
+    if (d < lo) {
+        d = lo;
+    }
+    return d;
+}
+
+static void set_default_hevc_geom(VAEntrypoint entrypoint, const char *vendor,
+                                  tr_vaapi_hevc_geom_t *out) {
+    out->log2_min_luma_cb_size_minus3        = 0U; /* 8x8 min CB */
+    out->log2_diff_max_min_luma_cb_size      = 3U; /* 64x64 CTU */
+    out->log2_min_luma_tb_size_minus2        = 0U; /* 4x4 min TB */
+    out->log2_diff_max_min_luma_tb_size      = 3U; /* 32x32 max TB */
+    out->max_transform_hierarchy_depth_inter = 2U;
+    out->max_transform_hierarchy_depth_intra = 2U;
+    out->diff_cu_qp_delta_depth              = 3U;
+    out->ctu_log2                            = 6U;
+    out->ctu_size                            = 64U;
+    out->min_cb_size                         = 8U;
+
+    if (entrypoint == VAEntrypointEncSlice && vendor && strcasestr(vendor, "intel") != NULL) {
+        out->log2_diff_max_min_luma_cb_size = 2U; /* 32x32 CTU */
+        out->diff_cu_qp_delta_depth         = 2U;
+        out->ctu_log2                       = 5U;
+        out->ctu_size                       = 32U;
+    }
+}
+
+void tr_vaapi_hevc_select_geom(uint32_t block_sizes_attr, VAEntrypoint entrypoint,
+                               const char *vendor, tr_vaapi_hevc_geom_t *out) {
+    if (!out) {
+        return;
+    }
+    if (block_sizes_attr == VA_ATTRIB_NOT_SUPPORTED || block_sizes_attr == 0U) {
+        set_default_hevc_geom(entrypoint, vendor, out);
+        return;
+    }
+
+    VAConfigAttribValEncHEVCBlockSizes bs;
+    bs.value = block_sizes_attr;
+
+    uint8_t ctb_log2        = (uint8_t)(bs.bits.log2_max_coding_tree_block_size_minus3 + 3U);
+    uint8_t drv_min_ctb     = (uint8_t)(bs.bits.log2_min_coding_tree_block_size_minus3 + 3U);
+    uint8_t drv_min_cb_log2 = (uint8_t)(bs.bits.log2_min_luma_coding_block_size_minus3 + 3U);
+    uint8_t drv_max_tb_log2 = (uint8_t)(bs.bits.log2_max_luma_transform_block_size_minus2 + 2U);
+    uint8_t min_tb_log2     = (uint8_t)(bs.bits.log2_min_luma_transform_block_size_minus2 + 2U);
+
+    if (ctb_log2 < 4U || ctb_log2 < drv_min_ctb ||
+        drv_min_cb_log2 > ctb_log2 || min_tb_log2 >= ctb_log2 ||
+        drv_max_tb_log2 < min_tb_log2) {
+        set_default_hevc_geom(entrypoint, vendor, out);
+        return;
+    }
+
+    /* Preserve driver's minimum TB lower bound; raise min CB if needed (H.265 7.4.3.2.1). */
+    uint8_t min_cb_log2 = (drv_min_cb_log2 > (uint8_t)(min_tb_log2 + 1U))
+        ? drv_min_cb_log2
+        : (uint8_t)(min_tb_log2 + 1U);
+
+    uint8_t tb_cap = (ctb_log2 < 5U) ? ctb_log2 : 5U;
+    uint8_t max_tb_log2 = (drv_max_tb_log2 < tb_cap) ? drv_max_tb_log2 : tb_cap;
+
+    uint8_t depth_cap = (uint8_t)(ctb_log2 - min_tb_log2);
+    out->log2_min_luma_cb_size_minus3   = (uint8_t)(min_cb_log2 - 3U);
+    out->log2_diff_max_min_luma_cb_size = (uint8_t)(ctb_log2 - min_cb_log2);
+    out->log2_min_luma_tb_size_minus2   = (uint8_t)(min_tb_log2 - 2U);
+    out->log2_diff_max_min_luma_tb_size = (uint8_t)(max_tb_log2 - min_tb_log2);
+    out->max_transform_hierarchy_depth_inter = clamp_hevc_tf_depth(
+        (uint8_t)bs.bits.min_max_transform_hierarchy_depth_inter,
+        (uint8_t)bs.bits.max_max_transform_hierarchy_depth_inter,
+        depth_cap);
+    out->max_transform_hierarchy_depth_intra = clamp_hevc_tf_depth(
+        (uint8_t)bs.bits.min_max_transform_hierarchy_depth_intra,
+        (uint8_t)bs.bits.max_max_transform_hierarchy_depth_intra,
+        depth_cap);
+    out->diff_cu_qp_delta_depth = out->log2_diff_max_min_luma_cb_size;
+    out->ctu_log2               = ctb_log2;
+    out->ctu_size               = 1U << ctb_log2;
+    out->min_cb_size            = 1U << min_cb_log2;
+}
+
+bool tr_vaapi_hevc_select_amp(uint32_t features_attr) {
+    if (features_attr == VA_ATTRIB_NOT_SUPPORTED) {
+        return false;
+    }
+    VAConfigAttribValEncHEVCFeatures feat;
+    feat.value = features_attr;
+    return feat.bits.amp == VA_FEATURE_REQUIRED;
+}
+
 int tr_vaapi_build_hevc_buffers(tr_vaapi_ctx_t *enc, bool is_idr,
                                 VABufferID *bufs, int *nbufs, int max_bufs) {
+    tr_vaapi_hevc_geom_t geom = enc->hevc_geom;
+    if (geom.ctu_size == 0U) {
+        const char *vendor = (enc->dpy && enc->libs.vaQueryVendorString)
+            ? enc->libs.vaQueryVendorString(enc->dpy)
+            : NULL;
+        tr_vaapi_hevc_select_geom(VA_ATTRIB_NOT_SUPPORTED, enc->va_entrypoint, vendor, &geom);
+        enc->hevc_geom = geom;
+    }
     if (is_idr) {
         VAEncSequenceParameterBufferHEVC seq;
         memset(&seq, 0, sizeof(seq));
-        seq.general_profile_idc       = 1; /* Main */
+        seq.general_profile_idc       = enc->hdr ? 2 : 1;
+        seq.seq_fields.bits.bit_depth_luma_minus8 = enc->hdr ? 2 : 0;
+        seq.seq_fields.bits.bit_depth_chroma_minus8 = enc->hdr ? 2 : 0;
         seq.general_level_idc         = enc->level_idc;
         seq.general_tier_flag         = 0;
         seq.intra_period              = TR_VAAPI_GOP_LENGTH;
@@ -283,14 +395,15 @@ int tr_vaapi_build_hevc_buffers(tr_vaapi_ctx_t *enc, bool is_idr,
         seq.pic_height_in_luma_samples = (uint16_t)enc->aligned_h;
 
         seq.seq_fields.bits.chroma_format_idc = 1;
+        seq.seq_fields.bits.amp_enabled_flag  = enc->hevc_amp_enabled ? 1U : 0U;
         seq.seq_fields.bits.low_delay_seq     = 1;
 
-        seq.log2_min_luma_coding_block_size_minus3   = 0; /* 8x8 min CB */
-        seq.log2_diff_max_min_luma_coding_block_size = 3; /* 64x64 CTU */
-        seq.log2_min_transform_block_size_minus2     = 0; /* 4x4 min TB */
-        seq.log2_diff_max_min_transform_block_size   = 3; /* 32x32 max TB */
-        seq.max_transform_hierarchy_depth_inter      = 2;
-        seq.max_transform_hierarchy_depth_intra      = 2;
+        seq.log2_min_luma_coding_block_size_minus3   = geom.log2_min_luma_cb_size_minus3;
+        seq.log2_diff_max_min_luma_coding_block_size = geom.log2_diff_max_min_luma_cb_size;
+        seq.log2_min_transform_block_size_minus2     = geom.log2_min_luma_tb_size_minus2;
+        seq.log2_diff_max_min_transform_block_size   = geom.log2_diff_max_min_luma_tb_size;
+        seq.max_transform_hierarchy_depth_inter      = geom.max_transform_hierarchy_depth_inter;
+        seq.max_transform_hierarchy_depth_intra      = geom.max_transform_hierarchy_depth_intra;
 
         seq.vui_parameters_present_flag             = 1;
         seq.vui_fields.bits.vui_timing_info_present_flag = 1;
@@ -330,7 +443,7 @@ int tr_vaapi_build_hevc_buffers(tr_vaapi_ctx_t *enc, bool is_idr,
     pic.coded_buf                              = enc->coded_buf;
     pic.collocated_ref_pic_index               = 0xFF;
     pic.pic_init_qp                            = 26;
-    pic.diff_cu_qp_delta_depth                 = 3;
+    pic.diff_cu_qp_delta_depth                 = geom.diff_cu_qp_delta_depth;
     pic.num_ref_idx_l0_default_active_minus1   = 0;
     pic.num_ref_idx_l1_default_active_minus1   = 0;
     pic.slice_pic_parameter_set_id             = 0;
@@ -362,7 +475,7 @@ int tr_vaapi_build_hevc_buffers(tr_vaapi_ctx_t *enc, bool is_idr,
         }
         if (enc->packed_hdr_caps & VA_ENC_PACKED_HEADER_PICTURE) {
             uint8_t pps_nal[128];
-            size_t pps_len = tr_vaapi_pack_hevc_pps(pps_nal, sizeof(pps_nal));
+            size_t pps_len = tr_vaapi_pack_hevc_pps(enc, pps_nal, sizeof(pps_nal));
             if (add_packed_header(enc, VAEncPackedHeaderPicture,
                                   pps_nal, pps_len, bufs, nbufs, max_bufs) != 0) {
                 return -1;
@@ -370,13 +483,13 @@ int tr_vaapi_build_hevc_buffers(tr_vaapi_ctx_t *enc, bool is_idr,
         }
     }
 
-    /* Single slice covering entire frame (64x64 CTUs) */
+    /* Single slice covering entire frame */
     const bool use_gpb = (enc->va_entrypoint == VAEntrypointEncSliceLP);
     VAEncSliceParameterBufferHEVC slice;
     memset(&slice, 0, sizeof(slice));
     slice.slice_segment_address      = 0;
-    slice.num_ctu_in_slice           = ((enc->aligned_w + 63U) / 64U) *
-                                       ((enc->aligned_h + 63U) / 64U);
+    slice.num_ctu_in_slice           = ((enc->aligned_w + geom.ctu_size - 1U) >> geom.ctu_log2) *
+                                       ((enc->aligned_h + geom.ctu_size - 1U) >> geom.ctu_log2);
     slice.slice_type                 = is_idr ? 2U : (use_gpb ? 0U : 1U);
     slice.slice_pic_parameter_set_id = 0;
     slice.max_num_merge_cand         = 5;

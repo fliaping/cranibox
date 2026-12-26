@@ -41,6 +41,10 @@ bool tr_nvenc_load_libs(nvenc_libs_t *l) {
     l->cuMemFree        = (PFN_cuMemFree_v2)dlsym(l->cuda_so, "cuMemFree_v2");
     l->cuMemcpy2DAsync  = (PFN_cuMemcpy2DAsync_v2)dlsym(l->cuda_so, "cuMemcpy2DAsync_v2");
     l->cuMemcpy2D       = (PFN_cuMemcpy2D_v2)dlsym(l->cuda_so, "cuMemcpy2D_v2");
+    l->cuModuleLoadData    = (PFN_cuModuleLoadData)dlsym(l->cuda_so, "cuModuleLoadData");
+    l->cuModuleUnload      = (PFN_cuModuleUnload)dlsym(l->cuda_so, "cuModuleUnload");
+    l->cuModuleGetFunction = (PFN_cuModuleGetFunction)dlsym(l->cuda_so, "cuModuleGetFunction");
+    l->cuLaunchKernel      = (PFN_cuLaunchKernel)dlsym(l->cuda_so, "cuLaunchKernel");
 
     if (!l->cuInit || !l->cuDeviceGetCount || !l->cuDeviceGet ||
         !l->cuCtxCreate || !l->cuCtxDestroy || !l->cuCtxPushCurrent ||

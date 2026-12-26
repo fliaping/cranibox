@@ -208,11 +208,6 @@ void tr_jb_null(tr_jb_t *jb) {
     jb_append(jb, "null", 4);
 }
 
-void tr_jb_raw(tr_jb_t *jb, const char *raw_json, size_t len) {
-    jb_comma_if_needed(jb);
-    jb_append(jb, raw_json, len);
-}
-
 void tr_jb_kv_str(tr_jb_t *jb, const char *key, const char *val) {
     tr_jb_key(jb, key);
     tr_jb_str(jb, val);
@@ -236,11 +231,6 @@ void tr_jb_kv_double(tr_jb_t *jb, const char *key, double val) {
 void tr_jb_kv_bool(tr_jb_t *jb, const char *key, bool val) {
     tr_jb_key(jb, key);
     tr_jb_bool(jb, val);
-}
-
-void tr_jb_kv_null(tr_jb_t *jb, const char *key) {
-    tr_jb_key(jb, key);
-    tr_jb_null(jb);
 }
 
 void tr_jb_kv_obj_begin(tr_jb_t *jb, const char *key) {

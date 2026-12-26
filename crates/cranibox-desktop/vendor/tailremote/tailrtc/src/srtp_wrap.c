@@ -811,6 +811,9 @@ int tailrtc_srtp_unprotect_rtcp(tailrtc_srtp_t *srtp, uint8_t *buf, int *len_io)
     uint32_t ssrc = read_be32(buf + 4u);
     uint32_t e_and_index = read_be32(buf + rtcp_len);
     int encrypted = (e_and_index & 0x80000000u) != 0u;
+    if (!encrypted) {
+        return -1;
+    }
     uint32_t srtcp_index = e_and_index & 0x7FFFFFFFu;
 
     tailrtc_mutex_lock(&srtp->rx_lock);
@@ -847,7 +850,7 @@ int tailrtc_srtp_unprotect_rtcp(tailrtc_srtp_t *srtp, uint8_t *buf, int *len_io)
     }
     tailrtc_zeroize(expected_tag, sizeof(expected_tag));
 
-    if (encrypted && rtcp_len > 8u) {
+    if (rtcp_len > 8u) {
         if (srtp_ctr_crypt_inplace(&srtp->rx.rtcp_aes, srtp->rx.rtcp_salt,
                                    ssrc, (uint64_t)srtcp_index,
                                    buf + 8u, rtcp_len - 8u) != 0) {

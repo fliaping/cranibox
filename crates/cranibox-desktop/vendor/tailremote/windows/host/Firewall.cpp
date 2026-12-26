@@ -1,9 +1,11 @@
 #include "Firewall.h"
+#include "DirectNetwork.h"
 #include "WinFs.h"
 #include <windows.h>
 #include <objbase.h>
 #include <oleauto.h>
 #include <netfw.h>
+#include <shellapi.h>
 #include <wrl/client.h>
 #include <cwchar>
 #include <string>
@@ -135,7 +137,10 @@ bool isUnrestrictedString(Bstr& val, const wchar_t* wildcard = L"*") {
     return !val || !*val || _wcsicmp(val, wildcard) == 0;
 }
 
-bool ruleMatches(INetFwRule* rule, const std::wstring& programPath, long protocol) {
+bool ruleMatches(INetFwRule* rule,
+                 const std::wstring& programPath,
+                 long protocol,
+                 std::wstring_view expectedLocalPorts) {
     if (!rule) return false;
     VARIANT_BOOL enabled = VARIANT_FALSE;
     NET_FW_RULE_DIRECTION dir = NET_FW_RULE_DIR_OUT;
@@ -155,7 +160,10 @@ bool ruleMatches(INetFwRule* rule, const std::wstring& programPath, long protoco
     if (FAILED(rule->get_Protocol(&proto)) || proto != protocol) return false;
     if (FAILED(rule->get_Profiles(&profiles)) || (profiles & kAllProfiles) != kAllProfiles) return false;
     if (FAILED(rule->get_ApplicationName(app.put())) || !pathsEqual(app, programPath)) return false;
-    if (FAILED(rule->get_LocalPorts(localPorts.put())) || !isUnrestrictedString(localPorts)) return false;
+    if (FAILED(rule->get_LocalPorts(localPorts.put())) ||
+        !firewallLocalPortsMatch(localPorts ? std::wstring_view(localPorts) : std::wstring_view{}, expectedLocalPorts)) {
+        return false;
+    }
     if (FAILED(rule->get_RemotePorts(remotePorts.put())) || !isUnrestrictedString(remotePorts)) return false;
     if (FAILED(rule->get_LocalAddresses(localAddrs.put())) || !isUnrestrictedString(localAddrs)) return false;
     if (FAILED(rule->get_RemoteAddresses(remoteAddrs.put())) || !isUnrestrictedString(remoteAddrs)) return false;
@@ -170,7 +178,11 @@ bool ruleMatches(INetFwRule* rule, const std::wstring& programPath, long protoco
     return true;
 }
 
-bool addAllowRule(INetFwRules* rules, const wchar_t* name, const std::wstring& programPath, long protocol) {
+bool addAllowRule(INetFwRules* rules,
+                  const wchar_t* name,
+                  const std::wstring& programPath,
+                  long protocol,
+                  const std::wstring& localPorts) {
     ComPtr<INetFwRule> rule;
     if (FAILED(CoCreateInstance(__uuidof(NetFwRule), nullptr, CLSCTX_INPROC_SERVER,
                                 IID_PPV_ARGS(&rule))) || !rule) {
@@ -182,6 +194,10 @@ bool addAllowRule(INetFwRules* rules, const wchar_t* name, const std::wstring& p
     if (FAILED(rule->put_Name(bName))) return false;
     if (FAILED(rule->put_ApplicationName(bApp))) return false;
     if (FAILED(rule->put_Protocol(protocol))) return false;
+    if (!localPorts.empty() && localPorts != L"*") {
+        Bstr bPorts(localPorts);
+        if (!bPorts || FAILED(rule->put_LocalPorts(bPorts))) return false;
+    }
     if (FAILED(rule->put_Direction(NET_FW_RULE_DIR_IN))) return false;
     if (FAILED(rule->put_Action(NET_FW_ACTION_ALLOW))) return false;
     if (FAILED(rule->put_Profiles(NET_FW_PROFILE2_ALL))) return false;
@@ -191,10 +207,41 @@ bool addAllowRule(INetFwRules* rules, const wchar_t* name, const std::wstring& p
 
 } // namespace
 
-bool ensureFirewallRules(const std::wstring& programPath) {
+bool isOwnedFirewallRuleName(std::wstring_view name) {
+    if (name.empty()) return false;
+    const std::wstring s(name);
+    return _wcsicmp(s.c_str(), kLegacyRuleName) == 0 ||
+           _wcsicmp(s.c_str(), kUdpRuleName) == 0 ||
+           _wcsicmp(s.c_str(), kTcpRuleName) == 0;
+}
+
+std::wstring formatDirectTcpLocalPorts(uint16_t port) {
+    if (!isValidDirectPort(port)) return {};
+    return std::to_wstring(port);
+}
+
+bool firewallLocalPortsMatch(std::wstring_view actual, std::wstring_view expected) {
+    const std::wstring act(actual);
+    const std::wstring exp(expected);
+    if (exp.empty() || exp == L"*") {
+        return act.empty() || _wcsicmp(act.c_str(), L"*") == 0;
+    }
+    return _wcsicmp(act.c_str(), exp.c_str()) == 0;
+}
+
+bool ensureFirewallRules(const std::wstring& programPath, std::optional<uint16_t> directTcpPort) {
     if (!isProcessElevated()) return false;
     std::wstring target = fs::normalize(programPath.empty() ? currentExePath() : programPath);
     if (target.empty()) return false;
+
+    uint16_t tcpPort = 0;
+    if (directTcpPort.has_value()) {
+        tcpPort = isValidDirectPort(*directTcpPort) ? *directTcpPort : 0;
+    } else {
+        const auto cfg = loadDirectConfig();
+        if (cfg.enabled && isValidDirectPort(cfg.port)) tcpPort = cfg.port;
+    }
+    const std::wstring tcpPortStr = formatDirectTcpLocalPorts(tcpPort);
 
     ComScope com;
     if (!com.ok) return false;
@@ -206,7 +253,6 @@ bool ensureFirewallRules(const std::wstring& programPath) {
     int tcpMatches = 0;
     int tcpTotal = 0;
     bool hasLegacy = false;
-    std::vector<ComPtr<INetFwRule>> blockRules;
 
     ComPtr<IUnknown> unk;
     if (SUCCEEDED(rules->get__NewEnum(&unk)) && unk) {
@@ -225,20 +271,12 @@ bool ensureFirewallRules(const std::wstring& programPath) {
                                 hasLegacy = true;
                             } else if (_wcsicmp(name, kUdpRuleName) == 0) {
                                 ++udpTotal;
-                                if (ruleMatches(rule.Get(), target, NET_FW_IP_PROTOCOL_UDP)) ++udpMatches;
+                                if (ruleMatches(rule.Get(), target, NET_FW_IP_PROTOCOL_UDP, L"*")) ++udpMatches;
                             } else if (_wcsicmp(name, kTcpRuleName) == 0) {
                                 ++tcpTotal;
-                                if (ruleMatches(rule.Get(), target, NET_FW_IP_PROTOCOL_TCP)) ++tcpMatches;
-                            } else {
-                                NET_FW_RULE_DIRECTION dir = NET_FW_RULE_DIR_OUT;
-                                NET_FW_ACTION action = NET_FW_ACTION_ALLOW;
-                                VARIANT_BOOL enabled = VARIANT_FALSE;
-                                Bstr app;
-                                if (SUCCEEDED(rule->get_Enabled(&enabled)) && enabled == VARIANT_TRUE &&
-                                    SUCCEEDED(rule->get_Direction(&dir)) && dir == NET_FW_RULE_DIR_IN &&
-                                    SUCCEEDED(rule->get_Action(&action)) && action == NET_FW_ACTION_BLOCK &&
-                                    SUCCEEDED(rule->get_ApplicationName(app.put())) && pathsEqual(app, target)) {
-                                    blockRules.push_back(rule);
+                                if (!tcpPortStr.empty() &&
+                                    ruleMatches(rule.Get(), target, NET_FW_IP_PROTOCOL_TCP, tcpPortStr)) {
+                                    ++tcpMatches;
                                 }
                             }
                         }
@@ -251,18 +289,38 @@ bool ensureFirewallRules(const std::wstring& programPath) {
     }
 
     if (hasLegacy) removeRulesByName(rules.Get(), kLegacyRuleName);
-    for (auto& blockRule : blockRules) blockRule->put_Enabled(VARIANT_FALSE);
 
     bool ok = true;
     if (udpTotal != 1 || udpMatches != 1) {
         removeRulesByName(rules.Get(), kUdpRuleName);
-        ok = addAllowRule(rules.Get(), kUdpRuleName, target, NET_FW_IP_PROTOCOL_UDP) && ok;
+        ok = addAllowRule(rules.Get(), kUdpRuleName, target, NET_FW_IP_PROTOCOL_UDP, L"*") && ok;
     }
-    if (tcpTotal != 1 || tcpMatches != 1) {
+    if (tcpPortStr.empty()) {
+        if (tcpTotal > 0) removeRulesByName(rules.Get(), kTcpRuleName);
+    } else if (tcpTotal != 1 || tcpMatches != 1) {
         removeRulesByName(rules.Get(), kTcpRuleName);
-        ok = addAllowRule(rules.Get(), kTcpRuleName, target, NET_FW_IP_PROTOCOL_TCP) && ok;
+        ok = addAllowRule(rules.Get(), kTcpRuleName, target, NET_FW_IP_PROTOCOL_TCP, tcpPortStr) && ok;
     }
     return ok;
+}
+
+bool requestElevatedFirewallSync() {
+    if (isProcessElevated()) return ensureFirewallRules();
+    const std::wstring exe = currentExePath();
+    if (exe.empty()) return false;
+    SHELLEXECUTEINFOW sei{sizeof(sei)};
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+    sei.lpVerb = L"runas";
+    sei.lpFile = exe.c_str();
+    sei.lpParameters = L"--sync-firewall";
+    sei.nShow = SW_HIDE;
+    if (!ShellExecuteExW(&sei)) return false;
+    if (!sei.hProcess) return true;
+    const DWORD wait = WaitForSingleObject(sei.hProcess, 15000);
+    DWORD code = 1;
+    GetExitCodeProcess(sei.hProcess, &code);
+    CloseHandle(sei.hProcess);
+    return wait == WAIT_OBJECT_0 && code == 0;
 }
 
 bool removeFirewallRules() {

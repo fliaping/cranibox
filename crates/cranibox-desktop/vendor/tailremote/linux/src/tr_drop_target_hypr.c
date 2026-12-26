@@ -1,5 +1,5 @@
 #include "tr_drop_target_internal.h"
-#include "tr_proc.h"
+#include "util/tr_hypr.h"
 
 enum {
     TR_HYPR_TIMEOUT_MS = 1000,
@@ -7,19 +7,7 @@ enum {
 };
 
 static tr_jv_t *run_hyprctl_json(const char *subcmd) {
-    const char *argv[] = { "hyprctl", "-j", subcmd, NULL };
-    char *raw = NULL;
-    size_t raw_len = 0;
-    int exit_code = -1;
-    if (tr_proc_capture(argv, TR_HYPR_TIMEOUT_MS, TR_HYPR_MAX_JSON,
-                        false, &raw, &raw_len, &exit_code) != 0 ||
-        exit_code != 0 || !raw) {
-        free(raw);
-        return NULL;
-    }
-    tr_jv_t *root = tr_json_parse(raw, raw_len);
-    free(raw);
-    return root;
+    return tr_hypr_ctl_json(subcmd, TR_HYPR_TIMEOUT_MS, TR_HYPR_MAX_JSON);
 }
 
 /* ---------- Monitor & Client Parsing ---------- */

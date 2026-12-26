@@ -24,6 +24,8 @@ typedef int CUresult;
 typedef int CUdevice;
 typedef struct CUctx_st *CUcontext;
 typedef struct CUstream_st *CUstream;
+typedef struct CUmod_st *CUmodule;
+typedef struct CUfunc_st *CUfunction;
 typedef uint64_t CUdeviceptr;
 
 #define CUDA_SUCCESS 0
@@ -69,6 +71,14 @@ typedef CUresult (*PFN_cuMemAllocPitch_v2)(CUdeviceptr *dptr, size_t *pPitch,
 typedef CUresult (*PFN_cuMemFree_v2)(CUdeviceptr dptr);
 typedef CUresult (*PFN_cuMemcpy2DAsync_v2)(const CUDA_MEMCPY2D *pCopy, CUstream hStream);
 typedef CUresult (*PFN_cuMemcpy2D_v2)(const CUDA_MEMCPY2D *pCopy);
+typedef CUresult (*PFN_cuModuleLoadData)(CUmodule *module, const void *image);
+typedef CUresult (*PFN_cuModuleUnload)(CUmodule hmod);
+typedef CUresult (*PFN_cuModuleGetFunction)(CUfunction *hfunc, CUmodule hmod, const char *name);
+typedef CUresult (*PFN_cuLaunchKernel)(CUfunction f,
+                                       unsigned int gridDimX, unsigned int gridDimY, unsigned int gridDimZ,
+                                       unsigned int blockDimX, unsigned int blockDimY, unsigned int blockDimZ,
+                                       unsigned int sharedMemBytes, CUstream hStream,
+                                       void **kernelParams, void **extra);
 
 /* =========================================================================
  * Minimal NVENC API 12.0 ABI (libnvidia-encode.so.1)
@@ -142,6 +152,9 @@ static const NV_ENC_GUID NV_ENC_H264_PROFILE_HIGH_GUID = {
 };
 static const NV_ENC_GUID NV_ENC_H264_PROFILE_CONSTRAINED_HIGH_GUID = {
     0xaec1bd87, 0xe85b, 0x48f2, { 0x84, 0xc3, 0x98, 0xbc, 0xa6, 0x28, 0x50, 0x72 }
+};
+static const NV_ENC_GUID NV_ENC_HEVC_PROFILE_MAIN10_GUID = {
+    0xfa4d2b6c, 0x3a5b, 0x411a, {0x80, 0x18, 0x0a, 0x3f, 0x5e, 0x3c, 0x9b, 0xe5}
 };
 static const NV_ENC_GUID NV_ENC_HEVC_PROFILE_MAIN_GUID = {
     0xb514c39a, 0xb55b, 0x40fa, { 0x87, 0x8f, 0xf1, 0x25, 0x3b, 0x4d, 0xfd, 0xec }

@@ -4,30 +4,35 @@
 
 #include "tr_capture_internal.h"
 #include "tr_json.h"
-#include "tr_proc.h"
+#include "util/tr_hypr.h"
+#include "xdg-output-unstable-v1-client-protocol.h"
 
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 #include <unistd.h>
+#include <wayland-client.h>
 
 enum {
     TR_HYPRCTL_TIMEOUT_MS = 2000,
     TR_HYPRCTL_MAX_BYTES  = 1024 * 1024,
 };
 
-static int run_hyprctl(const char *const argv[], char **out_buf, size_t *out_len) {
-    int exit_code = -1;
-    int rc = tr_proc_capture(argv, TR_HYPRCTL_TIMEOUT_MS, TR_HYPRCTL_MAX_BYTES,
-                             false, out_buf, out_len, &exit_code);
-    return (rc == 0 && exit_code == 0) ? 0 : -1;
+static bool has_hyprland_sig(void) {
+    const char *sig = getenv("HYPRLAND_INSTANCE_SIGNATURE");
+    return sig != NULL && sig[0] != '\0';
 }
 
-int tr_capture_list_displays(tr_display_t *out, int max_out) {
-    if (!out || max_out <= 0) {
-        return -1;
-    }
+bool tr_capture_supports_virtual_display(void) {
+    return has_hyprland_sig() || tr_capture_has_sway_sock();
+}
 
+static int run_hyprctl(const char *const argv[], char **out_buf, size_t *out_len) {
+    return tr_hypr_ctl_run(argv, TR_HYPRCTL_TIMEOUT_MS, TR_HYPRCTL_MAX_BYTES, out_buf, out_len);
+}
+
+static int list_displays_hypr(tr_display_t *out, int max_out) {
     const char *argv[] = {"hyprctl", "-j", "monitors", NULL};
     char *json = NULL;
     size_t json_len = 0;
@@ -72,7 +77,7 @@ int tr_capture_list_displays(tr_display_t *out, int max_out) {
             snprintf(disp.id, sizeof(disp.id), "%s", mon_name);
             snprintf(disp.name, sizeof(disp.name), "%s",
                      mon_desc[0] ? mon_desc : mon_name);
-            disp.headless = (strcmp(mon_name, "TAILREMOTE") == 0);
+            disp.headless = is_headless_display_id(mon_name);
             if (disp.primary) {
                 any_primary = true;
             }
@@ -88,16 +93,386 @@ int tr_capture_list_displays(tr_display_t *out, int max_out) {
     return count;
 }
 
-int tr_capture_ensure_headless(int width, int height, int fps, float scale,
-                               char *out_name, size_t out_cap) {
+typedef struct {
+    struct wl_output      *output;
+    struct zxdg_output_v1 *xdg_output;
+    uint32_t               global_name;
+    uint32_t               version;
+    char                   name[64];
+    char                   xdg_name[64];
+    char                   description[128];
+    char                   xdg_description[128];
+    char                   make[64];
+    char                   model[64];
+    int32_t                geom_x;
+    int32_t                geom_y;
+    int32_t                transform;
+    int32_t                mode_w;
+    int32_t                mode_h;
+    int32_t                refresh_hz;
+    int32_t                int_scale;
+    bool                   has_logical_pos;
+    int32_t                logical_x;
+    int32_t                logical_y;
+    bool                   has_logical_size;
+    int32_t                logical_w;
+    int32_t                logical_h;
+} wl_disp_entry_t;
+
+typedef struct {
+    struct zxdg_output_manager_v1 *xdg_mgr;
+    wl_disp_entry_t                entries[TR_MAX_OUTPUTS];
+    int                            count;
+} wl_disp_probe_t;
+
+static void disp_wl_geometry(void *data, struct wl_output *o, int32_t x, int32_t y,
+                             int32_t pw, int32_t ph, int32_t subpixel,
+                             const char *make, const char *model, int32_t transform) {
+    (void)o; (void)pw; (void)ph; (void)subpixel;
+    wl_disp_entry_t *e = (wl_disp_entry_t *)data;
+    e->geom_x = x;
+    e->geom_y = y;
+    e->transform = transform;
+    if (make) snprintf(e->make, sizeof(e->make), "%s", make);
+    if (model) snprintf(e->model, sizeof(e->model), "%s", model);
+}
+
+static void disp_wl_mode(void *data, struct wl_output *o, uint32_t flags,
+                         int32_t w, int32_t h, int32_t refresh) {
+    (void)o;
+    wl_disp_entry_t *e = (wl_disp_entry_t *)data;
+    if (flags & WL_OUTPUT_MODE_CURRENT) {
+        e->mode_w = w;
+        e->mode_h = h;
+        if (refresh > 0) {
+            e->refresh_hz = (refresh + 500) / 1000;
+        }
+    }
+}
+
+static void disp_wl_done(void *data, struct wl_output *o) {
+    (void)data; (void)o;
+}
+
+static void disp_wl_scale(void *data, struct wl_output *o, int32_t factor) {
+    (void)o;
+    wl_disp_entry_t *e = (wl_disp_entry_t *)data;
+    if (factor > 0) {
+        e->int_scale = factor;
+    }
+}
+
+static void disp_wl_name(void *data, struct wl_output *o, const char *name) {
+    (void)o;
+    wl_disp_entry_t *e = (wl_disp_entry_t *)data;
+    if (name) {
+        snprintf(e->name, sizeof(e->name), "%s", name);
+    }
+}
+
+static void disp_wl_description(void *data, struct wl_output *o, const char *desc) {
+    (void)o;
+    wl_disp_entry_t *e = (wl_disp_entry_t *)data;
+    if (desc) {
+        snprintf(e->description, sizeof(e->description), "%s", desc);
+    }
+}
+
+static const struct wl_output_listener k_disp_wl_output_listener = {
+    .geometry    = disp_wl_geometry,
+    .mode        = disp_wl_mode,
+    .done        = disp_wl_done,
+    .scale       = disp_wl_scale,
+    .name        = disp_wl_name,
+    .description = disp_wl_description,
+};
+
+static void disp_xdg_logical_position(void *data, struct zxdg_output_v1 *xo,
+                                      int32_t x, int32_t y) {
+    (void)xo;
+    wl_disp_entry_t *e = (wl_disp_entry_t *)data;
+    e->logical_x = x;
+    e->logical_y = y;
+    e->has_logical_pos = true;
+}
+
+static void disp_xdg_logical_size(void *data, struct zxdg_output_v1 *xo,
+                                  int32_t w, int32_t h) {
+    (void)xo;
+    wl_disp_entry_t *e = (wl_disp_entry_t *)data;
+    e->logical_w = w;
+    e->logical_h = h;
+    e->has_logical_size = true;
+}
+
+static void disp_xdg_done(void *data, struct zxdg_output_v1 *xo) {
+    (void)data; (void)xo;
+}
+
+static void disp_xdg_name(void *data, struct zxdg_output_v1 *xo, const char *name) {
+    (void)xo;
+    wl_disp_entry_t *e = (wl_disp_entry_t *)data;
+    if (name) {
+        snprintf(e->xdg_name, sizeof(e->xdg_name), "%s", name);
+    }
+}
+
+static void disp_xdg_description(void *data, struct zxdg_output_v1 *xo, const char *desc) {
+    (void)xo;
+    wl_disp_entry_t *e = (wl_disp_entry_t *)data;
+    if (desc) {
+        snprintf(e->xdg_description, sizeof(e->xdg_description), "%s", desc);
+    }
+}
+
+static const struct zxdg_output_v1_listener k_disp_xdg_output_listener = {
+    .logical_position = disp_xdg_logical_position,
+    .logical_size     = disp_xdg_logical_size,
+    .done             = disp_xdg_done,
+    .name             = disp_xdg_name,
+    .description      = disp_xdg_description,
+};
+
+static void disp_registry_global(void *data, struct wl_registry *reg,
+                                 uint32_t name, const char *iface, uint32_t version) {
+    wl_disp_probe_t *probe = (wl_disp_probe_t *)data;
+    if (strcmp(iface, wl_output_interface.name) == 0) {
+        if (probe->count < TR_MAX_OUTPUTS) {
+            uint32_t bind_ver = version < 4u ? version : 4u;
+            wl_disp_entry_t *e = &probe->entries[probe->count++];
+            memset(e, 0, sizeof(*e));
+            e->global_name = name;
+            e->version = bind_ver;
+            e->int_scale = 1;
+            e->output = (struct wl_output *)
+                wl_registry_bind(reg, name, &wl_output_interface, bind_ver);
+            if (e->output) {
+                wl_output_add_listener(e->output, &k_disp_wl_output_listener, e);
+            }
+        }
+    } else if (strcmp(iface, zxdg_output_manager_v1_interface.name) == 0 && !probe->xdg_mgr) {
+        uint32_t bind_ver = version < 3u ? version : 3u;
+        probe->xdg_mgr = (struct zxdg_output_manager_v1 *)
+            wl_registry_bind(reg, name, &zxdg_output_manager_v1_interface, bind_ver);
+    }
+}
+
+static void disp_registry_global_remove(void *data, struct wl_registry *reg, uint32_t name) {
+    (void)data; (void)reg; (void)name;
+}
+
+static const struct wl_registry_listener k_disp_registry_listener = {
+    .global        = disp_registry_global,
+    .global_remove = disp_registry_global_remove,
+};
+
+static int list_displays_wayland(tr_display_t *out, int max_out) {
+    struct wl_display *dpy = wl_display_connect(NULL);
+    if (!dpy) {
+        return -1;
+    }
+
+    wl_disp_probe_t probe;
+    memset(&probe, 0, sizeof(probe));
+
+    int count = -1;
+    struct wl_registry *reg = wl_display_get_registry(dpy);
+    if (!reg) {
+        wl_display_disconnect(dpy);
+        return -1;
+    }
+    wl_registry_add_listener(reg, &k_disp_registry_listener, &probe);
+
+    if (wl_display_roundtrip(dpy) < 0) {
+        goto cleanup;
+    }
+
+    if (probe.xdg_mgr) {
+        for (int i = 0; i < probe.count; ++i) {
+            wl_disp_entry_t *e = &probe.entries[i];
+            if (!e->output) continue;
+            e->xdg_output = zxdg_output_manager_v1_get_xdg_output(probe.xdg_mgr, e->output);
+            if (e->xdg_output) {
+                zxdg_output_v1_add_listener(e->xdg_output, &k_disp_xdg_output_listener, e);
+            }
+        }
+    }
+
+    if (wl_display_roundtrip(dpy) < 0) {
+        goto cleanup;
+    }
+
+    count = 0;
+    for (int i = 0; i < probe.count && count < max_out; ++i) {
+        const wl_disp_entry_t *e = &probe.entries[i];
+        bool rotated = (e->transform == WL_OUTPUT_TRANSFORM_90 ||
+                        e->transform == WL_OUTPUT_TRANSFORM_270 ||
+                        e->transform == WL_OUTPUT_TRANSFORM_FLIPPED_90 ||
+                        e->transform == WL_OUTPUT_TRANSFORM_FLIPPED_270);
+        int32_t phys_w = rotated ? e->mode_h : e->mode_w;
+        int32_t phys_h = rotated ? e->mode_w : e->mode_h;
+        float scale = (e->int_scale > 0) ? (float)e->int_scale : 1.0f;
+
+        if (phys_w <= 0 || phys_h <= 0) {
+            if (e->has_logical_size && e->logical_w > 0 && e->logical_h > 0) {
+                phys_w = (int32_t)lroundf((float)e->logical_w * scale);
+                phys_h = (int32_t)lroundf((float)e->logical_h * scale);
+            } else {
+                continue;
+            }
+        } else if (e->has_logical_size && e->logical_w > 0 && e->logical_h > 0) {
+            float sx = (float)phys_w / (float)e->logical_w;
+            if (sx > 0.1f) {
+                scale = sx;
+            }
+        }
+
+        tr_display_t disp;
+        memset(&disp, 0, sizeof(disp));
+        const char *id = e->name[0] ? e->name : e->xdg_name;
+        if (tr_portal_virtual_matches_output(id)) continue;
+        if (id[0]) {
+            snprintf(disp.id, sizeof(disp.id), "%s", id);
+        } else {
+            snprintf(disp.id, sizeof(disp.id), "wl_output-%u", e->global_name);
+        }
+
+        const char *desc = e->description[0] ? e->description : e->xdg_description;
+        if (desc[0]) {
+            snprintf(disp.name, sizeof(disp.name), "%s", desc);
+        } else if (e->make[0] && e->model[0]) {
+            snprintf(disp.name, sizeof(disp.name), "%s %s", e->make, e->model);
+        } else if (e->model[0]) {
+            snprintf(disp.name, sizeof(disp.name), "%s", e->model);
+        } else if (e->make[0]) {
+            snprintf(disp.name, sizeof(disp.name), "%s", e->make);
+        } else {
+            snprintf(disp.name, sizeof(disp.name), "%s", disp.id);
+        }
+
+        disp.x = e->has_logical_pos ? e->logical_x : e->geom_x;
+        disp.y = e->has_logical_pos ? e->logical_y : e->geom_y;
+        disp.width = phys_w;
+        disp.height = phys_h;
+        disp.refresh_hz = e->refresh_hz;
+        disp.scale = scale;
+        disp.primary = (count == 0);
+        disp.headless = is_headless_display_id(disp.id);
+        out[count++] = disp;
+    }
+
+cleanup:
+    for (int i = 0; i < probe.count; ++i) {
+        if (probe.entries[i].xdg_output) {
+            zxdg_output_v1_destroy(probe.entries[i].xdg_output);
+        }
+        if (probe.entries[i].output) {
+            if (probe.entries[i].version >= 3u) {
+                wl_output_release(probe.entries[i].output);
+            } else {
+                wl_output_destroy(probe.entries[i].output);
+            }
+        }
+    }
+    if (probe.xdg_mgr) {
+        zxdg_output_manager_v1_destroy(probe.xdg_mgr);
+    }
+    wl_registry_destroy(reg);
+    wl_display_disconnect(dpy);
+    return count;
+}
+
+static pthread_mutex_t display_cache_mu = PTHREAD_MUTEX_INITIALIZER;
+static tr_display_t display_cache[TR_MAX_OUTPUTS];
+static int display_cache_count;
+static uint64_t display_cache_ms;
+
+void tr_capture_invalidate_displays(void) {
+    pthread_mutex_lock(&display_cache_mu);
+    display_cache_count = 0;
+    pthread_mutex_unlock(&display_cache_mu);
+}
+
+int tr_capture_list_displays_cached(tr_display_t *out, int max_out) {
+    if (!out || max_out <= 0) return -1;
+    pthread_mutex_lock(&display_cache_mu);
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    uint64_t ms = (uint64_t)now.tv_sec * 1000 + (uint64_t)now.tv_nsec / 1000000;
+    if (display_cache_count <= 0 || ms - display_cache_ms >= 2500) {
+        display_cache_count = tr_capture_list_displays(display_cache, TR_MAX_OUTPUTS);
+        display_cache_ms = ms;
+    }
+    int n = display_cache_count;
+    if (n > max_out) n = max_out;
+    if (n > 0) memcpy(out, display_cache, (size_t)n * sizeof(*out));
+    pthread_mutex_unlock(&display_cache_mu);
+    return n;
+}
+
+int tr_capture_list_displays(tr_display_t *out, int max_out) {
+    if (!out || max_out <= 0) {
+        return -1;
+    }
+    if (has_hyprland_sig()) {
+        int n = list_displays_hypr(out, max_out);
+        if (n >= 0) {
+            return n;
+        }
+    } else if (tr_capture_has_sway_sock()) {
+        int n = tr_capture_sway_list_displays(out, max_out);
+        if (n >= 0) {
+            return n;
+        }
+    }
+    int n = tr_portal_physical_displays(out, max_out);
+    if (n < 0) n = list_displays_wayland(out, max_out);
+    if (n >= 0 && n < max_out && tr_capture_detect_backend() == TR_CAPTURE_BACKEND_PORTAL) {
+        int32_t vw = 0, vh = 0, vfps = 60;
+        float vscale = 1.0f;
+        if (tr_portal_virtual_get_display(&vw, &vh, &vfps, &vscale)) {
+            tr_display_t vdisp;
+            memset(&vdisp, 0, sizeof(vdisp));
+            snprintf(vdisp.id, sizeof(vdisp.id), "VIRTUAL-1");
+            snprintf(vdisp.name, sizeof(vdisp.name), "VIRTUAL-1");
+            vdisp.width = vw;
+            vdisp.height = vh;
+            vdisp.refresh_hz = vfps;
+            vdisp.scale = vscale;
+            vdisp.primary = (n == 0);
+            vdisp.headless = true;
+            out[n++] = vdisp;
+        }
+    }
+    return n;
+}
+
+static int ensure_headless(int width, int height, int fps, float scale,
+                               char *out_name, size_t out_cap, bool *out_created) {
+    if (out_created) *out_created = false;
     if (width <= 0)  width = 1920;
     if (height <= 0) height = 1080;
     if (fps <= 0)    fps = 60;
     if (scale <= 0.0f) scale = 1.0f;
 
+    if (!has_hyprland_sig()) {
+        if (tr_capture_has_sway_sock()) {
+            return tr_capture_sway_ensure_headless(width, height, fps, scale,
+                                                   out_name, out_cap, out_created);
+        }
+        if (tr_capture_detect_backend() == TR_CAPTURE_BACKEND_PORTAL) {
+            return tr_portal_virtual_ensure(width, height, fps, scale,
+                                            out_name, out_cap, out_created);
+        }
+        return -1;
+    }
+
     const char *mon_name = "TAILREMOTE";
     tr_display_t list[TR_MAX_OUTPUTS];
-    int n = tr_capture_list_displays(list, TR_MAX_OUTPUTS);
+    int n = list_displays_hypr(list, TR_MAX_OUTPUTS);
+    if (n < 0) {
+        return -1;
+    }
     bool exists = false;
     for (int i = 0; i < n; i++) {
         if (strcmp(list[i].id, mon_name) == 0) {
@@ -133,21 +508,26 @@ int tr_capture_ensure_headless(int width, int height, int fps, float scale,
         const char *eval_argv[] = {"hyprctl", "eval", lua_expr, NULL};
         if (run_hyprctl(eval_argv, NULL, NULL) != 0) {
             fprintf(stderr, "[capture] hyprctl eval '%s' failed\n", lua_expr);
+            if (!exists) {
+                (void)tr_capture_remove_headless(mon_name);
+            }
             return -1;
         }
     }
 
     /* Wait up to 1s for Hyprland to publish the headless output with the requested mode */
     for (int attempt = 0; attempt < 20; attempt++) {
-        n = tr_capture_list_displays(list, TR_MAX_OUTPUTS);
+        n = list_displays_hypr(list, TR_MAX_OUTPUTS);
         for (int i = 0; i < n; i++) {
             float ds = list[i].scale - scale;
             if (strcmp(list[i].id, mon_name) == 0 &&
                 list[i].width == width && list[i].height == height &&
+                abs(list[i].refresh_hz - fps) <= 1 &&
                 ds > -0.05f && ds < 0.05f) {
                 if (out_name && out_cap > 0) {
                     snprintf(out_name, out_cap, "%s", mon_name);
                 }
+                if (out_created) *out_created = !exists;
                 return 0;
             }
         }
@@ -156,13 +536,40 @@ int tr_capture_ensure_headless(int width, int height, int fps, float scale,
 
     fprintf(stderr, "[capture] timed out waiting for %s %dx%d@%.2f\n",
             mon_name, width, height, (double)scale);
+    if (!exists) {
+        (void)tr_capture_remove_headless(mon_name);
+    }
     return -1;
 }
 
+static int remove_headless(const char *name) {
+    if (has_hyprland_sig()) {
+        const char *target = (name && name[0]) ? name : "TAILREMOTE";
+        const char *argv[] = {"hyprctl", "output", "remove", target, NULL};
+        return run_hyprctl(argv, NULL, NULL);
+    }
+    if (tr_capture_has_sway_sock()) {
+        return tr_capture_sway_remove_headless(name);
+    }
+    if (tr_capture_detect_backend() == TR_CAPTURE_BACKEND_PORTAL) {
+        return tr_portal_virtual_remove(name);
+    }
+    return -1;
+}
+
+int tr_capture_ensure_headless(int width, int height, int fps, float scale,
+                               char *out_name, size_t out_cap, bool *out_created) {
+    tr_capture_invalidate_displays();
+    int rc = ensure_headless(width, height, fps, scale, out_name, out_cap, out_created);
+    tr_capture_invalidate_displays();
+    return rc;
+}
+
 int tr_capture_remove_headless(const char *name) {
-    const char *target = (name && name[0]) ? name : "TAILREMOTE";
-    const char *argv[] = {"hyprctl", "output", "remove", target, NULL};
-    return run_hyprctl(argv, NULL, NULL);
+    tr_capture_invalidate_displays();
+    int rc = remove_headless(name);
+    tr_capture_invalidate_displays();
+    return rc;
 }
 
 static bool json_has_dpms_off(const char *json, size_t json_len) {
@@ -191,6 +598,12 @@ static bool json_has_dpms_off(const char *json, size_t json_len) {
 }
 
 void tr_capture_wake_dpms(void) {
+    if (!has_hyprland_sig()) {
+        if (tr_capture_has_sway_sock()) {
+            tr_capture_sway_wake_dpms();
+        }
+        return;
+    }
     const char *argv_mon[] = {"hyprctl", "-j", "monitors", NULL};
     char *json = NULL;
     size_t json_len = 0;
@@ -216,6 +629,9 @@ static pthread_mutex_t g_cursor_hide_mu = PTHREAD_MUTEX_INITIALIZER;
 static int g_cursor_hide_refs = 0;
 
 static void hypr_set_cursor_invisible(bool invisible) {
+    if (!has_hyprland_sig()) {
+        return;
+    }
     const char *kw_argv[] = {"hyprctl", "keyword", "cursor:invisible",
                              invisible ? "true" : "false", NULL};
     char *kw_out = NULL;

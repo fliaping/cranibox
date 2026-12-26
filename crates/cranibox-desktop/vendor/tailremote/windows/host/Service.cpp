@@ -1,7 +1,10 @@
 #include "Service.h"
+#include "SetupError.h"
 #include "media/DesktopSync.h"
 #include "Firewall.h"
+#include "SettingsStore.h"
 #include "Tailnet.h"
+#include "ProtectedFs.h"
 #include "WinFs.h"
 #include <objbase.h>
 #include <sddl.h>
@@ -61,7 +64,8 @@ DWORD WINAPI serviceControlHandler(DWORD control, DWORD eventType, LPVOID, LPVOI
         return NO_ERROR;
     case SERVICE_CONTROL_SESSIONCHANGE:
         if (eventType == WTS_CONSOLE_CONNECT || eventType == WTS_CONSOLE_DISCONNECT ||
-            eventType == WTS_SESSION_LOGON || eventType == WTS_SESSION_LOGOFF) {
+            eventType == WTS_SESSION_LOGON || eventType == WTS_SESSION_LOGOFF ||
+            eventType == WTS_SESSION_UNLOCK) {
             if (gSessionEvent) SetEvent(gSessionEvent);
         }
         return NO_ERROR;
@@ -249,6 +253,9 @@ VOID WINAPI serviceMain(DWORD, LPWSTR*) {
         }
         DWORD result = WaitForMultipleObjects(count, waits, FALSE, child ? 5000 : 1000);
         if (result == WAIT_OBJECT_0 + stopIdx) break;
+        if (result == WAIT_OBJECT_0 + sessIdx) {
+            settings::refreshLocalKeyAcl();
+        }
         if (sasIdx != 0xFFFFFFFF && result == WAIT_OBJECT_0 + sasIdx) {
             const ULONGLONG now = GetTickCount64();
             if (lastSasMs == 0 || now < lastSasMs || (now - lastSasMs) >= 500ULL) {
@@ -388,8 +395,7 @@ bool serviceInstalled() {
     ScHandle svc{OpenServiceW(scm, kServiceName, SERVICE_QUERY_STATUS)};
     if (!svc) return false;
     SERVICE_STATUS_PROCESS ssp{};
-    DWORD needed = 0;
-    return QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&ssp), sizeof(ssp), &needed) != FALSE;
+    return queryServiceStatus(svc, ssp);
 }
 
 ServiceChildExit lastServiceChildExit() {
@@ -418,86 +424,124 @@ bool serviceManaged() {
     ScHandle scm{OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)};
     if (!scm) return false;
     ScHandle svc{OpenServiceW(scm, kServiceName, SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG)};
+    SERVICE_STATUS_PROCESS ssp{};
     if (!svc) {
         svc.h = OpenServiceW(scm, kServiceName, SERVICE_QUERY_STATUS);
-        if (!svc) return false;
-        SERVICE_STATUS_PROCESS ssp{};
-        DWORD needed = 0;
-        return QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&ssp), sizeof(ssp), &needed) != FALSE;
+        return svc && queryServiceStatus(svc, ssp);
     }
-    SERVICE_STATUS_PROCESS ssp{};
-    DWORD needed = 0;
-    if (!QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&ssp), sizeof(ssp), &needed))
-        return false;
+    if (!queryServiceStatus(svc, ssp)) return false;
     if (ssp.dwCurrentState == SERVICE_RUNNING || ssp.dwCurrentState == SERVICE_START_PENDING ||
         ssp.dwCurrentState == SERVICE_CONTINUE_PENDING) {
         return true;
     }
-    DWORD cfgBytes = 0;
-    QueryServiceConfigW(svc, nullptr, 0, &cfgBytes);
-    if (cfgBytes == 0) return false;
-    std::vector<BYTE> buf(cfgBytes);
-    auto* cfg = reinterpret_cast<QUERY_SERVICE_CONFIGW*>(buf.data());
-    if (!QueryServiceConfigW(svc, cfg, cfgBytes, &cfgBytes)) return false;
-    return cfg->dwStartType != SERVICE_DISABLED;
+    return !isServiceDisabled(svc);
 }
 
 int installService() {
+    const std::wstring exeDir = executableDirectory();
+    const std::wstring exePath = fs::join(exeDir, L"TailRemote.exe");
+    if (!fs::isTrustedServiceExecutable(exePath)) {
+        std::fprintf(stderr, "Refusing to install service from an unprotected path.\n");
+        return static_cast<int>(packSetupError(SetupStage::ServiceConfig, ERROR_ACCESS_DENIED));
+    }
+    if (!settings::preserveServiceUser())
+        return static_cast<int>(packSetupError(SetupStage::ServiceConfig, ERROR_ACCESS_DENIED));
     stopUserHost();
-    ensureFirewallRules(fs::join(executableDirectory(), L"TailRemote.exe"));
-    ScHandle scm{OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE)};
-    if (!scm) return 1;
-    std::wstring binPath = L"\"" + fs::join(executableDirectory(), L"TailRemote.exe") + L"\" --service";
-    ScHandle svc{OpenServiceW(scm, kServiceName, SERVICE_ALL_ACCESS)};
-    if (!svc) {
-        svc.h = CreateServiceW(
-            scm, kServiceName, kServiceDisplay, SERVICE_ALL_ACCESS,
-            SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
-            binPath.c_str(), nullptr, nullptr, kServiceDeps, nullptr, nullptr);
-        if (!svc) return 2;
-    } else {
-        ChangeServiceConfigW(svc, SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
-                             binPath.c_str(), nullptr, nullptr, kServiceDeps, nullptr, nullptr, kServiceDisplay);
-    }
-    SERVICE_DESCRIPTIONW desc{const_cast<LPWSTR>(kServiceDesc)};
-    ChangeServiceConfig2W(svc, SERVICE_CONFIG_DESCRIPTION, &desc);
+    ensureFirewallRules(exePath);
+    std::wstring binPath = L"\"" + exePath + L"\" --service";
 
-    SERVICE_STATUS_PROCESS ssp{};
-    DWORD needed = 0;
-    if (QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&ssp), sizeof(ssp), &needed) &&
-        ssp.dwCurrentState == SERVICE_RUNNING) {
-        return 0;
-    }
-    if (!StartServiceW(svc, 0, nullptr) && GetLastError() != ERROR_SERVICE_ALREADY_RUNNING)
-        return 3;
-    for (int i = 0; i < 50; ++i) {
-        Sleep(100);
-        if (QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&ssp), sizeof(ssp), &needed) &&
-            ssp.dwCurrentState == SERVICE_RUNNING) {
-            return 0;
+    struct WinScmOps {
+        const std::wstring& binPath;
+        ScHandle scm;
+        ScHandle svc;
+
+        static uint32_t lastErr() {
+            DWORD e = GetLastError();
+            return e ? e : ERROR_GEN_FAILURE;
         }
-    }
-    return 4;
+        uint32_t openScm() {
+            scm.h = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE);
+            return scm ? 0u : lastErr();
+        }
+        uint32_t openService() {
+            svc.h = OpenServiceW(scm, kServiceName, SERVICE_ALL_ACCESS);
+            return svc ? 0u : lastErr();
+        }
+        uint32_t createService() {
+            svc.h = CreateServiceW(
+                scm, kServiceName, kServiceDisplay, SERVICE_ALL_ACCESS,
+                SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
+                binPath.c_str(), nullptr, nullptr, kServiceDeps, nullptr, nullptr);
+            return svc ? 0u : lastErr();
+        }
+        uint32_t changeConfig() {
+            return ChangeServiceConfigW(
+                       svc, SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
+                       binPath.c_str(), nullptr, nullptr, kServiceDeps, nullptr, nullptr, kServiceDisplay)
+                       ? 0u
+                       : lastErr();
+        }
+        uint32_t deleteService() {
+            return DeleteService(svc) ? 0u : lastErr();
+        }
+        void closeService() {
+            if (svc.h) {
+                CloseServiceHandle(svc.h);
+                svc.h = nullptr;
+            }
+        }
+        void setDescription() {
+            SERVICE_DESCRIPTIONW desc{const_cast<LPWSTR>(kServiceDesc)};
+            ChangeServiceConfig2W(svc, SERVICE_CONFIG_DESCRIPTION, &desc);
+        }
+        uint32_t queryStatus(ServiceStatusInfo& out) {
+            SERVICE_STATUS_PROCESS ssp{};
+            DWORD needed = 0;
+            if (!QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&ssp), sizeof(ssp), &needed)) {
+                return lastErr();
+            }
+            out.currentState = ssp.dwCurrentState;
+            out.win32ExitCode = ssp.dwWin32ExitCode;
+            return 0u;
+        }
+        uint32_t startService() {
+            return StartServiceW(svc, 0, nullptr) ? 0u : lastErr();
+        }
+        void sleepMs(uint32_t ms) { Sleep(ms); }
+    } ops{binPath, {}, {}};
+
+    return static_cast<int>(runInstallServiceFlow(ops));
 }
 
 int uninstallService() {
     ScHandle scm{OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)};
-    if (!scm) return 1;
+    if (!scm) return static_cast<int>(packSetupError(SetupStage::ServiceOpenScm, GetLastError()));
     ScHandle svc{OpenServiceW(scm, kServiceName, SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE)};
-    if (!svc) return GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST ? 0 : 2;
-    SERVICE_STATUS status{};
-    ControlService(svc, SERVICE_CONTROL_STOP, &status);
-    for (int i = 0; i < 50; ++i) {
-        SERVICE_STATUS_PROCESS ssp{};
-        DWORD needed = 0;
-        if (!QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&ssp), sizeof(ssp), &needed) ||
-            ssp.dwCurrentState == SERVICE_STOPPED) {
-            break;
-        }
-        Sleep(100);
+    if (!svc) {
+        const DWORD err = GetLastError();
+        return err == ERROR_SERVICE_DOES_NOT_EXIST
+            ? (settings::restoreServiceUserAccess() ? 0 : static_cast<int>(packSetupError(SetupStage::ServiceRemove, ERROR_ACCESS_DENIED)))
+            : static_cast<int>(packSetupError(SetupStage::ServiceRemove, err));
     }
-    if (!DeleteService(svc) && GetLastError() != ERROR_SERVICE_MARKED_FOR_DELETE)
-        return 3;
+    SERVICE_STATUS_PROCESS ssp{};
+    if (!queryServiceStatus(svc, ssp))
+        return static_cast<int>(packSetupError(SetupStage::ServiceRemove, GetLastError()));
+    if (ssp.dwCurrentState != SERVICE_STOPPED) {
+        SERVICE_STATUS status{};
+        if (ssp.dwCurrentState != SERVICE_STOP_PENDING && !ControlService(svc, SERVICE_CONTROL_STOP, &status))
+            return static_cast<int>(packSetupError(SetupStage::ServiceRemove, GetLastError()));
+        DWORD state = ssp.dwCurrentState;
+        if (!waitWhileServiceState(svc, SERVICE_STOP_PENDING, 10000, nullptr, state) || state != SERVICE_STOPPED)
+            return static_cast<int>(packSetupError(SetupStage::ServiceRemove, ERROR_SERVICE_REQUEST_TIMEOUT));
+    }
+    if (!settings::restoreServiceUserAccess())
+        return static_cast<int>(packSetupError(SetupStage::ServiceRemove, ERROR_ACCESS_DENIED));
+    if (!DeleteService(svc)) {
+        const DWORD err = GetLastError();
+        if (err != ERROR_SERVICE_MARKED_FOR_DELETE) {
+            return static_cast<int>(packSetupError(SetupStage::ServiceRemove, err));
+        }
+    }
     return 0;
 }
 

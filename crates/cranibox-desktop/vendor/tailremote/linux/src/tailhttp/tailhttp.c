@@ -1,4 +1,5 @@
 #include "tailhttp_request_internal.h"
+#include <limits.h>
 typedef struct {
     char *buf;
     size_t len;
@@ -189,9 +190,11 @@ static void *accept_loop(void *arg) {
             if (ss.ss_family == AF_INET) {
                 struct sockaddr_in *s4 = (struct sockaddr_in *)&ss;
                 inet_ntop(AF_INET, &s4->sin_addr, conn->peer_ip, sizeof(conn->peer_ip));
+                conn->peer_port = ntohs(s4->sin_port);
             } else if (ss.ss_family == AF_INET6) {
                 struct sockaddr_in6 *s6 = (struct sockaddr_in6 *)&ss;
                 inet_ntop(AF_INET6, &s6->sin6_addr, conn->peer_ip, sizeof(conn->peer_ip));
+                conn->peer_port = ntohs(s6->sin6_port);
             }
 
             atomic_fetch_add(&srv->active_conns, 1);
@@ -199,6 +202,15 @@ static void *accept_loop(void *arg) {
             pthread_attr_t attr;
             pthread_attr_init(&attr);
             pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+            size_t stack_sz = 0;
+            size_t min_stack = 512 * 1024;
+#ifdef PTHREAD_STACK_MIN
+            long pmin = PTHREAD_STACK_MIN;
+            if (pmin > 0 && (size_t)pmin > min_stack) min_stack = (size_t)pmin;
+#endif
+            if (pthread_attr_getstacksize(&attr, &stack_sz) == 0 && stack_sz < min_stack) {
+                (void)pthread_attr_setstacksize(&attr, min_stack);
+            }
             if (pthread_create(&th, &attr, conn_worker, conn) != 0) {
                 atomic_fetch_sub(&srv->active_conns, 1);
                 close(cfd);

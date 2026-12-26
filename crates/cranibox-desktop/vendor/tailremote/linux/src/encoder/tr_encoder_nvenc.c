@@ -1,4 +1,5 @@
 #include "tr_encoder_nvenc_internal.h"
+#include "tr_hdr10.h"
 static double mono_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -64,6 +65,8 @@ void tr_nvenc_destroy(void *ctx_ptr) {
         enc->nv_enc = NULL;
     }
 
+    tr_nvenc_scale_destroy(enc);
+
     if (enc->cu_buf) {
         enc->libs.cuMemFree(enc->cu_buf);
         enc->cu_buf = 0;
@@ -87,7 +90,7 @@ void tr_nvenc_destroy(void *ctx_ptr) {
 }
 
 void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *userdata) {
-    if (!cfg || !on_pkt || cfg->width == 0 || cfg->height == 0) {
+    if (!cfg || !on_pkt || cfg->width == 0 || cfg->height == 0 || (cfg->hdr && cfg->codec != TR_CODEC_HEVC)) {
         return NULL;
     }
 
@@ -98,6 +101,7 @@ void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
     pthread_mutex_init(&enc->lock, NULL);
 
     enc->codec       = cfg->codec;
+    enc->hdr         = cfg->hdr;
     enc->width       = cfg->width;
     enc->height      = cfg->height;
     enc->fps         = cfg->fps > 0 ? cfg->fps : 60U;
@@ -209,23 +213,23 @@ void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
     enc->enc_cfg.rcParams.lowDelayKeyFrameScale = 1;
 
     if (cfg->codec == TR_CODEC_HEVC) {
-        enc->enc_cfg.profileGUID = NV_ENC_HEVC_PROFILE_MAIN_GUID;
+        enc->enc_cfg.profileGUID = cfg->hdr ? NV_ENC_HEVC_PROFILE_MAIN10_GUID : NV_ENC_HEVC_PROFILE_MAIN_GUID;
         NV_ENC_CONFIG_HEVC *hevc = &enc->enc_cfg.encodeCodecConfig.hevcConfig;
         hevc->level               = NV_ENC_LEVEL_AUTOSELECT;
         hevc->idrPeriod           = NVENC_INFINITE_GOPLENGTH;
         hevc->repeatSPSPPS        = 1;
         hevc->disableSPSPPS       = 0;
         hevc->chromaFormatIDC     = 1; /* YUV 4:2:0 */
-        hevc->pixelBitDepthMinus8 = 0; /* 8-bit */
+        hevc->pixelBitDepthMinus8 = cfg->hdr ? 2 : 0;
         hevc->sliceMode           = 0;
         hevc->sliceModeData       = 0;
         hevc->hevcVUIParameters.videoSignalTypePresentFlag   = 1;
         hevc->hevcVUIParameters.videoFormat                  = 5;
         hevc->hevcVUIParameters.videoFullRangeFlag           = 0;
         hevc->hevcVUIParameters.colourDescriptionPresentFlag = 1;
-        hevc->hevcVUIParameters.colourPrimaries              = 1; /* BT.709 */
-        hevc->hevcVUIParameters.transferCharacteristics      = 1; /* BT.709 */
-        hevc->hevcVUIParameters.colourMatrix                 = 1; /* BT.709 */
+        hevc->hevcVUIParameters.colourPrimaries              = cfg->hdr ? 9 : 1;
+        hevc->hevcVUIParameters.transferCharacteristics      = cfg->hdr ? 16 : 13;
+        hevc->hevcVUIParameters.colourMatrix                 = cfg->hdr ? 9 : 1;
     } else {
         if (cfg->h264_profile_idc == 66) {
             enc->enc_cfg.profileGUID = NV_ENC_H264_PROFILE_BASELINE_GUID;
@@ -253,7 +257,7 @@ void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
         h264->h264VUIParameters.videoFullRangeFlag           = 0;
         h264->h264VUIParameters.colourDescriptionPresentFlag = 1;
         h264->h264VUIParameters.colourPrimaries              = 1; /* BT.709 */
-        h264->h264VUIParameters.transferCharacteristics      = 1; /* BT.709 */
+        h264->h264VUIParameters.transferCharacteristics      = 13; /* sRGB */
         h264->h264VUIParameters.colourMatrix                 = 1; /* BT.709 */
     }
 
@@ -286,13 +290,13 @@ void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
 
     /* Allocate pitched CUDA device buffer for native ARGB/ABGR hardware CSC */
     if (enc->libs.cuMemAllocPitch(&enc->cu_buf, &enc->cu_pitch,
-                                  (size_t)enc->width * 4U, (size_t)enc->height, 16U) != CUDA_SUCCESS) {
+                                  (size_t)enc->width * (cfg->hdr ? 2U : 4U), (size_t)enc->height * (cfg->hdr ? 3U : 2U) / 2U, 16U) != CUDA_SUCCESS) {
         fprintf(stderr, "[nvenc] cuMemAllocPitch failed\n");
         tr_nvenc_destroy(enc);
         return NULL;
     }
 
-    if (register_cuda_input(enc, NV_ENC_BUFFER_FORMAT_ARGB) != 0) {
+    if (register_cuda_input(enc, cfg->hdr ? NV_ENC_BUFFER_FORMAT_YUV420_10BIT : NV_ENC_BUFFER_FORMAT_ARGB) != 0) {
         tr_nvenc_destroy(enc);
         return NULL;
     }
@@ -308,6 +312,11 @@ void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
     }
     enc->bitstream_buf = bs.bitstreamBuffer;
 
+    if (cfg->hdr) {
+        enc->scale_buf_size = (size_t)enc->width * enc->height * 3U;
+        enc->scale_buf = malloc(enc->scale_buf_size);
+        if (!enc->scale_buf) { tr_nvenc_destroy(enc); return NULL; }
+    }
     /* Pop CUDA context from creating thread */
     CUcontext popped = NULL;
     enc->libs.cuCtxPopCurrent(&popped);
@@ -375,7 +384,7 @@ int tr_nvenc_encode(void *ctx_ptr, const tr_frame_t *frame, bool force_idr) {
     NV_ENC_INPUT_PTR mapped_input = NULL;
     bool bs_locked = false;
 
-    NV_ENC_BUFFER_FORMAT want_fmt = (frame->drm_format == TR_DRM_FORMAT_ABGR8888 ||
+    NV_ENC_BUFFER_FORMAT want_fmt = enc->hdr ? NV_ENC_BUFFER_FORMAT_YUV420_10BIT : (frame->drm_format == TR_DRM_FORMAT_ABGR8888 ||
                                      frame->drm_format == TR_DRM_FORMAT_XBGR8888)
         ? NV_ENC_BUFFER_FORMAT_ABGR
         : NV_ENC_BUFFER_FORMAT_ARGB;
@@ -390,41 +399,54 @@ int tr_nvenc_encode(void *ctx_ptr, const tr_frame_t *frame, bool force_idr) {
 
     const uint8_t *upload_ptr = frame->shm_data;
     size_t upload_pitch = frame->stride ? (size_t)frame->stride : (size_t)frame->width * 4U;
-    if (frame->width != enc->width || frame->height != enc->height) {
-        size_t need = (size_t)enc->width * (size_t)enc->height * 4U;
-        if (enc->scale_buf_size < need) {
-            uint8_t *buf = (uint8_t *)realloc(enc->scale_buf, need);
-            if (!buf) {
-                goto done;
-            }
-            enc->scale_buf = buf;
-            enc->scale_buf_size = need;
-        }
-        scale_rgb32_bilinear(frame->shm_data, (uint32_t)upload_pitch,
-                             frame->width, frame->height,
-                             enc->scale_buf, enc->width, enc->height);
+    bool gpu_scaled = false;
+    if (enc->hdr) {
+        if (!frame->hdr || !tr_hdr10_to_p010(frame, enc->width, enc->height,
+            enc->scale_buf, enc->width * 2U,
+            enc->scale_buf + (size_t)enc->width * enc->height * 2U, enc->width * 2U)) goto done;
         upload_ptr = enc->scale_buf;
-        upload_pitch = (size_t)enc->width * 4U;
+        upload_pitch = enc->width * 2U;
+    } else if (frame->hdr) { goto done;
+    } else if (frame->width != enc->width || frame->height != enc->height) {
+        if (tr_nvenc_scale_gpu(enc, frame, upload_pitch) == 0) {
+            gpu_scaled = true;
+        } else {
+            size_t need = (size_t)enc->width * (size_t)enc->height * 4U;
+            if (enc->scale_buf_size < need) {
+                uint8_t *buf = (uint8_t *)realloc(enc->scale_buf, need);
+                if (!buf) {
+                    goto done;
+                }
+                enc->scale_buf = buf;
+                enc->scale_buf_size = need;
+            }
+            scale_rgb32_bilinear(frame->shm_data, (uint32_t)upload_pitch,
+                                 frame->width, frame->height,
+                                 enc->scale_buf, enc->width, enc->height);
+            upload_ptr = enc->scale_buf;
+            upload_pitch = (size_t)enc->width * 4U;
+        }
     }
 
-    /* Upload host SHM pixels to CUDA device buffer (default stream orders before NVENC) */
-    CUDA_MEMCPY2D cp;
-    memset(&cp, 0, sizeof(cp));
-    cp.srcMemoryType = CU_MEMORYTYPE_HOST;
-    cp.srcHost       = upload_ptr;
-    cp.srcPitch      = upload_pitch;
-    cp.dstMemoryType = CU_MEMORYTYPE_DEVICE;
-    cp.dstDevice     = enc->cu_buf;
-    cp.dstPitch      = enc->cu_pitch;
-    cp.WidthInBytes  = (size_t)enc->width * 4U;
-    cp.Height        = (size_t)enc->height;
+    if (!gpu_scaled) {
+        CUDA_MEMCPY2D cp;
+        memset(&cp, 0, sizeof(cp));
+        cp.srcMemoryType = CU_MEMORYTYPE_HOST;
+        cp.srcHost       = upload_ptr;
+        cp.srcPitch      = upload_pitch;
+        cp.dstMemoryType = CU_MEMORYTYPE_DEVICE;
+        cp.dstDevice     = enc->cu_buf;
+        cp.dstPitch      = enc->cu_pitch;
+        cp.WidthInBytes  = (size_t)enc->width * (enc->hdr ? 2U : 4U);
+        cp.Height        = (size_t)enc->height * (enc->hdr ? 3U : 2U) / 2U;
 
-    CUresult cu_rc = enc->libs.cuMemcpy2DAsync
-        ? enc->libs.cuMemcpy2DAsync(&cp, NULL)
-        : enc->libs.cuMemcpy2D(&cp);
-    if (cu_rc != CUDA_SUCCESS) {
-        fprintf(stderr, "[nvenc] cuMemcpy2D failed: %d\n", (int)cu_rc);
-        goto done;
+        CUresult cu_rc = enc->libs.cuMemcpy2DAsync
+            ? enc->libs.cuMemcpy2DAsync(&cp, NULL)
+            : enc->libs.cuMemcpy2D(&cp);
+        if (cu_rc != CUDA_SUCCESS) {
+            fprintf(stderr, "[nvenc] cuMemcpy2D failed: %d\n", (int)cu_rc);
+            goto done;
+        }
     }
 
     /* Map CUDA device resource for NVENC */

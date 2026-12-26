@@ -135,6 +135,28 @@ void sctp_flush_tx(tailrtc_sctp_t *sctp, uint64_t now_ms)
     }
 }
 
+static sctp_tx_chunk_t *sctp_alloc_tx_chunk(tailrtc_sctp_t *sctp,
+                                            uint16_t stream_id,
+                                            uint16_t ssn,
+                                            uint32_t ppid,
+                                            uint16_t clen,
+                                            uint8_t flags)
+{
+    sctp_tx_chunk_t *c = &sctp->tx_chunks[sctp->tx_head & SCTP_TX_MASK];
+    c->tsn = sctp->next_tsn++;
+    c->ppid = ppid;
+    c->stream_id = stream_id;
+    c->stream_seq = ssn;
+    c->len = clen;
+    c->flags = flags;
+    c->sent = 0u;
+    c->sacked = 0u;
+    c->miss_indications = 0u;
+    c->send_ms = 0u;
+    sctp->tx_head++;
+    return c;
+}
+
 int sctp_enqueue_chunks(tailrtc_sctp_t *sctp,
                         uint16_t stream_id,
                         uint32_t ppid,
@@ -168,21 +190,10 @@ int sctp_enqueue_chunks(tailrtc_sctp_t *sctp,
     for (uint32_t i = 0; i < n_chunks; i++) {
         size_t rem = len - off;
         size_t clen = rem > SCTP_MAX_CHUNK_PAYLOAD ? SCTP_MAX_CHUNK_PAYLOAD : rem;
-        sctp_tx_chunk_t *c = &sctp->tx_chunks[sctp->tx_head & SCTP_TX_MASK];
-        c->tsn = sctp->next_tsn++;
-        c->ppid = ppid;
-        c->stream_id = stream_id;
-        c->stream_seq = ssn;
-        c->len = (uint16_t)clen;
-        c->flags = 0u;
-        if (i == 0u) c->flags |= SCTP_DATA_FLAG_B;
-        if (i + 1u == n_chunks) c->flags |= SCTP_DATA_FLAG_E;
-        c->sent = 0u;
-        c->sacked = 0u;
-        c->miss_indications = 0u;
-        c->send_ms = 0u;
+        uint8_t flags = (uint8_t)((i == 0u ? SCTP_DATA_FLAG_B : 0u) |
+                                  (i + 1u == n_chunks ? SCTP_DATA_FLAG_E : 0u));
+        sctp_tx_chunk_t *c = sctp_alloc_tx_chunk(sctp, stream_id, ssn, ppid, (uint16_t)clen, flags);
         memcpy(c->data, data + off, clen);
-        sctp->tx_head++;
         off += clen;
     }
 
@@ -217,37 +228,19 @@ void sctp_drain_user_queue(tailrtc_sctp_t *sctp, uint64_t now_ms)
         uint16_t ssn = sctp->out_ssn[desc.stream_id % SCTP_MAX_STREAMS]++;
         uint32_t ppid = desc.ppid;
         if (desc.len == 0u) {
-            sctp_tx_chunk_t *c = &sctp->tx_chunks[sctp->tx_head & SCTP_TX_MASK];
-            c->tsn = sctp->next_tsn++;
-            c->ppid = (ppid == SCTP_PPID_STRING) ? SCTP_PPID_STRING_EMPTY : ppid;
-            c->stream_id = desc.stream_id;
-            c->stream_seq = ssn;
-            c->len = 1u;
-            c->flags = SCTP_DATA_FLAG_B | SCTP_DATA_FLAG_E;
-            c->sent = 0u;
-            c->sacked = 0u;
-            c->miss_indications = 0u;
-            c->send_ms = 0u;
+            uint32_t empty_ppid = (ppid == SCTP_PPID_STRING) ? SCTP_PPID_STRING_EMPTY : ppid;
+            sctp_tx_chunk_t *c = sctp_alloc_tx_chunk(
+                sctp, desc.stream_id, ssn, empty_ppid, 1u, SCTP_DATA_FLAG_B | SCTP_DATA_FLAG_E);
             c->data[0] = 0u;
-            sctp->tx_head++;
         } else {
             uint32_t off = 0u;
             for (uint32_t i = 0u; i < n_chunks; i++) {
                 uint32_t rem = desc.len - off;
                 uint32_t clen = rem > SCTP_MAX_CHUNK_PAYLOAD ? SCTP_MAX_CHUNK_PAYLOAD : rem;
-                sctp_tx_chunk_t *c = &sctp->tx_chunks[sctp->tx_head & SCTP_TX_MASK];
-                c->tsn = sctp->next_tsn++;
-                c->ppid = ppid;
-                c->stream_id = desc.stream_id;
-                c->stream_seq = ssn;
-                c->len = (uint16_t)clen;
-                c->flags = 0u;
-                if (i == 0u) c->flags |= SCTP_DATA_FLAG_B;
-                if (i + 1u == n_chunks) c->flags |= SCTP_DATA_FLAG_E;
-                c->sent = 0u;
-                c->sacked = 0u;
-                c->miss_indications = 0u;
-                c->send_ms = 0u;
+                uint8_t flags = (uint8_t)((i == 0u ? SCTP_DATA_FLAG_B : 0u) |
+                                          (i + 1u == n_chunks ? SCTP_DATA_FLAG_E : 0u));
+                sctp_tx_chunk_t *c = sctp_alloc_tx_chunk(
+                    sctp, desc.stream_id, ssn, ppid, (uint16_t)clen, flags);
 
                 uint32_t bpos = (desc.buf_offset + off) % SCTP_TX_MSG_BUF_CAP;
                 uint32_t first = SCTP_TX_MSG_BUF_CAP - bpos;
@@ -257,7 +250,6 @@ void sctp_drain_user_queue(tailrtc_sctp_t *sctp, uint64_t now_ms)
                     memcpy(c->data, sctp->tx_msg_buf + bpos, first);
                     memcpy(c->data + first, sctp->tx_msg_buf, clen - first);
                 }
-                sctp->tx_head++;
                 off += clen;
             }
         }
@@ -287,6 +279,10 @@ static void sctp_dispatch_message(tailrtc_sctp_t *sctp,
                 memcpy(label, data + 12u, copy_n);
                 label[copy_n] = '\0';
 
+                if (stream_id < SCTP_MAX_STREAMS &&
+                    (strcmp(label, "input") == 0 || strcmp(label, "mouse") == 0)) {
+                    sctp->interactive_streams |= UINT64_C(1) << stream_id;
+                }
                 if (strcmp(label, "mouse") != 0) {
                     if (!atomic_load_explicit(&sctp->dc_open_atomic, memory_order_acquire) ||
                         strcmp(label, "input") == 0) {
@@ -497,7 +493,9 @@ void sctp_handle_data(tailrtc_sctp_t *sctp,
         }
 
         sctp->rx_unacked_pkts++;
-        if (sctp->rx_unacked_pkts >= 2u) {
+        if (sctp->rx_unacked_pkts >= 2u ||
+            (stream_id < SCTP_MAX_STREAMS &&
+             (sctp->interactive_streams & (UINT64_C(1) << stream_id)))) {
             sctp_send_sack(sctp);
         } else if (!sctp->sack_pending) {
             sctp->sack_pending = 1;

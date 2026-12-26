@@ -1,5 +1,6 @@
 #pragma once
 #include <windows.h>
+#include <wtsapi32.h>
 #include <string>
 
 namespace tv {
@@ -134,6 +135,21 @@ inline DesktopSyncState syncThreadInputDesktopDetailed(HDESK* ownedOut = nullptr
 
 inline bool syncThreadInputDesktop() {
     return syncThreadInputDesktopDetailed().changed;
+}
+
+// Returns true only when Windows explicitly reports the host process's session is locked.
+inline bool isCurrentProcessSessionLocked() {
+    WTSINFOEXW* info = nullptr;
+    DWORD bytes = 0;
+    if (!WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTSSessionInfoEx,
+                                     reinterpret_cast<LPWSTR*>(&info), &bytes) || !info) {
+        return false;
+    }
+    const bool locked = bytes >= sizeof(WTSINFOEXW) &&
+                        info->Level == 1 &&
+                        info->Data.WTSInfoExLevel1.SessionFlags == WTS_SESSIONSTATE_LOCK;
+    WTSFreeMemory(info);
+    return locked;
 }
 
 } // namespace tv

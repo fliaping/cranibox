@@ -34,10 +34,34 @@ function makeTransferId() {
   return `tr-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function sendUploadXhr({ file, isDir = false, name = '', relPath, destination, destPath = '', transferId, onProgress, onRegister }) {
+function sendUploadXhr({ file, isDir = false, name = '', relPath, destination, destPath = '', transferId, onProgress, onRegister, signal, timeoutMs = 0, onActivity }) {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(Object.assign(new Error(t('transfer.cancelled')), { aborted: true }));
+      return;
+    }
     const xhr = new XMLHttpRequest();
     if (onRegister) onRegister(xhr);
+    let timedOut = false;
+    let stallTimer = null;
+    let lastLoaded = -1;
+    const cleanup = () => {
+      if (stallTimer) {
+        clearTimeout(stallTimer);
+        stallTimer = null;
+      }
+      if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+    };
+    const armStall = () => {
+      if (timeoutMs <= 0) return;
+      if (stallTimer) clearTimeout(stallTimer);
+      stallTimer = setTimeout(() => {
+        timedOut = true;
+        xhr.abort();
+      }, timeoutMs);
+    };
+    const onAbort = () => xhr.abort();
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
     xhr.open('POST', 'api/files/upload');
     const leafName = isDir ? (name || 'folder') : (file?.name || name || 'file');
     xhr.setRequestHeader('X-Filename', encodeURIComponent(leafName));
@@ -49,9 +73,15 @@ function sendUploadXhr({ file, isDir = false, name = '', relPath, destination, d
       xhr.setRequestHeader('X-Destination-Path', encodeURIComponent(destPath));
     }
     xhr.upload.onprogress = (e) => {
+      if (e.loaded !== lastLoaded) {
+        lastLoaded = e.loaded;
+        armStall();
+        onActivity?.();
+      }
       if (onProgress && e.lengthComputable) onProgress(e.loaded, e.total);
     };
     xhr.onload = () => {
+      cleanup();
       if (xhr.status >= 200 && xhr.status < 300) {
         try {
           resolve(JSON.parse(xhr.responseText));
@@ -67,31 +97,60 @@ function sendUploadXhr({ file, isDir = false, name = '', relPath, destination, d
         reject(new Error(message));
       }
     };
-    xhr.onerror = () => reject(new Error(t('transfer.networkError')));
-    xhr.onabort = () => reject(Object.assign(new Error(t('transfer.cancelled')), { aborted: true }));
+    xhr.onerror = () => {
+      cleanup();
+      reject(new Error(t('transfer.networkError')));
+    };
+    xhr.onabort = () => {
+      cleanup();
+      reject(Object.assign(new Error(timedOut ? t('transfer.networkError') : t('transfer.cancelled')), { aborted: !timedOut, timedOut }));
+    };
+    armStall();
     xhr.send(isDir ? null : file);
   });
 }
 
-export async function uploadPastedFiles(files) {
+export async function uploadPastedFiles(files, { signal, timeoutMs = 10000, keepAlive } = {}) {
   const transferId = makeTransferId();
   const uploadedPaths = [];
   for (const file of files) {
+    if (signal?.aborted) throw Object.assign(new Error(t('transfer.cancelled')), { aborted: true });
+    keepAlive?.();
     const res = await sendUploadXhr({
       file,
       relPath: '',
       destination: 'clipboard',
       transferId,
+      signal,
+      timeoutMs,
+      onActivity: keepAlive,
     });
+    if (signal?.aborted) throw Object.assign(new Error(t('transfer.cancelled')), { aborted: true });
+    keepAlive?.();
     uploadedPaths.push(res?.path || `${transferId}/${res?.name || file.name}`);
   }
   if (uploadedPaths.length > 0) {
-    await api('/api/clipboard', 'POST', { files: uploadedPaths });
+    if (signal?.aborted) throw Object.assign(new Error(t('transfer.cancelled')), { aborted: true });
+    const commitCtrl = new AbortController();
+    let timedOut = false;
+    const onParentAbort = () => commitCtrl.abort();
+    if (signal) signal.addEventListener('abort', onParentAbort, { once: true });
+    const timer = setTimeout(() => { timedOut = true; commitCtrl.abort(); }, 5000);
+    try {
+      await api('/api/clipboard', 'POST', { files: uploadedPaths }, { signal: commitCtrl.signal });
+    } catch (err) {
+      if (timedOut) throw Object.assign(new Error(t('transfer.networkError')), { timedOut: true });
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onParentAbort);
+    }
   }
 }
 
 export function createTransferQueue(showTransferToast, commitDroppedFiles) {
   const jobs = [];
+  const rowNodes = new Map();
   let nextJobId = 0;
   let activeUploads = 0;
   let queueCollapsed = false;
@@ -205,95 +264,139 @@ export function createTransferQueue(showTransferToast, commitDroppedFiles) {
     });
   }
 
+  function createJobRow(job) {
+    const row = document.createElement('div');
+    const top = document.createElement('div');
+    top.className = 'tqTop';
+
+    const badge = document.createElement('span');
+    const title = document.createElement('span');
+    title.className = 'tqTitle';
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'tqCancel';
+    btn.textContent = '×';
+    btn.onclick = () => cancelJob(job);
+
+    top.append(badge, title, btn);
+
+    const track = document.createElement('div');
+    track.className = 'tqTrack';
+    const fill = document.createElement('div');
+    fill.className = 'tqFill';
+    track.append(fill);
+
+    const meta = document.createElement('div');
+    meta.className = 'tqMeta';
+    const metaLeft = document.createElement('span');
+    const metaRight = document.createElement('span');
+    metaRight.className = 'tqMetaRight';
+    meta.append(metaLeft, metaRight);
+
+    row.append(top, track, meta);
+    return { row, badge, title, btn, fill, metaLeft, metaRight };
+  }
+
+  function updateJobRow(entry, job) {
+    const rowClass = `tqRow status-${job.status}`;
+    if (entry.row.className !== rowClass) entry.row.className = rowClass;
+
+    const badgeClass = `tqBadge dest-${job.destination}`;
+    if (entry.badge.className !== badgeClass) entry.badge.className = badgeClass;
+    const badgeText = destinationBadgeLabel(job);
+    if (entry.badge.textContent !== badgeText) entry.badge.textContent = badgeText;
+
+    const titleText = jobTitle(job);
+    if (entry.title.textContent !== titleText) {
+      entry.title.textContent = titleText;
+      entry.title.title = titleText;
+    }
+
+    if (job.status === 'committing') {
+      entry.btn.disabled = true;
+      entry.btn.hidden = true;
+    } else {
+      entry.btn.disabled = false;
+      entry.btn.hidden = false;
+      const ariaLabel = job.status === 'running' ? t('transfer.cancel') : t('toast.dismiss');
+      if (entry.btn.getAttribute('aria-label') !== ariaLabel) {
+        entry.btn.setAttribute('aria-label', ariaLabel);
+      }
+    }
+
+    const pct = job.totalBytes > 0
+      ? Math.min(100, Math.round((job.uploadedBytes / job.totalBytes) * 100))
+      : (job.status === 'done' || job.status === 'committing'
+        ? 100
+        : Math.round((job.completedFiles / Math.max(1, job.items.length)) * 100));
+
+    const fillTransform = `scaleX(${(job.status === 'done' || job.status === 'committing' ? 100 : pct) / 100})`;
+    if (entry.fill.style.transform !== fillTransform) entry.fill.style.transform = fillTransform;
+
+    let leftText = '';
+    let rightText = '';
+    if (job.status === 'running' || job.status === 'committing') {
+      const sizeStr = job.totalBytes > 0
+        ? `${formatBytes(job.uploadedBytes)} / ${formatBytes(job.totalBytes)}`
+        : `${job.completedFiles}/${job.items.length}`;
+      leftText = `${pct}% · ${sizeStr}`;
+      const parts = [];
+      const spd = formatSpeed(job.speedBps);
+      const eta = formatEta(job.etaSec);
+      if (spd) parts.push(spd);
+      if (eta) parts.push(eta);
+      rightText = parts.join(' · ');
+    } else if (job.status === 'done') {
+      leftText = destinationDoneLabel(job);
+      rightText = formatBytes(job.totalBytes);
+    } else if (job.status === 'cancelled') {
+      leftText = t('transfer.cancelled');
+    } else {
+      leftText = job.errorMessage || t('transfer.uploadFailed');
+    }
+    if (entry.metaLeft.textContent !== leftText) entry.metaLeft.textContent = leftText;
+    if (entry.metaRight.textContent !== rightText) entry.metaRight.textContent = rightText;
+  }
+
   function renderQueue() {
     if (!queueEl || !queueListEl) return;
     const visible = jobs.filter((j) => j.showInQueue);
     if (visible.length === 0) {
       queueEl.hidden = true;
-      queueListEl.textContent = '';
+      if (rowNodes.size > 0) {
+        rowNodes.clear();
+        queueListEl.textContent = '';
+      }
       return;
     }
     queueEl.hidden = false;
     const activeCount = visible.filter((j) => j.status === 'running' || j.status === 'committing').length;
-    queueTitleEl.textContent = activeCount > 0
+    const headerText = activeCount > 0
       ? t('transfer.queueTitle', { active: activeCount })
       : t('transfer.queueDone');
+    if (queueTitleEl.textContent !== headerText) queueTitleEl.textContent = headerText;
 
-    const frag = document.createDocumentFragment();
-    for (const job of visible) {
-      const row = document.createElement('div');
-      row.className = `tqRow status-${job.status}`;
-
-      const top = document.createElement('div');
-      top.className = 'tqTop';
-
-      const badge = document.createElement('span');
-      badge.className = `tqBadge dest-${job.destination}`;
-      badge.textContent = destinationBadgeLabel(job);
-
-      const title = document.createElement('span');
-      title.className = 'tqTitle';
-      title.textContent = jobTitle(job);
-      title.title = title.textContent;
-
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'tqCancel';
-      btn.textContent = '×';
-      if (job.status === 'committing') {
-        btn.disabled = true;
-        btn.hidden = true;
-      } else {
-        btn.setAttribute('aria-label', job.status === 'running' ? t('transfer.cancel') : t('toast.dismiss'));
-        btn.onclick = () => cancelJob(job);
+    const visibleIds = new Set(visible.map((j) => j.id));
+    for (const [id, entry] of rowNodes) {
+      if (!visibleIds.has(id)) {
+        entry.row.remove();
+        rowNodes.delete(id);
       }
-
-      top.append(badge, title, btn);
-
-      const pct = job.totalBytes > 0
-        ? Math.min(100, Math.round((job.uploadedBytes / job.totalBytes) * 100))
-        : (job.status === 'done' || job.status === 'committing'
-          ? 100
-          : Math.round((job.completedFiles / Math.max(1, job.items.length)) * 100));
-
-      const track = document.createElement('div');
-      track.className = 'tqTrack';
-      const fill = document.createElement('div');
-      fill.className = 'tqFill';
-      fill.style.width = `${job.status === 'done' || job.status === 'committing' ? 100 : pct}%`;
-      track.append(fill);
-
-      const meta = document.createElement('div');
-      meta.className = 'tqMeta';
-      const metaLeft = document.createElement('span');
-      const metaRight = document.createElement('span');
-      metaRight.className = 'tqMetaRight';
-
-      if (job.status === 'running' || job.status === 'committing') {
-        const sizeStr = job.totalBytes > 0
-          ? `${formatBytes(job.uploadedBytes)} / ${formatBytes(job.totalBytes)}`
-          : `${job.completedFiles}/${job.items.length}`;
-        metaLeft.textContent = `${pct}% · ${sizeStr}`;
-        const parts = [];
-        const spd = formatSpeed(job.speedBps);
-        const eta = formatEta(job.etaSec);
-        if (spd) parts.push(spd);
-        if (eta) parts.push(eta);
-        metaRight.textContent = parts.join(' · ');
-      } else if (job.status === 'done') {
-        metaLeft.textContent = destinationDoneLabel(job);
-        metaRight.textContent = formatBytes(job.totalBytes);
-      } else if (job.status === 'cancelled') {
-        metaLeft.textContent = t('transfer.cancelled');
-      } else {
-        metaLeft.textContent = job.errorMessage || t('transfer.uploadFailed');
-      }
-
-      meta.append(metaLeft, metaRight);
-      row.append(top, track, meta);
-      frag.append(row);
     }
-    queueListEl.replaceChildren(frag);
+
+    for (let i = 0; i < visible.length; i++) {
+      const job = visible[i];
+      let entry = rowNodes.get(job.id);
+      if (!entry) {
+        entry = createJobRow(job);
+        rowNodes.set(job.id, entry);
+      }
+      updateJobRow(entry, job);
+      if (queueListEl.children[i] !== entry.row) {
+        queueListEl.insertBefore(entry.row, queueListEl.children[i] || null);
+      }
+    }
   }
 
   function updateJobProgress(job) {

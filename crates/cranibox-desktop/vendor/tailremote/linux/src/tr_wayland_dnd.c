@@ -1,5 +1,5 @@
 #include "tr_wayland_dnd_internal.h"
-#include "tr_proc.h"
+#include "util/tr_hypr.h"
 static pthread_mutex_t g_dnd_mu = PTHREAD_MUTEX_INITIALIZER;
 
 uint64_t tr_dnd_monotonic_ms(void) {
@@ -18,25 +18,8 @@ typedef struct {
     int logical_h;
 } hypr_mon_geom_t;
 
-static char *run_hyprctl_monitors(void) {
-    const char *argv[] = { "hyprctl", "-j", "monitors", NULL };
-    char *buf = NULL;
-    int exit_code = -1;
-    if (tr_proc_capture(argv, TR_DND_HYPR_TIMEOUT_MS, TR_DND_HYPR_MAX_JSON,
-                        false, &buf, NULL, &exit_code) != 0 ||
-        exit_code != 0) {
-        free(buf);
-        return NULL;
-    }
-    return buf;
-}
-
 static bool query_hypr_monitor(const char *display_id, hypr_mon_geom_t *out) {
-    char *json = run_hyprctl_monitors();
-    if (!json) return false;
-
-    tr_jv_t *root = tr_json_parse(json, strlen(json));
-    free(json);
+    tr_jv_t *root = tr_hypr_ctl_json("monitors", TR_DND_HYPR_TIMEOUT_MS, TR_DND_HYPR_MAX_JSON);
     if (!tr_jv_is_arr(root)) {
         tr_json_free(root);
         return false;

@@ -1,6 +1,7 @@
 #include "tailrtc_internal.h"
 
 #include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -56,7 +57,7 @@ static int score_h264_entry(const sdp_pt_entry_t *e)
     if (e->packetization_mode == 1) {
         score += 1000;
     }
-    /* Prefer High / Constrained High (6400xx / 640cxx on Safari) > Main (4d00xx) > Constrained Baseline (42e0xx) > Baseline */
+    /* Prefer High / Constrained High (6400xx / 640cxx) > Main (4d00xx) > Constrained Baseline (42e0xx) > Baseline */
     if (strncasecmp(e->profile_level_id, "6400", 4) == 0 ||
         strncasecmp(e->profile_level_id, "640c", 4) == 0) {
         score += 500;
@@ -76,16 +77,24 @@ static int score_h264_entry(const sdp_pt_entry_t *e)
     return score;
 }
 
-static int score_h265_entry(const sdp_pt_entry_t *e)
+static int score_h265_entry(const sdp_pt_entry_t *e, int prefer_main10)
 {
     int score = 100;
-    /* Prefer Main profile (profile-id=1) over Main 10 (2) or others */
-    if (e->h265_profile_id == 1) {
-        score += 500;
-    } else if (e->h265_profile_id == 0) {
-        score += 200;
+    if (prefer_main10) {
+        if (e->h265_profile_id == 2) {
+            score += 500;
+        } else if (e->h265_profile_id == 1) {
+            score += 200;
+        } else if (e->h265_profile_id == 0) {
+            score += 100;
+        }
+    } else {
+        if (e->h265_profile_id == 1) {
+            score += 500;
+        } else if (e->h265_profile_id == 0) {
+            score += 200;
+        }
     }
-    /* Prefer higher HEVC level (max-recv-level-id overrides level-id per RFC 7798 §7.2.2) */
     int level = e->h265_max_recv_level_id > 0 ? e->h265_max_recv_level_id : e->h265_level_id;
     if (level > 0) {
         score += level;
@@ -114,6 +123,42 @@ static int parse_positive_u8(const char *s, size_t len)
     return (int)val;
 }
 
+static int parse_bounded_int(const char *s, size_t len, long min_val, long max_val, int *out_val)
+{
+    while (len > 0 && (*s == ' ' || *s == '\t')) {
+        s++;
+        len--;
+    }
+    while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t')) {
+        len--;
+    }
+    if (len == 0 || len >= 32u || s[0] < '0' || s[0] > '9') {
+        return 0;
+    }
+    char tmp[32];
+    memcpy(tmp, s, len);
+    tmp[len] = '\0';
+    errno = 0;
+    char *endptr = NULL;
+    long val = strtol(tmp, &endptr, 10);
+    if (errno != 0 || endptr != tmp + len || val < min_val || val > max_val) {
+        return 0;
+    }
+    *out_val = (int)val;
+    return 1;
+}
+
+static int sdp_line_has_control_char(const char *s, size_t len)
+{
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if ((c < 0x20u && c != '\t') || c == 0x7Fu) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void parse_fmtp_params(const char *params, sdp_pt_entry_t *entry)
 {
     copy_str(entry->raw_fmtp, sizeof(entry->raw_fmtp), params, strlen(params));
@@ -129,7 +174,10 @@ static void parse_fmtp_params(const char *params, sdp_pt_entry_t *entry)
         const char *semi = strchr(p, ';');
         size_t tok_len = semi ? (size_t)(semi - p) : strlen(p);
         if (tok_len > 19 && strncasecmp(p, "packetization-mode=", 19) == 0) {
-            entry->packetization_mode = atoi(p + 19);
+            int pm = 0;
+            if (parse_bounded_int(p + 19, tok_len - 19, 0, 2, &pm)) {
+                entry->packetization_mode = pm;
+            }
         } else if (tok_len > 17 && strncasecmp(p, "profile-level-id=", 17) == 0) {
             size_t val_len = tok_len - 17;
             while (val_len > 0 && isspace((unsigned char)p[17 + val_len - 1])) {
@@ -140,12 +188,15 @@ static void parse_fmtp_params(const char *params, sdp_pt_entry_t *entry)
                 entry->profile_level_id[i] = (char)tolower((unsigned char)entry->profile_level_id[i]);
             }
         } else if (tok_len > 4 && strncasecmp(p, "apt=", 4) == 0) {
-            int apt = atoi(p + 4);
-            if (apt >= 0 && apt <= 127) {
+            int apt = -1;
+            if (parse_bounded_int(p + 4, tok_len - 4, 0, 127, &apt)) {
                 entry->rtx_apt = apt;
             }
         } else if (tok_len > 11 && strncasecmp(p, "profile-id=", 11) == 0) {
-            entry->h265_profile_id = atoi(p + 11);
+            int pid = 0;
+            if (parse_bounded_int(p + 11, tok_len - 11, 0, 31, &pid)) {
+                entry->h265_profile_id = pid;
+            }
         } else if (tok_len > 9 && strncasecmp(p, "level-id=", 9) == 0) {
             int lvl = parse_positive_u8(p + 9, tok_len - 9);
             if (lvl > 0) {
@@ -285,7 +336,13 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
     while (*p) {
         const char *eol = strchr(p, '\n');
         size_t len = eol ? (size_t)(eol - p) : strlen(p);
-        while (len > 0 && (p[len - 1] == '\r' || p[len - 1] == ' ' || p[len - 1] == '\t')) {
+        if (eol && len > 0 && p[len - 1] == '\r') {
+            len--;
+        }
+        if (sdp_line_has_control_char(p, len)) {
+            return -2;
+        }
+        while (len > 0 && (p[len - 1] == ' ' || p[len - 1] == '\t')) {
             len--;
         }
 
@@ -388,7 +445,10 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
     while (*p) {
         const char *eol = strchr(p, '\n');
         size_t len = eol ? (size_t)(eol - p) : strlen(p);
-        while (len > 0 && (p[len - 1] == '\r' || p[len - 1] == ' ' || p[len - 1] == '\t')) {
+        if (eol && len > 0 && p[len - 1] == '\r') {
+            len--;
+        }
+        while (len > 0 && (p[len - 1] == ' ' || p[len - 1] == '\t')) {
             len--;
         }
 
@@ -549,6 +609,17 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
         return -2;
     }
 
+    int prefer_main10 = 0;
+    int want_h265 = 0;
+    if (preferred_codec) {
+        if (str_eq_ci(preferred_codec, "H265-MAIN10") || str_eq_ci(preferred_codec, "HEVC-MAIN10")) {
+            prefer_main10 = 1;
+            want_h265 = 1;
+        } else if (str_eq_ci(preferred_codec, "H265") || str_eq_ci(preferred_codec, "HEVC")) {
+            want_h265 = 1;
+        }
+    }
+
     /* Find best H.264 (packetization-mode=1) and best H.265 candidates */
     int best_h264_pt = -1;
     int best_h264_score = -1;
@@ -564,18 +635,12 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
             }
         }
         if (pt_table[pt].is_h265) {
-            int s = score_h265_entry(&pt_table[pt]);
+            int s = score_h265_entry(&pt_table[pt], prefer_main10);
             if (best_h265_pt < 0 || s > best_h265_score) {
                 best_h265_score = s;
                 best_h265_pt = pt;
             }
         }
-    }
-
-    int want_h265 = 0;
-    if (preferred_codec &&
-        (str_eq_ci(preferred_codec, "H265") || str_eq_ci(preferred_codec, "HEVC"))) {
-        want_h265 = 1;
     }
 
     int chosen_pt = -1;
@@ -609,6 +674,8 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
         } else {
             copy_str(out->h264_profile_level_id, sizeof(out->h264_profile_level_id), "42e01f", 6);
         }
+    } else if (out->video_codec == TAILRTC_CODEC_H265) {
+        out->h265_profile_id = sel->h265_profile_id;
     }
 
     /* Find matching RTX payload type (apt == chosen_pt) */
@@ -635,9 +702,12 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
                 /* Check if stereo=1 or sprop-stereo=1 was offered */
                 const char *fp = out->audio_fmtp;
                 while (*fp) {
-                    while (*fp == ' ' || *fp == ';') fp++;
+                    while (*fp == ' ' || *fp == '\t' || *fp == ';') fp++;
                     const char *semi = strchr(fp, ';');
                     size_t tlen = semi ? (size_t)(semi - fp) : strlen(fp);
+                    while (tlen > 0 && (fp[tlen - 1] == ' ' || fp[tlen - 1] == '\t')) {
+                        tlen--;
+                    }
                     if ((tlen == 8u && strncasecmp(fp, "stereo=1", 8) == 0) ||
                         (tlen == 14u && strncasecmp(fp, "sprop-stereo=1", 14) == 0)) {
                         out->audio_stereo = 1;

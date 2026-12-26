@@ -9,6 +9,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) CGDirectDisplayID displayID;
 - (BOOL)setWidth:(NSUInteger)width height:(NSUInteger)height highDensity:(BOOL)highDensity
     NS_SWIFT_NAME(configure(width:height:hiDPI:));
+- (BOOL)setWidth:(NSUInteger)width height:(NSUInteger)height highDensity:(BOOL)highDensity refreshRate:(CGFloat)refreshRate
+    NS_SWIFT_NAME(configure(width:height:hiDPI:refreshRate:));
 @end
 
 NS_ASSUME_NONNULL_END

@@ -307,6 +307,46 @@ inline std::wstring tempDirectory() {
     return stripTrailingSeparators(big);
 }
 
+inline bool isValidUncPath(std::wstring_view p) {
+    if (p.size() < 5 || p[0] != L'\\' || p[1] != L'\\') return false;
+    if (p.find(L'/') != std::wstring_view::npos) return false;
+    const size_t serverEnd = p.find(L'\\', 2);
+    if (serverEnd == std::wstring_view::npos) return false;
+    const std::wstring_view server = p.substr(2, serverEnd - 2);
+    if (server.empty() || server == L"." || server == L".." || server == L"?") return false;
+    const size_t shareStart = serverEnd + 1;
+    if (shareStart >= p.size()) return false;
+    const size_t shareEnd = p.find(L'\\', shareStart);
+    const std::wstring_view share =
+        shareEnd == std::wstring_view::npos ? p.substr(shareStart) : p.substr(shareStart, shareEnd - shareStart);
+    if (share.empty() || share == L"." || share == L"..") return false;
+    return true;
+}
+
+inline std::wstring stripExtendedPathPrefix(std::wstring_view p) {
+    if (p.empty()) return {};
+    if (p.starts_with(L"\\\\?\\")) {
+        if (p.size() == 4) return {};
+        auto asciiUpper = [](wchar_t c) -> wchar_t {
+            return (c >= L'a' && c <= L'z') ? static_cast<wchar_t>(c - (L'a' - L'A')) : c;
+        };
+        if (p.size() >= 7 && asciiUpper(p[4]) == L'U' && asciiUpper(p[5]) == L'N' && asciiUpper(p[6]) == L'C') {
+            if (p.size() == 7) return {};
+            if (p[7] == L'\\') {
+                std::wstring unc = L"\\\\";
+                unc.append(p.substr(8));
+                if (!isValidUncPath(unc)) return {};
+                return stripTrailingSeparators(unc);
+            }
+        }
+        if (p.size() >= 7 && isDriveLetter(p[4]) && p[5] == L':' && p[6] == L'\\') {
+            return stripTrailingSeparators(p.substr(4));
+        }
+        return stripTrailingSeparators(p);
+    }
+    return stripTrailingSeparators(p);
+}
+
 inline std::wstring canonicalPath(const std::wstring& p) {
     if (p.empty()) return {};
     HANDLE h = CreateFileW(p.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
@@ -325,13 +365,8 @@ inline std::wstring canonicalPath(const std::wstring& p) {
         else result.clear();
     }
     CloseHandle(h);
-    if (result.starts_with(L"\\\\?\\UNC\\")) {
-        result = L"\\\\" + result.substr(8);
-    } else if (result.starts_with(L"\\\\?\\") && result.size() >= 6 &&
-               isDriveLetter(result[4]) && result[5] == L':') {
-        result.erase(0, 4);
-    }
-    return stripTrailingSeparators(result);
+    if (result.empty()) return {};
+    return stripExtendedPathPrefix(result);
 }
 
 inline std::wstring weaklyCanonical(const std::wstring& p) {
@@ -428,7 +463,8 @@ inline bool forEachDirEntry(const std::wstring& dir, Fn&& fn) {
 }
 
 template <class Fn>
-inline bool forEachRecursive(const std::wstring& root, Fn&& fn) {
+inline bool forEachRecursive(const std::wstring& root, Fn&& fn, DWORD* winErrOut = nullptr) {
+    if (winErrOut) *winErrOut = 0;
     struct Frame {
         std::wstring dir;
         std::wstring relPrefix;
@@ -445,6 +481,7 @@ inline bool forEachRecursive(const std::wstring& root, Fn&& fn) {
         if (h == INVALID_HANDLE_VALUE) {
             const DWORD err = GetLastError();
             if (err == ERROR_FILE_NOT_FOUND || err == ERROR_NO_MORE_FILES) continue;
+            if (winErrOut) *winErrOut = err;
             return false;
         }
         do {
@@ -469,7 +506,10 @@ inline bool forEachRecursive(const std::wstring& root, Fn&& fn) {
         } while (FindNextFileW(h, &fd));
         const DWORD nextErr = keepGoing ? GetLastError() : ERROR_NO_MORE_FILES;
         FindClose(h);
-        if (keepGoing && nextErr != ERROR_NO_MORE_FILES) return false;
+        if (keepGoing && nextErr != ERROR_NO_MORE_FILES) {
+            if (winErrOut) *winErrOut = nextErr;
+            return false;
+        }
     }
     return true;
 }

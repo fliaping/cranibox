@@ -47,9 +47,13 @@
     return _display.displayID;
 }
 - (BOOL)setWidth:(NSUInteger)width height:(NSUInteger)height highDensity:(BOOL)highDensity {
+    return [self setWidth:width height:height highDensity:highDensity refreshRate:60.0];
+}
+- (BOOL)setWidth:(NSUInteger)width height:(NSUInteger)height highDensity:(BOOL)highDensity refreshRate:(CGFloat)refreshRate {
+    CGFloat rate = refreshRate > 0 ? refreshRate : 60.0;
     CGVirtualDisplaySettings *settings = [CGVirtualDisplaySettings new];
     settings.hiDPI = highDensity;
-    settings.modes = @[[[CGVirtualDisplayMode alloc] initWithWidth:width height:height refreshRate:60.0]];
+    settings.modes = @[[[CGVirtualDisplayMode alloc] initWithWidth:width height:height refreshRate:rate]];
     return [_display applySettings:settings];
 }
 @end

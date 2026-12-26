@@ -43,23 +43,32 @@ static uint8_t compute_hevc_level_idc(uint32_t w, uint32_t h, uint32_t fps) {
     return 123; /* Level 4.1 */
 }
 
+static uint32_t vaapi_surface_align(const tr_vaapi_ctx_t *enc) {
+    uint32_t align = 16U;
+    if (enc->codec == TR_CODEC_HEVC && enc->hevc_geom.min_cb_size > align) {
+        align = enc->hevc_geom.min_cb_size;
+    }
+    return align;
+}
+
 static void compute_encode_dims(uint32_t src_w, uint32_t src_h,
                                 uint32_t max_w, uint32_t max_h,
-                                bool is_hevc,
+                                bool is_hevc, uint32_t align,
                                 uint32_t *out_w, uint32_t *out_h) {
     if (is_hevc) {
         if (max_w == 0U || max_w > 3840U) max_w = 3840U;
         if (max_h == 0U || max_h > 2160U) max_h = 2160U;
     }
 
+    uint32_t mask = (align >= 16U ? align : 16U) - 1U;
     uint32_t ew = (src_w > 1U) ? (src_w & ~1U) : 2U;
     uint32_t eh = (src_h > 1U) ? (src_h & ~1U) : 2U;
 
-    uint32_t lim_w = (max_w >= 64U) ? (max_w & ~15U) : 0U;
-    uint32_t lim_h = (max_h >= 64U) ? (max_h & ~15U) : 0U;
+    uint32_t lim_w = (max_w >= 64U) ? (max_w & ~mask) : 0U;
+    uint32_t lim_h = (max_h >= 64U) ? (max_h & ~mask) : 0U;
 
-    uint32_t aw = (ew + 15U) & ~15U;
-    uint32_t ah = (eh + 15U) & ~15U;
+    uint32_t aw = (ew + mask) & ~mask;
+    uint32_t ah = (eh + mask) & ~mask;
 
     if ((lim_w > 0U && aw > lim_w) || (lim_h > 0U && ah > lim_h)) {
         double sx = (lim_w > 0U && aw > lim_w) ? ((double)lim_w / (double)src_w) : 1.0;
@@ -69,8 +78,8 @@ static void compute_encode_dims(uint32_t src_w, uint32_t src_h,
         eh = (uint32_t)((double)src_h * s) & ~1U;
         if (ew < 16U) ew = 16U;
         if (eh < 16U) eh = 16U;
-        if (lim_w > 0U && ((ew + 15U) & ~15U) > lim_w) ew = lim_w;
-        if (lim_h > 0U && ((eh + 15U) & ~15U) > lim_h) eh = lim_h;
+        if (lim_w > 0U && ((ew + mask) & ~mask) > lim_w) ew = lim_w;
+        if (lim_h > 0U && ((eh + mask) & ~mask) > lim_h) eh = lim_h;
     }
 
     *out_w = ew;
@@ -81,6 +90,7 @@ static void vaapi_free_encode_resources(tr_vaapi_ctx_t *enc) {
     if (!enc->dpy) {
         return;
     }
+    tr_vaapi_shm_vpp_clear(enc);
     if (enc->has_upload_image) {
         enc->libs.vaDestroyImage(enc->dpy, enc->upload_image.image_id);
         enc->has_upload_image = false;
@@ -122,8 +132,9 @@ static void vaapi_free_encode_resources(tr_vaapi_ctx_t *enc) {
 }
 
 static bool vaapi_alloc_encode_resources(tr_vaapi_ctx_t *enc) {
-    enc->aligned_w = (enc->enc_w + 15U) & ~15U;
-    enc->aligned_h = (enc->enc_h + 15U) & ~15U;
+    uint32_t mask = vaapi_surface_align(enc) - 1U;
+    enc->aligned_w = (enc->enc_w + mask) & ~mask;
+    enc->aligned_h = (enc->enc_h + mask) & ~mask;
     enc->level_idc = (enc->codec == TR_CODEC_HEVC)
         ? compute_hevc_level_idc(enc->enc_w, enc->enc_h, enc->fps)
         : compute_h264_level_idc(enc->enc_w, enc->enc_h, enc->fps);
@@ -133,14 +144,14 @@ static bool vaapi_alloc_encode_resources(tr_vaapi_ctx_t *enc) {
     surf_attrib.type          = VASurfaceAttribPixelFormat;
     surf_attrib.flags         = VA_SURFACE_ATTRIB_SETTABLE;
     surf_attrib.value.type    = VAGenericValueTypeInteger;
-    surf_attrib.value.value.i = (int32_t)VA_FOURCC_NV12;
+    surf_attrib.value.value.i = (int32_t)(enc->hdr ? VA_FOURCC_P010 : VA_FOURCC_NV12);
 
     VASurfaceID surfs[3] = { VA_INVALID_SURFACE, VA_INVALID_SURFACE, VA_INVALID_SURFACE };
-    VAStatus st = enc->libs.vaCreateSurfaces(enc->dpy, VA_RT_FORMAT_YUV420,
+    VAStatus st = enc->libs.vaCreateSurfaces(enc->dpy, enc->hdr ? VA_RT_FORMAT_YUV420_10 : VA_RT_FORMAT_YUV420,
                                              enc->aligned_w, enc->aligned_h,
                                              surfs, 3, &surf_attrib, 1);
     if (st != VA_STATUS_SUCCESS) {
-        st = enc->libs.vaCreateSurfaces(enc->dpy, VA_RT_FORMAT_YUV420,
+        st = enc->libs.vaCreateSurfaces(enc->dpy, enc->hdr ? VA_RT_FORMAT_YUV420_10 : VA_RT_FORMAT_YUV420,
                                         enc->aligned_w, enc->aligned_h,
                                         surfs, 3, NULL, 0);
         if (st != VA_STATUS_SUCCESS) {
@@ -164,6 +175,12 @@ static bool vaapi_alloc_encode_resources(tr_vaapi_ctx_t *enc) {
     unsigned int coded_size = enc->aligned_w * enc->aligned_h * 3U / 2U;
     if (coded_size < 1024U * 1024U) {
         coded_size = 1024U * 1024U;
+    }
+    if (enc->hdr && enc->pkt_cap < coded_size) {
+        uint8_t *buf = realloc(enc->pkt_buf, coded_size);
+        if (!buf) { vaapi_free_encode_resources(enc); return false; }
+        enc->pkt_buf = buf;
+        enc->pkt_cap = coded_size;
     }
     st = enc->libs.vaCreateBuffer(enc->dpy, enc->enc_ctx_id, VAEncCodedBufferType,
                                   coded_size, 1, NULL, &enc->coded_buf);
@@ -198,7 +215,8 @@ static bool vaapi_try_downscale_locked(tr_vaapi_ctx_t *enc) {
     uint32_t fb_h = (enc->max_pic_h > 0U && enc->max_pic_h < target_h) ? enc->max_pic_h : target_h;
     uint32_t new_w = 0, new_h = 0;
     compute_encode_dims(enc->width, enc->height, fb_w, fb_h,
-                        enc->codec == TR_CODEC_HEVC, &new_w, &new_h);
+                        enc->codec == TR_CODEC_HEVC, vaapi_surface_align(enc),
+                        &new_w, &new_h);
     if (new_w == enc->enc_w && new_h == enc->enc_h) {
         return false;
     }
@@ -250,7 +268,7 @@ void tr_vaapi_destroy(void *ctx_ptr) {
 }
 
 void *tr_vaapi_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *userdata) {
-    if (!cfg || !on_pkt || cfg->width == 0 || cfg->height == 0) {
+    if (!cfg || !on_pkt || cfg->width == 0 || cfg->height == 0 || (cfg->hdr && cfg->codec != TR_CODEC_HEVC)) {
         return NULL;
     }
 
@@ -266,6 +284,7 @@ void *tr_vaapi_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
     enc->vpp_cfg_id        = VA_INVALID_ID;
     enc->vpp_ctx_id        = VA_INVALID_ID;
     enc->input_surface     = VA_INVALID_SURFACE;
+    enc->shm_rgb_surface   = VA_INVALID_SURFACE;
     enc->recon_surfaces[0] = VA_INVALID_SURFACE;
     enc->recon_surfaces[1] = VA_INVALID_SURFACE;
     enc->coded_buf         = VA_INVALID_ID;
@@ -275,6 +294,7 @@ void *tr_vaapi_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
     }
 
     enc->codec            = cfg->codec;
+    enc->hdr              = cfg->hdr;
     enc->width            = cfg->width;
     enc->height           = cfg->height;
     enc->fps              = cfg->fps > 0 ? cfg->fps : 60U;
@@ -291,7 +311,8 @@ void *tr_vaapi_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
         return NULL;
     }
 
-    if (!tr_vaapi_open_display(&enc->libs, enc->codec, enc->h264_profile_idc,
+    if (!tr_vaapi_open_display(&enc->libs, enc->codec, enc->h264_profile_idc, enc->hdr,
+                               cfg->preferred_render_idx,
                                &enc->drm_fd, &enc->dpy,
                                &enc->va_profile, &enc->va_entrypoint,
                                &enc->rc_mode, &enc->packed_hdr_caps)) {
@@ -316,16 +337,39 @@ void *tr_vaapi_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
         }
     }
 
+    const char *vendor = enc->libs.vaQueryVendorString
+        ? enc->libs.vaQueryVendorString(enc->dpy)
+        : NULL;
+    enc->is_intel_ihd = (vendor && strstr(vendor, "iHD") != NULL);
+
+    if (enc->codec == TR_CODEC_HEVC) {
+        VAConfigAttrib hevc_attribs[2];
+        hevc_attribs[0].type  = VAConfigAttribEncHEVCBlockSizes;
+        hevc_attribs[0].value = VA_ATTRIB_NOT_SUPPORTED;
+        hevc_attribs[1].type  = VAConfigAttribEncHEVCFeatures;
+        hevc_attribs[1].value = VA_ATTRIB_NOT_SUPPORTED;
+        uint32_t bs_val   = VA_ATTRIB_NOT_SUPPORTED;
+        uint32_t feat_val = VA_ATTRIB_NOT_SUPPORTED;
+        if (enc->libs.vaGetConfigAttributes(enc->dpy, enc->va_profile, enc->va_entrypoint,
+                                            hevc_attribs, 2) == VA_STATUS_SUCCESS) {
+            bs_val   = hevc_attribs[0].value;
+            feat_val = hevc_attribs[1].value;
+        }
+        tr_vaapi_hevc_select_geom(bs_val, enc->va_entrypoint, vendor, &enc->hevc_geom);
+        enc->hevc_amp_enabled = tr_vaapi_hevc_select_amp(feat_val);
+    }
+
     enc->max_pic_w = max_pic_w;
     enc->max_pic_h = max_pic_h;
     compute_encode_dims(cfg->width, cfg->height, max_pic_w, max_pic_h,
-                        enc->codec == TR_CODEC_HEVC, &enc->enc_w, &enc->enc_h);
+                        enc->codec == TR_CODEC_HEVC, vaapi_surface_align(enc),
+                        &enc->enc_w, &enc->enc_h);
 
     /* Create encode VAConfig */
     VAConfigAttrib cfg_attribs[3];
     int nattribs = 0;
     cfg_attribs[nattribs].type  = VAConfigAttribRTFormat;
-    cfg_attribs[nattribs].value = VA_RT_FORMAT_YUV420;
+    cfg_attribs[nattribs].value = enc->hdr ? VA_RT_FORMAT_YUV420_10 : VA_RT_FORMAT_YUV420;
     nattribs++;
 
     cfg_attribs[nattribs].type  = VAConfigAttribRateControl;
@@ -341,6 +385,10 @@ void *tr_vaapi_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
         nattribs++;
     }
     enc->packed_hdr_caps = want_packed;
+    if (enc->hdr && !(want_packed & VA_ENC_PACKED_HEADER_SEQUENCE)) {
+        tr_vaapi_destroy(enc);
+        return NULL;
+    }
 
     VAStatus st = enc->libs.vaCreateConfig(enc->dpy, enc->va_profile, enc->va_entrypoint,
                                            cfg_attribs, nattribs, &enc->enc_cfg_id);
@@ -380,6 +428,7 @@ int tr_vaapi_encode(void *ctx_ptr, const tr_frame_t *frame, bool force_idr) {
         return -1;
     }
 
+    if (enc->hdr != frame->hdr) return -1;
     pthread_mutex_lock(&enc->lock);
 
     double t0 = mono_ms();
@@ -486,6 +535,7 @@ retry_encode:
             total += (size_t)s->size;
         }
         if (total > 0) {
+            if (enc->hdr && total > enc->pkt_cap) goto done;
             if (total > enc->pkt_cap) {
                 uint8_t *nb = (uint8_t *)realloc(enc->pkt_buf, total);
                 if (!nb) {

@@ -90,18 +90,24 @@ static const mbedtls_ssl_srtp_profile k_srtp_profiles[] = {
     MBEDTLS_TLS_SRTP_UNSET
 };
 
-static void format_sha256_fp(const uint8_t *der, size_t der_len, char out[96])
+static int format_sha256_fp(const uint8_t *der, size_t der_len, char out[96])
 {
-    uint8_t digest[32];
-    mbedtls_sha256(der, der_len, digest, 0);
+    uint8_t digest[32] = {0};
+    out[0] = '\0';
+    if (!der || der_len == 0u || mbedtls_sha256(der, der_len, digest, 0) != 0) {
+        return -1;
+    }
     size_t pos = 0;
     for (int i = 0; i < 32; i++) {
         int n = snprintf(out + pos, 96u - pos, i == 0 ? "%02X" : ":%02X", digest[i]);
-        if (n > 0) {
-            pos += (size_t)n;
+        if (n < 0 || (size_t)n >= 96u - pos) {
+            out[0] = '\0';
+            return -1;
         }
+        pos += (size_t)n;
     }
     out[pos] = '\0';
+    return 0;
 }
 
 static void dtls_export_keys_cb(void *p_expkey,
@@ -346,7 +352,9 @@ static int dtls_generate_self_signed_cert(tailrtc_dtls_t *dtls)
         return -1;
     }
 
-    format_sha256_fp(dtls->cert.raw.p, dtls->cert.raw.len, dtls->local_fp);
+    if (format_sha256_fp(dtls->cert.raw.p, dtls->cert.raw.len, dtls->local_fp) != 0) {
+        return -1;
+    }
     return 0;
 }
 
@@ -504,8 +512,8 @@ static int dtls_step_handshake(tailrtc_dtls_t *dtls, tailrtc_srtp_keys_t *out_ke
         return -3;
     }
     char actual_fp[96];
-    format_sha256_fp(peer_cert->raw.p, peer_cert->raw.len, actual_fp);
-    if (dtls->expected_remote_fp[0] == '\0' ||
+    if (format_sha256_fp(peer_cert->raw.p, peer_cert->raw.len, actual_fp) != 0 ||
+        dtls->expected_remote_fp[0] == '\0' ||
         strcmp(actual_fp, dtls->expected_remote_fp) != 0) {
         dtls->failed = 1;
         mbedtls_platform_zeroize(dtls->master_secret, sizeof(dtls->master_secret));

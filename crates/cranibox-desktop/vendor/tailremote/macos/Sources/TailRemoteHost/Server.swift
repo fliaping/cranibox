@@ -72,11 +72,11 @@ struct HostResponse: Sendable {
     }
 
     @inline(never)
-    static func error(_ message: String, status: Int, code: String? = nil, authRequired: Bool = false) -> Self {
+    static func error(_ message: String, status: Int, code: String? = nil, authRequired: Bool = false, extraHeaders: [String: String] = [:]) -> Self {
         var fields: [String: Any] = ["error": message]
         if let code { fields["code"] = code }
         if authRequired { fields["authRequired"] = true }
-        return Self(status: status, type: "application/json", body: (try? JSONSerialization.data(withJSONObject: fields)) ?? Data())
+        return Self(status: status, type: "application/json", body: (try? JSONSerialization.data(withJSONObject: fields)) ?? Data(), extraHeaders: extraHeaders)
     }
 }
 
@@ -84,25 +84,30 @@ actor HostHTTPServer {
     typealias Handler = @Sendable (HostRequest) async throws -> HostResponse
     typealias UploadCreator = @Sendable (String, String, String?, String?, Bool, String?) async throws -> (url: URL, handle: FileHandle?, relativePath: String, releaseLease: (@Sendable () -> Void)?)
     typealias DownloadLookup = @Sendable (String) async -> (url: URL, name: String)?
-
-    private static let directCookieName = "tr_direct"
-    private static let authWindowSeconds: TimeInterval = 60
-    private static let authMaxFailures = 5
+    typealias TailscaleProxyVerifier = @Sendable (_ clientIP: String, _ clientPort: UInt16, _ serverPort: UInt16) -> Bool
 
     private let listener: TailHTTPServer
     private let pacer: HTTPTransferPacer
     private var directListener: TailHTTPServer?
     private var directTask: Task<Void, Never>?
-    private var directConfig = DirectNetworkConfig()
+    private let directAdvertiser = DirectNetworkAdvertiser()
+    var directConfig = DirectNetworkConfig()
+    private var directBoundPort: UInt16 = 0
     private var directGeneration: UInt64 = 0
-    private var authFailures: [String: [Date]] = [:]
+    var authFailures: [String: [Date]] = [:]
 
     private let webRoot: URL
     private let handler: Handler
     private let createUpload: UploadCreator
     private let downloadLookup: DownloadLookup
     private let appleTouchIconProvider: (@Sendable () -> Data?)?
+    private let tailscaleProxyVerifier: TailscaleProxyVerifier
+    nonisolated let localKey: String
+    private let localKeyURL: URL?
+    private var persistedLocalKey = false
+    private var stopped = false
     private var remoteOrigin: String?
+    private var remoteAvailable = false
 
     /// Thread-safe lazily-cached 180×180 PNG rendered once from `TailRemote.icns` in the app bundle.
     static let cachedAppleTouchIconPNG: Data? = {
@@ -148,7 +153,12 @@ actor HostHTTPServer {
         createUpload: @escaping UploadCreator,
         downloadLookup: @escaping DownloadLookup,
         appleTouchIconProvider: (@Sendable () -> Data?)? = nil,
-        pacer: HTTPTransferPacer = .shared
+        pacer: HTTPTransferPacer = .shared,
+        tailscaleProxyVerifier: @escaping TailscaleProxyVerifier = {
+            TailscaleProxyPeer.isTrustedLoopbackProxy(clientIP: $0, clientPort: $1, serverPort: $2)
+        },
+        localKey: String = LocalKeyStore.generateKey(),
+        localKeyURL: URL? = nil
     ) {
         self.pacer = pacer
         self.listener = TailHTTPServer(host: "127.0.0.1", port: port, pacer: pacer)
@@ -157,9 +167,28 @@ actor HostHTTPServer {
         self.createUpload = createUpload
         self.downloadLookup = downloadLookup
         self.appleTouchIconProvider = appleTouchIconProvider
+        self.tailscaleProxyVerifier = tailscaleProxyVerifier
+        self.localKey = localKey
+        self.localKeyURL = localKeyURL
     }
 
-    func setRemoteURL(_ url: URL?) { remoteOrigin = url?.absoluteString }
+    func setRemoteURL(_ url: URL?) {
+        remoteOrigin = url?.absoluteString
+        remoteAvailable = url != nil
+        syncAdvertiser()
+    }
+
+    func markRemoteUnavailable() {
+        remoteAvailable = false
+        syncAdvertiser()
+    }
+
+    private func syncAdvertiser() {
+        directAdvertiser.sync(
+            remoteURL: remoteAvailable ? remoteOrigin : nil,
+            directPort: directConfig.enabled ? directBoundPort : nil
+        )
+    }
     func waitUntilListening() async throws { try await listener.waitUntilListening() }
 
     var listeningPort: UInt16? {
@@ -169,14 +198,37 @@ actor HostHTTPServer {
     }
 
     func stop() async {
+        stopped = true
         directGeneration &+= 1
         directConfig.enabled = false
+        remoteOrigin = nil
+        remoteAvailable = false
         await stopDirect()
         await listener.stop()
+        if persistedLocalKey, let localKeyURL {
+            LocalKeyStore.remove(at: localKeyURL, matching: localKey)
+            persistedLocalKey = false
+        }
     }
 
     func run() async throws {
-        try await listener.run { request in await self.httpResponse(to: request) }
+        defer {
+            if persistedLocalKey, let localKeyURL {
+                LocalKeyStore.remove(at: localKeyURL, matching: localKey)
+                persistedLocalKey = false
+            }
+        }
+        try await listener.run(onListening: { try await self.persistLocalKey() }) {
+            request in await self.httpResponse(to: request)
+        }
+    }
+
+    private func persistLocalKey() throws {
+        guard !stopped else { throw CancellationError() }
+        if let localKeyURL {
+            try LocalKeyStore.write(localKey, to: localKeyURL)
+            persistedLocalKey = true
+        }
     }
 
     func configureDirect(_ config: DirectNetworkConfig) async throws {
@@ -185,7 +237,7 @@ actor HostHTTPServer {
 
         if !config.enabled {
             directConfig = config
-            authFailures.removeAll()
+            clearAllAuthFailures()
             await stopDirect()
             return
         }
@@ -201,7 +253,10 @@ actor HostHTTPServer {
         let needsRestart = !listenerAlive || directConfig.port != config.port
         guard needsRestart else {
             directConfig = config
-            authFailures.removeAll()
+            clearAllAuthFailures()
+            directBoundPort = await directListener?.listeningPort ?? config.port
+            guard gen == directGeneration else { return }
+            syncAdvertiser()
             return
         }
 
@@ -222,6 +277,7 @@ actor HostHTTPServer {
             throw error
         }
 
+        let boundPort = await newServer.listeningPort ?? config.port
         guard gen == directGeneration else {
             await newServer.stop()
             newTask.cancel()
@@ -233,7 +289,9 @@ actor HostHTTPServer {
         directListener = newServer
         directTask = newTask
         directConfig = config
-        authFailures.removeAll()
+        directBoundPort = boundPort
+        clearAllAuthFailures()
+        syncAdvertiser()
 
         if let oldServer {
             await oldServer.stop()
@@ -242,6 +300,8 @@ actor HostHTTPServer {
     }
 
     private func stopDirect() async {
+        directBoundPort = 0
+        syncAdvertiser()
         let server = directListener
         let task = directTask
         directListener = nil
@@ -261,11 +321,27 @@ actor HostHTTPServer {
               let host = headers["host"] else {
             return .error("Private connection required.", status: 403)
         }
-        let localAuthority = await listeningPort.map { "127.0.0.1:\($0)" }
+        let boundPort = await listeningPort
+        let localAuthority = boundPort.map { "127.0.0.1:\($0)" }
         let local = (host == localAuthority || host == "localhost" || host.hasPrefix("localhost:") || host.hasPrefix("127.0.0.1:")) && headers["x-forwarded-for"] == nil
         let origin = (local ? "http://" : "https://") + host
-        guard local || (origin == remoteOrigin && headers["x-forwarded-for"] != nil) else {
+        let isVerifiedRemote = !local
+            && origin == remoteOrigin
+            && headers["x-forwarded-for"] != nil
+            && boundPort.map { tailscaleProxyVerifier(request.clientIP, request.clientPort, $0) } == true
+        guard local || isVerifiedRemote else {
             return .error("Unknown host.", status: 403)
+        }
+        if !local && !remoteAvailable {
+            if request.path.hasPrefix("/api/") && request.method != "GET",
+               !originMatches(headers["origin"], expected: origin) {
+                return .error("Open this action from TailRemote.", status: 403)
+            }
+            return .error(
+                TSAccess.AccessError.reconnecting.errorDescription ?? "Tailscale is reconnecting...",
+                status: 503,
+                extraHeaders: ["Retry-After": "5"]
+            )
         }
 
         let clientIP = headers["x-forwarded-for"]?.split(separator: ",").last?
@@ -273,154 +349,7 @@ actor HostHTTPServer {
         return await response(to: request, local: local, direct: false, origin: origin, clientIP: clientIP, hostHeader: host)
     }
 
-    // MARK: - Direct Network (LAN / VPN) Handler
-
-    private func httpResponseDirect(to request: HTTPRequest) async -> HostResponse {
-        guard directConfig.enabled, !directConfig.token.isEmpty else {
-            return .error("Direct Network is disabled.", status: 403)
-        }
-        let headers = request.headers
-        guard headers["tailscale-funnel-request"] == nil,
-              let host = headers["host"], !host.isEmpty else {
-            return .error("Direct connection required.", status: 403)
-        }
-
-        // Direct Network listener is plain HTTP exposed directly on LAN/VPN; never trust
-        // client-supplied X-Forwarded-Proto or X-Forwarded-For headers.
-        let origin = "http://" + host
-        let peerIP = request.clientIP
-
-        // One-click QR / link bootstrap: GET /?token=<secret> sets HttpOnly cookie and strips token from URL.
-        if request.method == "GET" && !request.path.hasPrefix("/api/"),
-           let queryToken = request.query["token"], !queryToken.isEmpty {
-            if isRateLimited(peerIP) {
-                return .error("Too many failed attempts. Try again in a minute.", status: 429, authRequired: true)
-            }
-            let matchedToken = directConfig.token
-            if DirectNetworkConfig.constantTimeEqual(queryToken, matchedToken) {
-                authFailures[peerIP] = nil
-                let base = await response(to: request, local: false, direct: true, origin: origin, clientIP: peerIP, hostHeader: host, inlineStatus: true)
-                return makeBootstrapResponse(base: base, path: request.path, token: matchedToken)
-            }
-            recordAuthFailure(peerIP)
-        }
-
-        // Handle POST /api/auth before checking cookie.
-        if request.path == "/api/auth" && request.method == "POST" {
-            guard originMatches(headers["origin"], expected: origin) else {
-                return .error("Open this action from TailRemote.", status: 403)
-            }
-            return await handleDirectAuth(request, peerIP: peerIP)
-        }
-
-        let authenticated = isDirectAuthenticated(request)
-        if request.path.hasPrefix("/api/"), !authenticated {
-            return .error("Authentication required.", status: 401, authRequired: true)
-        }
-
-        return await response(to: request, local: false, direct: true, origin: origin, clientIP: peerIP, hostHeader: host, inlineStatus: authenticated)
-    }
-
-    private func makeBootstrapResponse(base: HostResponse, path: String, token: String) -> HostResponse {
-        let cookie = makeDirectCookie(token: token)
-        if base.status == 200, base.headers["content-type"]?.lowercased().hasPrefix("text/html") == true {
-            var respHeaders = base.headers
-            respHeaders["cache-control"] = "no-store"
-            respHeaders["set-cookie"] = cookie
-            respHeaders["referrer-policy"] = "no-referrer"
-            return HostResponse(status: base.status, headers: respHeaders, body: base.body)
-        }
-        let rawPath = path.isEmpty ? "/" : path
-        let safePath = (rawPath.hasPrefix("/") && !rawPath.hasPrefix("//") && !rawPath.contains("\r") && !rawPath.contains("\n")) ? rawPath : "/"
-        let target = safePath.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? "/"
-        return HostResponse(
-            status: 302,
-            headers: [
-                "location": target,
-                "cache-control": "no-store",
-                "set-cookie": cookie,
-                "x-frame-options": "DENY",
-                "x-content-type-options": "nosniff"
-            ]
-        )
-    }
-
-    private func isRateLimited(_ peerIP: String) -> Bool {
-        let now = Date()
-        let recent = (authFailures[peerIP] ?? []).filter { now.timeIntervalSince($0) < Self.authWindowSeconds }
-        if recent.count >= Self.authMaxFailures {
-            authFailures[peerIP] = recent
-            return true
-        }
-        authFailures[peerIP] = recent.isEmpty ? nil : recent
-        return false
-    }
-
-    private func recordAuthFailure(_ peerIP: String) {
-        let now = Date()
-        var recent = (authFailures[peerIP] ?? []).filter { now.timeIntervalSince($0) < Self.authWindowSeconds }
-        recent.append(now)
-        authFailures[peerIP] = recent
-    }
-
-    private func handleDirectAuth(_ request: HTTPRequest, peerIP: String) async -> HostResponse {
-        if isRateLimited(peerIP) {
-            return .error("Too many failed attempts. Try again in a minute.", status: 429, authRequired: true)
-        }
-        let body: Data
-        do {
-            body = try await request.readBodyData(maxBytes: 4096)
-        } catch HTTPBodyError.payloadTooLarge {
-            return .error("Request body too large.", status: 413, authRequired: true)
-        } catch {
-            return .error("Enter the passcode to connect.", status: 400, authRequired: true)
-        }
-        return completeDirectAuth(body: body, peerIP: peerIP)
-    }
-
-    private func completeDirectAuth(body: Data, peerIP: String) -> HostResponse {
-        guard directConfig.enabled else {
-            return .error("Direct access has expired.", status: 401, authRequired: true)
-        }
-        guard let dict = try? JSONObject.decode(body), let token = dict["token"] as? String else {
-            return .error("Enter the passcode to connect.", status: 400, authRequired: true)
-        }
-        if isRateLimited(peerIP) {
-            return .error("Too many failed attempts. Try again in a minute.", status: 429, authRequired: true)
-        }
-        let candidate = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard DirectNetworkConfig.constantTimeEqual(candidate, directConfig.token) else {
-            recordAuthFailure(peerIP)
-            return .error("Incorrect passcode.", status: 401, authRequired: true)
-        }
-        authFailures[peerIP] = nil
-        do {
-            return try .json(["ok": true], status: 200, extraHeaders: [
-                "Set-Cookie": makeDirectCookie(token: directConfig.token)
-            ])
-        } catch {
-            return .error(error.localizedDescription, status: 500)
-        }
-    }
-
-    private func isDirectAuthenticated(_ request: HTTPRequest) -> Bool {
-        guard !directConfig.token.isEmpty,
-              let cookieHeader = request.headers["cookie"] else { return false }
-        for part in cookieHeader.split(separator: ";") {
-            let trimmed = part.trimmingCharacters(in: .whitespaces)
-            guard let eq = trimmed.firstIndex(of: "=") else { continue }
-            if trimmed[..<eq] == Self.directCookieName {
-                return DirectNetworkConfig.constantTimeEqual(String(trimmed[trimmed.index(after: eq)...]), directConfig.token)
-            }
-        }
-        return false
-    }
-
-    private func makeDirectCookie(token: String) -> String {
-        "\(Self.directCookieName)=\(token); HttpOnly; SameSite=Lax; Path=/"
-    }
-
-    private func originMatches(_ actual: String?, expected: String) -> Bool {
+    func originMatches(_ actual: String?, expected: String) -> Bool {
         guard let actual else { return false }
         return actual.lowercased() == expected.lowercased()
     }
@@ -521,6 +450,13 @@ actor HostHTTPServer {
         if path == "/" || path.hasPrefix("/display/") {
             return ("index.html", "text/html; charset=utf-8")
         }
+        if path.hasPrefix("/i18n/") {
+            let name = String(path.dropFirst("/i18n/".count))
+            guard !name.isEmpty, !name.contains("/"), !name.contains(".."), name.hasSuffix(".json") else {
+                return nil
+            }
+            return ("i18n/\(name)", "application/json; charset=utf-8")
+        }
         // The bundle ships flat, read-only web assets.
         let file = String(path.dropFirst())
         guard !file.contains("/") else { return nil }
@@ -557,7 +493,7 @@ actor HostHTTPServer {
         return inlined.data(using: .utf8)!
     }
 
-    private func response(to request: HTTPRequest, local: Bool, direct: Bool, origin: String, clientIP: String?, hostHeader: String?, inlineStatus: Bool = true) async -> HostResponse {
+    func response(to request: HTTPRequest, local: Bool, direct: Bool, origin: String, clientIP: String?, hostHeader: String?, inlineStatus: Bool = true) async -> HostResponse {
         if request.path == "/api/files/upload" && request.method == "POST" {
             guard originMatches(request.headers["origin"], expected: origin) else {
                 return .error("Open this action from TailRemote.", status: 403)

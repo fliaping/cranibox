@@ -19,37 +19,10 @@
 #define STUN_ATTR_FINGERPRINT              0x8028u
 #define STUN_ATTR_ICE_CONTROLLED           0x8029u
 
-static uint16_t rd_be16(const uint8_t *p)
-{
-    return (uint16_t)(((uint16_t)p[0] << 8) | (uint16_t)p[1]);
-}
-
-static uint32_t rd_be32(const uint8_t *p)
-{
-    return ((uint32_t)p[0] << 24) |
-           ((uint32_t)p[1] << 16) |
-           ((uint32_t)p[2] << 8)  |
-           (uint32_t)p[3];
-}
-
-static void wr_be16(uint8_t *p, uint16_t v)
-{
-    p[0] = (uint8_t)((v >> 8) & 0xFFu);
-    p[1] = (uint8_t)(v & 0xFFu);
-}
-
-static void wr_be32(uint8_t *p, uint32_t v)
-{
-    p[0] = (uint8_t)((v >> 24) & 0xFFu);
-    p[1] = (uint8_t)((v >> 16) & 0xFFu);
-    p[2] = (uint8_t)((v >> 8) & 0xFFu);
-    p[3] = (uint8_t)(v & 0xFFu);
-}
-
 static void wr_be64(uint8_t *p, uint64_t v)
 {
-    wr_be32(p, (uint32_t)(v >> 32));
-    wr_be32(p + 4, (uint32_t)(v & 0xFFFFFFFFu));
+    tailrtc_wr_be32(p, (uint32_t)(v >> 32));
+    tailrtc_wr_be32(p + 4, (uint32_t)(v & 0xFFFFFFFFu));
 }
 
 uint32_t tailrtc_crc32(const uint8_t *data, size_t len)
@@ -170,7 +143,7 @@ static int verify_stun_mi(const uint8_t *pkt, size_t offset, size_t val_off, con
         return 0;
     }
     memcpy(tmp, pkt, offset);
-    wr_be16(tmp + 2, (uint16_t)(offset - 20u + 24u));
+    tailrtc_wr_be16(tmp + 2, (uint16_t)(offset - 20u + 24u));
     uint8_t expected[20];
     if (hmac_sha1(pwd, tmp, offset, expected) != 0) {
         return 0;
@@ -185,7 +158,7 @@ static int verify_stun_mi_sha256(const uint8_t *pkt, size_t offset, size_t val_o
         return 0;
     }
     memcpy(tmp, pkt, offset);
-    wr_be16(tmp + 2, (uint16_t)(offset - 20u + 36u));
+    tailrtc_wr_be16(tmp + 2, (uint16_t)(offset - 20u + 36u));
     uint8_t expected[32];
     if (hmac_sha256(pwd, tmp, offset, expected) != 0) {
         return 0;
@@ -196,8 +169,54 @@ static int verify_stun_mi_sha256(const uint8_t *pkt, size_t offset, size_t val_o
 static int verify_stun_fingerprint(const uint8_t *pkt, size_t offset, size_t val_off)
 {
     uint32_t expected_fp = tailrtc_crc32(pkt, offset) ^ STUN_FINGERPRINT_XOR;
-    uint32_t actual_fp = rd_be32(pkt + val_off);
+    uint32_t actual_fp = tailrtc_rd_be32(pkt + val_off);
     return actual_fp == expected_fp;
+}
+
+typedef struct stun_auth_state_s {
+    int saw_mi;
+    int mi_valid;
+    int saw_mi256;
+    int mi256_valid;
+    int saw_fp;
+} stun_auth_state_t;
+
+static int stun_check_auth_attr(const uint8_t *pkt,
+                                size_t offset,
+                                size_t val_off,
+                                uint16_t attr_type,
+                                uint16_t attr_len,
+                                const char *pwd,
+                                stun_auth_state_t *st)
+{
+    if (st->saw_fp) {
+        return -4;
+    }
+    if (attr_type == STUN_ATTR_MESSAGE_INTEGRITY) {
+        if (st->saw_mi || st->saw_mi256 || attr_len != 20) {
+            return -3;
+        }
+        st->saw_mi = 1;
+        st->mi_valid = verify_stun_mi(pkt, offset, val_off, pwd);
+        return st->mi_valid ? 1 : -3;
+    }
+    if (attr_type == STUN_ATTR_MESSAGE_INTEGRITY_SHA256) {
+        if (st->saw_mi256 || attr_len != 32) {
+            return -3;
+        }
+        st->saw_mi256 = 1;
+        st->mi256_valid = verify_stun_mi_sha256(pkt, offset, val_off, pwd);
+        return st->mi256_valid ? 1 : -3;
+    }
+    if (attr_type == STUN_ATTR_FINGERPRINT) {
+        if ((!st->saw_mi && !st->saw_mi256) || attr_len != 4 ||
+            !verify_stun_fingerprint(pkt, offset, val_off)) {
+            return -4;
+        }
+        st->saw_fp = 1;
+        return 1;
+    }
+    return 0;
 }
 
 static int is_zero_tx_id(const uint8_t id[12])
@@ -258,26 +277,26 @@ int tailrtc_stun_build_binding_response(const uint8_t tx_id[12],
      *  8 B FINGERPRINT (CRC32 XOR 0x5354554e)
      */
     memset(out_buf, 0, needed);
-    wr_be16(out_buf + 0, STUN_METHOD_BINDING_RESPONSE);
-    wr_be32(out_buf + 4, STUN_MAGIC_COOKIE);
+    tailrtc_wr_be16(out_buf + 0, STUN_METHOD_BINDING_RESPONSE);
+    tailrtc_wr_be32(out_buf + 4, STUN_MAGIC_COOKIE);
     memcpy(out_buf + 8, tx_id, 12);
 
     size_t pos = 20u;
-    wr_be16(out_buf + pos, STUN_ATTR_XOR_MAPPED_ADDRESS);
+    tailrtc_wr_be16(out_buf + pos, STUN_ATTR_XOR_MAPPED_ADDRESS);
     if (!is_v6) {
-        wr_be16(out_buf + pos + 2u, 8u);
+        tailrtc_wr_be16(out_buf + pos + 2u, 8u);
         out_buf[pos + 4u] = 0x00u;
         out_buf[pos + 5u] = 0x01u; /* IPv4 */
-        wr_be16(out_buf + pos + 6u, (uint16_t)(host_port ^ (uint16_t)(STUN_MAGIC_COOKIE >> 16)));
-        wr_be32(out_buf + pos + 8u, host_ip4 ^ STUN_MAGIC_COOKIE);
+        tailrtc_wr_be16(out_buf + pos + 6u, (uint16_t)(host_port ^ (uint16_t)(STUN_MAGIC_COOKIE >> 16)));
+        tailrtc_wr_be32(out_buf + pos + 8u, host_ip4 ^ STUN_MAGIC_COOKIE);
         pos += 12u;
     } else {
-        wr_be16(out_buf + pos + 2u, 20u);
+        tailrtc_wr_be16(out_buf + pos + 2u, 20u);
         out_buf[pos + 4u] = 0x00u;
         out_buf[pos + 5u] = 0x02u; /* IPv6 */
-        wr_be16(out_buf + pos + 6u, (uint16_t)(host_port ^ (uint16_t)(STUN_MAGIC_COOKIE >> 16)));
+        tailrtc_wr_be16(out_buf + pos + 6u, (uint16_t)(host_port ^ (uint16_t)(STUN_MAGIC_COOKIE >> 16)));
         uint8_t xor_mask[16];
-        wr_be32(xor_mask, STUN_MAGIC_COOKIE);
+        tailrtc_wr_be32(xor_mask, STUN_MAGIC_COOKIE);
         memcpy(xor_mask + 4u, tx_id, 12u);
         for (size_t i = 0; i < 16u; i++) {
             out_buf[pos + 8u + i] = (uint8_t)(ip6[i] ^ xor_mask[i]);
@@ -286,33 +305,33 @@ int tailrtc_stun_build_binding_response(const uint8_t tx_id[12],
     }
 
     if (use_sha256) {
-        wr_be16(out_buf + 2, (uint16_t)(pos - 20u + 36u));
+        tailrtc_wr_be16(out_buf + 2, (uint16_t)(pos - 20u + 36u));
         uint8_t mi256[32];
         if (hmac_sha256(local_pwd, out_buf, pos, mi256) != 0) {
             return -1;
         }
-        wr_be16(out_buf + pos, STUN_ATTR_MESSAGE_INTEGRITY_SHA256);
-        wr_be16(out_buf + pos + 2u, 32u);
+        tailrtc_wr_be16(out_buf + pos, STUN_ATTR_MESSAGE_INTEGRITY_SHA256);
+        tailrtc_wr_be16(out_buf + pos + 2u, 32u);
         memcpy(out_buf + pos + 4u, mi256, 32u);
         pos += 36u;
     } else {
-        wr_be16(out_buf + 2, (uint16_t)(pos - 20u + 24u));
+        tailrtc_wr_be16(out_buf + 2, (uint16_t)(pos - 20u + 24u));
         uint8_t mi[20];
         if (hmac_sha1(local_pwd, out_buf, pos, mi) != 0) {
             return -1;
         }
-        wr_be16(out_buf + pos, STUN_ATTR_MESSAGE_INTEGRITY);
-        wr_be16(out_buf + pos + 2u, 20u);
+        tailrtc_wr_be16(out_buf + pos, STUN_ATTR_MESSAGE_INTEGRITY);
+        tailrtc_wr_be16(out_buf + pos + 2u, 20u);
         memcpy(out_buf + pos + 4u, mi, 20u);
         pos += 24u;
     }
 
     /* FINGERPRINT */
-    wr_be16(out_buf + 2, (uint16_t)(pos - 20u + 8u));
+    tailrtc_wr_be16(out_buf + 2, (uint16_t)(pos - 20u + 8u));
     uint32_t fp = tailrtc_crc32(out_buf, pos) ^ STUN_FINGERPRINT_XOR;
-    wr_be16(out_buf + pos, STUN_ATTR_FINGERPRINT);
-    wr_be16(out_buf + pos + 2u, 4u);
-    wr_be32(out_buf + pos + 4u, fp);
+    tailrtc_wr_be16(out_buf + pos, STUN_ATTR_FINGERPRINT);
+    tailrtc_wr_be16(out_buf + pos + 2u, 4u);
+    tailrtc_wr_be32(out_buf + pos + 4u, fp);
     pos += 8u;
 
     return (int)pos;
@@ -344,12 +363,12 @@ int tailrtc_stun_handle_packet(const uint8_t *pkt,
     if (!pkt || pkt_len < 20) {
         return -1;
     }
-    if (rd_be32(pkt + 4) != STUN_MAGIC_COOKIE) {
+    if (tailrtc_rd_be32(pkt + 4) != STUN_MAGIC_COOKIE) {
         return -1;
     }
 
-    uint16_t msg_type = rd_be16(pkt);
-    uint16_t msg_len = rd_be16(pkt + 2);
+    uint16_t msg_type = tailrtc_rd_be16(pkt);
+    uint16_t msg_len = tailrtc_rd_be16(pkt + 2);
     if ((size_t)msg_len + 20u > pkt_len || (msg_len & 3u) != 0) {
         return -1;
     }
@@ -379,50 +398,24 @@ int tailrtc_stun_handle_packet(const uint8_t *pkt,
             return -5;
         }
 
-        int saw_mi = 0;
-        int mi_valid = 0;
-        int saw_mi256 = 0;
-        int mi256_valid = 0;
-        int saw_fp = 0;
+        stun_auth_state_t auth = {0};
         int error_code = 0;
         size_t offset = 20;
         while (offset + 4 <= end) {
-            uint16_t attr_type = rd_be16(pkt + offset);
-            uint16_t attr_len = rd_be16(pkt + offset + 2);
+            uint16_t attr_type = tailrtc_rd_be16(pkt + offset);
+            uint16_t attr_len = tailrtc_rd_be16(pkt + offset + 2);
             size_t val_off = offset + 4;
             if (attr_len > end - val_off) {
                 return -1;
             }
-            if (saw_fp) {
-                return -4;
+            int arc = stun_check_auth_attr(pkt, offset, val_off, attr_type, attr_len, remote_pwd, &auth);
+            if (arc < 0) {
+                return arc;
             }
-            if (attr_type == STUN_ATTR_MESSAGE_INTEGRITY) {
-                if (saw_mi || saw_mi256 || attr_len != 20) {
-                    return -3;
-                }
-                saw_mi = 1;
-                mi_valid = verify_stun_mi(pkt, offset, val_off, remote_pwd);
-                if (!mi_valid) {
-                    return -3;
-                }
-            } else if (attr_type == STUN_ATTR_MESSAGE_INTEGRITY_SHA256) {
-                if (saw_mi256 || attr_len != 32) {
-                    return -3;
-                }
-                saw_mi256 = 1;
-                mi256_valid = verify_stun_mi_sha256(pkt, offset, val_off, remote_pwd);
-                if (!mi256_valid) {
-                    return -3;
-                }
-            } else if (attr_type == STUN_ATTR_FINGERPRINT) {
-                if ((!saw_mi && !saw_mi256) || attr_len != 4 ||
-                    !verify_stun_fingerprint(pkt, offset, val_off)) {
-                    return -4;
-                }
-                saw_fp = 1;
-            } else if (msg_type == STUN_METHOD_BINDING_ERROR_RESPONSE &&
-                       !saw_mi && !saw_mi256 &&
-                       attr_type == STUN_ATTR_ERROR_CODE) {
+            if (arc == 0 &&
+                msg_type == STUN_METHOD_BINDING_ERROR_RESPONSE &&
+                !auth.saw_mi && !auth.saw_mi256 &&
+                attr_type == STUN_ATTR_ERROR_CODE) {
                 if (attr_len < 4) {
                     return -1;
                 }
@@ -440,7 +433,7 @@ int tailrtc_stun_handle_packet(const uint8_t *pkt,
             offset = val_off + padded;
         }
 
-        if (!((saw_mi && mi_valid) || (saw_mi256 && mi256_valid))) {
+        if (!((auth.saw_mi && auth.mi_valid) || (auth.saw_mi256 && auth.mi256_valid))) {
             return -3;
         }
         if (msg_type == STUN_METHOD_BINDING_ERROR_RESPONSE) {
@@ -486,48 +479,21 @@ int tailrtc_stun_handle_packet(const uint8_t *pkt,
      * MESSAGE-INTEGRITY-SHA256; stop accepting USERNAME/USE-CANDIDATE after integrity. */
     int use_candidate = 0;
     int saw_username = 0;
-    int saw_mi = 0;
-    int mi_valid = 0;
-    int saw_mi256 = 0;
-    int mi256_valid = 0;
-    int saw_fp = 0;
+    stun_auth_state_t auth = {0};
     size_t offset = 20;
 
     while (offset + 4 <= end) {
-        uint16_t attr_type = rd_be16(pkt + offset);
-        uint16_t attr_len = rd_be16(pkt + offset + 2);
+        uint16_t attr_type = tailrtc_rd_be16(pkt + offset);
+        uint16_t attr_len = tailrtc_rd_be16(pkt + offset + 2);
         size_t val_off = offset + 4;
         if (attr_len > end - val_off) {
             return -1;
         }
-        if (saw_fp) {
-            return -4;
+        int arc = stun_check_auth_attr(pkt, offset, val_off, attr_type, attr_len, local_pwd, &auth);
+        if (arc < 0) {
+            return arc;
         }
-        if (attr_type == STUN_ATTR_MESSAGE_INTEGRITY) {
-            if (saw_mi || saw_mi256 || attr_len != 20) {
-                return -3;
-            }
-            saw_mi = 1;
-            mi_valid = verify_stun_mi(pkt, offset, val_off, local_pwd);
-            if (!mi_valid) {
-                return -3;
-            }
-        } else if (attr_type == STUN_ATTR_MESSAGE_INTEGRITY_SHA256) {
-            if (saw_mi256 || attr_len != 32) {
-                return -3;
-            }
-            saw_mi256 = 1;
-            mi256_valid = verify_stun_mi_sha256(pkt, offset, val_off, local_pwd);
-            if (!mi256_valid) {
-                return -3;
-            }
-        } else if (attr_type == STUN_ATTR_FINGERPRINT) {
-            if ((!saw_mi && !saw_mi256) || attr_len != 4 ||
-                !verify_stun_fingerprint(pkt, offset, val_off)) {
-                return -4;
-            }
-            saw_fp = 1;
-        } else if (!saw_mi && !saw_mi256) {
+        if (arc == 0 && !auth.saw_mi && !auth.saw_mi256) {
             if (attr_type == STUN_ATTR_USE_CANDIDATE) {
                 use_candidate = 1;
             } else if (attr_type == STUN_ATTR_USERNAME) {
@@ -545,7 +511,7 @@ int tailrtc_stun_handle_packet(const uint8_t *pkt,
         offset = val_off + padded;
     }
 
-    if (!saw_username || !((saw_mi && mi_valid) || (saw_mi256 && mi256_valid))) {
+    if (!saw_username || !((auth.saw_mi && auth.mi_valid) || (auth.saw_mi256 && auth.mi256_valid))) {
         return -3;
     }
 
@@ -557,7 +523,7 @@ int tailrtc_stun_handle_packet(const uint8_t *pkt,
     }
 
     int rlen = tailrtc_stun_build_binding_response(
-        pkt + 8, from, local_pwd, saw_mi256, resp_buf, resp_cap);
+        pkt + 8, from, local_pwd, auth.saw_mi256, resp_buf, resp_cap);
     return (rlen < 0) ? 0 : rlen;
 }
 
@@ -594,27 +560,27 @@ int tailrtc_stun_build_binding_request(const char *remote_ufrag,
     }
 
     memset(out_buf, 0, total);
-    wr_be16(out_buf + 0, STUN_METHOD_BINDING_REQUEST);
-    wr_be16(out_buf + 2, (uint16_t)(mi_off - 20u + 24u));
-    wr_be32(out_buf + 4, STUN_MAGIC_COOKIE);
+    tailrtc_wr_be16(out_buf + 0, STUN_METHOD_BINDING_REQUEST);
+    tailrtc_wr_be16(out_buf + 2, (uint16_t)(mi_off - 20u + 24u));
+    tailrtc_wr_be32(out_buf + 4, STUN_MAGIC_COOKIE);
     memcpy(out_buf + 8, tx_id, 12);
 
     size_t pos = 20;
     /* USERNAME */
-    wr_be16(out_buf + pos, STUN_ATTR_USERNAME);
-    wr_be16(out_buf + pos + 2, (uint16_t)uname_len);
+    tailrtc_wr_be16(out_buf + pos, STUN_ATTR_USERNAME);
+    tailrtc_wr_be16(out_buf + pos + 2, (uint16_t)uname_len);
     memcpy(out_buf + pos + 4, uname, uname_len);
     pos += 4u + uname_padded;
 
     /* PRIORITY */
-    wr_be16(out_buf + pos, STUN_ATTR_PRIORITY);
-    wr_be16(out_buf + pos + 2, 4);
-    wr_be32(out_buf + pos + 4, 0x6E0001FFu);
+    tailrtc_wr_be16(out_buf + pos, STUN_ATTR_PRIORITY);
+    tailrtc_wr_be16(out_buf + pos + 2, 4);
+    tailrtc_wr_be32(out_buf + pos + 4, 0x6E0001FFu);
     pos += 8;
 
     /* ICE-CONTROLLED */
-    wr_be16(out_buf + pos, STUN_ATTR_ICE_CONTROLLED);
-    wr_be16(out_buf + pos + 2, 8);
+    tailrtc_wr_be16(out_buf + pos, STUN_ATTR_ICE_CONTROLLED);
+    tailrtc_wr_be16(out_buf + pos + 2, 8);
     wr_be64(out_buf + pos + 4, tie_breaker);
     pos += 12;
 
@@ -623,17 +589,17 @@ int tailrtc_stun_build_binding_request(const char *remote_ufrag,
     if (hmac_sha1(remote_pwd, out_buf, pos, mi) != 0) {
         return -1;
     }
-    wr_be16(out_buf + pos, STUN_ATTR_MESSAGE_INTEGRITY);
-    wr_be16(out_buf + pos + 2, 20);
+    tailrtc_wr_be16(out_buf + pos, STUN_ATTR_MESSAGE_INTEGRITY);
+    tailrtc_wr_be16(out_buf + pos + 2, 20);
     memcpy(out_buf + pos + 4, mi, 20);
     pos += 24;
 
     /* FINGERPRINT */
-    wr_be16(out_buf + 2, (uint16_t)(total - 20u));
+    tailrtc_wr_be16(out_buf + 2, (uint16_t)(total - 20u));
     uint32_t fp = tailrtc_crc32(out_buf, pos) ^ STUN_FINGERPRINT_XOR;
-    wr_be16(out_buf + pos, STUN_ATTR_FINGERPRINT);
-    wr_be16(out_buf + pos + 2, 4);
-    wr_be32(out_buf + pos + 4, fp);
+    tailrtc_wr_be16(out_buf + pos, STUN_ATTR_FINGERPRINT);
+    tailrtc_wr_be16(out_buf + pos + 2, 4);
+    tailrtc_wr_be32(out_buf + pos + 4, fp);
 
     return (int)total;
 }

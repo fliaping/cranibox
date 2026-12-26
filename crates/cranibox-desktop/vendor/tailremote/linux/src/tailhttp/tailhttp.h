@@ -22,6 +22,7 @@ typedef struct {
     char path[1024];
     char query[1024];
     char peer_ip[64];
+    uint16_t peer_port;
     tailhttp_header_t headers[TAILHTTP_MAX_HEADERS];
     size_t header_count;
     int64_t content_length;

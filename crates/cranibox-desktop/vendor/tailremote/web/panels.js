@@ -1,76 +1,51 @@
 import { api } from './api.js';
-import { displayModeControls, getDisplayModeVersion, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
-import { t } from './i18n.js';
+import { displayModeControls, getDisplayModeVersion, resolveOfferMaxSize, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
+import { localizeError, onLanguageChange, t } from './i18n.js';
+import { el, formatNetworkPath, renderStreamPanel, segmentedField } from './panel-stream.js';
+
+export { formatNetworkPath };
 
 const $ = (id) => document.getElementById(id);
 
-export function formatNetworkPath(path) {
-  if (!path) return '';
-  if (path === 'direct') return 'Direct';
-  if (path.startsWith('relay:')) {
-    const region = path.slice(6).trim();
-    return region ? 'DERP (' + region + ')' : 'DERP';
-  }
-  return '';
+function formatDisplayMeta(d) {
+  const scaleText = Number((d.pixelWidth / d.width).toFixed(2)) + '×';
+  return `${d.width} × ${d.height} · ${scaleText}`;
 }
 
-function el(tag, text, css) {
-  const n = document.createElement(tag);
-  if (text) n.textContent = text;
-  if (css) n.className = css;
-  return n;
-}
-
-function segmentedField(parent, label, choices, selected, onChange) {
-  const row = el('div', null, 'field');
-  const group = el('div', null, 'segmented');
-  group.setAttribute('role', 'group');
-  group.setAttribute('aria-label', label);
-  const buttons = [];
-  for (const [value, title] of choices) {
-    const button = el('button', title);
-    button.type = 'button';
-    button.setAttribute('aria-pressed', String(value === selected));
-    button.onclick = () => {
-      for (const item of buttons) item.setAttribute('aria-pressed', String(item === button));
-      onChange(value);
-    };
-    buttons.push(button);
-    group.append(button);
-  }
-  row.append(el('span', label), group);
-  parent.append(row);
-  return row;
-}
-
-function selectField(parent, label, choices, selected, onChange) {
-  const row = el('label', null, 'field');
-  const select = el('select');
-  for (const [value, title] of choices) select.add(new Option(title, value));
-  select.value = selected;
-  select.onchange = () => onChange(select.value);
-  row.append(el('span', label), select);
-  parent.append(row);
-  return row;
+function rowIconSvg(d) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('width', '14');
+  svg.setAttribute('height', '14');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.75');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', d);
+  svg.append(path);
+  return svg;
 }
 
 export function installPanels({
   panel,
   toolbar,
-  stage,
   zoom,
   touchViewer,
-  phoneViewer = false,
   input,
   getHost,
   setHost,
   getDisplay,
   setDisplay,
   getPrefs,
+  getSwapCtrlCmd,
+  setSwapCtrlCmd,
   getCurrent,
   save,
   streamMode,
-  codecName,
   selectDisplay,
   beginSelection,
   getSelectionGeneration,
@@ -79,15 +54,17 @@ export function installPanels({
   load,
   refreshBadges,
   refreshHud,
+  subscribeRtcStats,
+  getLatestRtcStats,
   scheduleHide,
   clearHideTimer,
   onHostUpdate,
-  onCodecChange,
   showToast,
+  restoreStageFocus,
 }) {
   const content = $('panelContent');
   let activeTrigger = null;
-  let statTimer = null;
+  let disposeStream = null;
   let streamUpdates = Promise.resolve();
   let disposeModes = () => {};
   let syncDataSaverUi = null;
@@ -126,13 +103,13 @@ export function installPanels({
       const track = el('div', null, 'updateProgressTrack');
       const fill = el('div', null, 'updateProgressFill');
       const pct = Math.round(Math.min(1, Math.max(0, Number(update.progress) || 0)) * 100);
-      if (update.state === 'downloading') fill.style.width = `${pct}%`;
+      if (update.state === 'downloading') fill.style.transform = `scaleX(${pct / 100})`;
       else fill.classList.add('indeterminate');
       track.append(fill);
       wrap.append(track, el('div', t('update.' + update.state, { version: update.available, pct }), 'updateStatus'));
       card.append(wrap);
     }
-    if (update.state === 'error') card.append(el('div', update.error || t('update.failed'), 'updateError'));
+    if (update.state === 'error') card.append(el('div', update.error ? localizeError(update.error) : t('update.failed'), 'updateError'));
     if (!busyUpdate()) {
       const button = el('button', t('update.action'), 'updatePrimary');
       button.onclick = async () => {
@@ -140,8 +117,9 @@ export function installPanels({
         try {
           const result = await api('/api/update/install', 'POST');
           onHostUpdate(result.update);
+          if (result?.ok && result.update?.state === 'available') closePanel();
         } catch (error) {
-          onHostUpdate({ ...update, state: 'error', error: error.message });
+          onHostUpdate({ ...update, state: 'error', error: error.detail || error.message });
         }
       };
       card.append(button);
@@ -159,19 +137,22 @@ export function installPanels({
     panel.close();
   }
 
-  function openPanel(title, trigger) {
+  function openPanel(title, trigger, kind = '') {
     if (!getPrefs() || !getDisplay()) return false;
     if (panel.open && activeTrigger === trigger) {
       closePanel();
       return false;
     }
     if (activeTrigger) activeTrigger.setAttribute('aria-expanded', 'false');
-    clearInterval(statTimer);
+    disposeStream?.();
+    disposeStream = null;
     input.releaseAll();
     disposeModes();
     syncDataSaverUi = null;
     syncOpenDisplayPanel = null;
     content.replaceChildren();
+    if (kind) panel.dataset.kind = kind;
+    else delete panel.dataset.kind;
     panel.setAttribute('aria-label', title);
     activeTrigger = trigger || null;
     if (activeTrigger) activeTrigger.setAttribute('aria-expanded', 'true');
@@ -182,15 +163,19 @@ export function installPanels({
 
   panel.addEventListener('close', () => {
     if (panel.open) return;
+    delete panel.dataset.kind;
     disposeModes();
     syncDataSaverUi = null;
     syncOpenDisplayPanel = null;
-    clearInterval(statTimer);
+    disposeStream?.();
+    disposeStream = null;
+    const trigger = activeTrigger;
     if (activeTrigger) {
       activeTrigger.setAttribute('aria-expanded', 'false');
       activeTrigger = null;
     }
-    stage.focus({ preventScroll: true });
+    restoreStageFocus?.(panel);
+    if (trigger) restoreStageFocus?.(trigger);
     scheduleHide();
   });
   document.addEventListener('pointerdown', (e) => {
@@ -205,8 +190,8 @@ export function installPanels({
     }
   });
 
-  $('displayButton').onclick = async () => {
-    if (!openPanel(t('toolbar.display'), $('displayButton'))) return;
+  async function openDisplayPanel(trigger = $('displayButton')) {
+    if (!openPanel(t('toolbar.display'), trigger, 'display')) return;
     const listBox = el('div', null, 'displaySection');
     content.append(listBox);
 
@@ -218,7 +203,7 @@ export function installPanels({
     };
 
     const renderDisplayList = (hostData) => {
-      const nodes = [el('div', t('panel.displays'), 'sectionLabel first')];
+      const nodes = [];
       const activeDisplay = getDisplay();
       for (const d of hostData.displays || []) {
         const isCurrent = d.id === activeDisplay?.id;
@@ -226,16 +211,13 @@ export function installPanels({
         const main = el('button', null, 'displayRowMain');
         main.type = 'button';
         main.disabled = isCurrent;
-        main.setAttribute('aria-pressed', isCurrent ? 'true' : 'false');
-        const check = el('span', isCurrent ? '✓' : '', 'rowCheck');
-        check.setAttribute('aria-hidden', 'true');
+        if (isCurrent) main.setAttribute('aria-current', 'true');
         const info = el('span', null, 'rowInfo');
-        const scaleText = Number((d.pixelWidth / d.width).toFixed(2)) + '×';
         info.append(
           el('span', d.name, 'rowTitle'),
-          el('span', `${d.width} × ${d.height} · ${scaleText}`, 'rowMeta'),
+          el('span', formatDisplayMeta(d), 'rowMeta'),
         );
-        main.append(check, info);
+        main.append(info);
         main.onclick = () => {
           if (d.id === getDisplay()?.id) return;
           closePanel();
@@ -243,19 +225,12 @@ export function installPanels({
         };
 
         const actions = el('div', null, 'displayRowActions');
-        const link = el('a', '↗', 'rowIconBtn');
-        link.href = '/display/' + encodeURIComponent(d.id);
-        link.target = '_blank';
-        link.rel = 'noopener';
-        link.title = t('panel.openNewTab');
-        link.setAttribute('aria-label', t('panel.openNamedNewTab', { name: d.name }));
-        actions.append(link);
-
         if (d.isVirtual) {
-          const remove = el('button', '×', 'rowIconBtn danger');
+          const remove = el('button', null, 'rowIconBtn danger');
           remove.type = 'button';
           remove.title = t('panel.removeVirtual');
           remove.setAttribute('aria-label', t('panel.removeVirtual'));
+          remove.append(rowIconSvg('M4.5 4.5l7 7M11.5 4.5l-7 7'));
           remove.onclick = async () => {
             clearDisplayError();
             remove.disabled = true;
@@ -282,6 +257,15 @@ export function installPanels({
           };
           actions.append(remove);
         }
+
+        const link = el('a', null, 'rowIconBtn');
+        link.href = 'display/' + encodeURIComponent(d.id);
+        link.target = '_blank';
+        link.rel = 'noopener';
+        link.title = t('panel.openNewTab');
+        link.setAttribute('aria-label', t('panel.openNamedNewTab', { name: d.name }));
+        link.append(rowIconSvg('M5.5 4.5h6v6M11.5 4.5l-7 7'));
+        actions.append(link);
         row.append(main, actions);
         nodes.push(row);
       }
@@ -305,7 +289,7 @@ export function installPanels({
                 }, 1000)
               : null;
           try {
-            const created = await api('/api/displays', 'POST', viewerMatchTarget(hostData.platform));
+            const created = await api('/api/displays', 'POST', viewerMatchTarget(hostData.platform, { virtual: true }));
             if (!isSelectionCurrent(creationGeneration)) return;
             await selectDisplay(created, true, creationGeneration);
           } catch (error) {
@@ -327,15 +311,21 @@ export function installPanels({
     // Render cached displays immediately on open.
     renderDisplayList(hostSnapshot);
 
-    const showModes = !phoneViewer && hostSnapshot.displayModes !== false;
+    const showModes =
+      hostSnapshot.displayModes !== false &&
+      (hostSnapshot.platform !== 'linux' || Boolean(getDisplay()?.isVirtual));
     let modeHost = null;
+    const geometryChanged = (a, b) =>
+      !a || !b || a.width !== b.width || a.height !== b.height || a.pixelWidth !== b.pixelWidth || a.pixelHeight !== b.pixelHeight;
     const renderModeControls = (hostData) => {
       if (!modeHost || !showModes) return;
       disposeModes();
       modeHost.replaceChildren();
       const generation = getSelectionGeneration();
       const modeChanged = (updated, applied) => {
-        if (!isSelectionCurrent(generation) || getDisplay()?.id !== updated.id) return;
+        const prevDisplay = getDisplay();
+        if (!isSelectionCurrent(generation) || prevDisplay?.id !== updated.id) return;
+        const resized = geometryChanged(prevDisplay, updated);
         const currentHost = getHost();
         if (currentHost?.displays) {
           setHost({
@@ -345,13 +335,10 @@ export function installPanels({
         }
         setDisplay(updated);
         refreshBadges();
-        if (!touchViewer && getPrefs()) zoom.setViewMode(getPrefs().view);
+        if (!touchViewer && getPrefs() && (applied || resized)) zoom.setViewMode(getPrefs().view);
         if (listBox.isConnected) {
           const activeMeta = listBox.querySelector('.displayRow.active .rowMeta');
-          if (activeMeta) {
-            const scaleText = Number((updated.pixelWidth / updated.width).toFixed(2)) + '×';
-            activeMeta.textContent = `${updated.width} × ${updated.height} · ${scaleText}`;
-          }
+          if (activeMeta) activeMeta.textContent = formatDisplayMeta(updated);
         } else if (applied) {
           syncOpenDisplayPanel?.(updated);
         }
@@ -367,10 +354,7 @@ export function installPanels({
     syncOpenDisplayPanel = (updated) => {
       if (!listBox.isConnected || getDisplay()?.id !== updated.id) return;
       const activeMeta = listBox.querySelector('.displayRow.active .rowMeta');
-      if (activeMeta) {
-        const scaleText = Number((updated.pixelWidth / updated.width).toFixed(2)) + '×';
-        activeMeta.textContent = `${updated.width} × ${updated.height} · ${scaleText}`;
-      }
+      if (activeMeta) activeMeta.textContent = formatDisplayMeta(updated);
       if (!modeHost?.querySelector('fieldset:disabled')) renderModeControls(getHost());
     };
     if (!touchViewer || showModes) {
@@ -389,7 +373,7 @@ export function installPanels({
           zoom.viewMode,
           (mode) => {
             const prefs = getPrefs();
-            if (!prefs) return;
+            if (!prefs || (prefs.view === mode && zoom.viewMode === mode)) return;
             prefs.view = mode;
             save();
             zoom.setViewMode(mode);
@@ -424,18 +408,16 @@ export function installPanels({
     const prevDisplay = getDisplay();
     if (!prevDisplay) return;
     const latestDisplay = (latestHost.displays || []).find((d) => d.id === prevDisplay.id);
+    const resized = Boolean(latestDisplay && geometryChanged(prevDisplay, latestDisplay));
     const displayChanged =
-      latestDisplay &&
-      (latestDisplay.width !== prevDisplay.width ||
-        latestDisplay.height !== prevDisplay.height ||
-        latestDisplay.pixelWidth !== prevDisplay.pixelWidth ||
-        latestDisplay.pixelHeight !== prevDisplay.pixelHeight ||
-        Boolean(latestDisplay.canRestore) !== Boolean(prevDisplay.canRestore) ||
-        Boolean(latestDisplay.isVirtual) !== Boolean(prevDisplay.isVirtual));
+      resized ||
+      (latestDisplay &&
+        (Boolean(latestDisplay.canRestore) !== Boolean(prevDisplay.canRestore) ||
+          Boolean(latestDisplay.isVirtual) !== Boolean(prevDisplay.isVirtual)));
     if (displayChanged) {
       setDisplay(latestDisplay);
       refreshBadges();
-      if (!touchViewer) zoom.setViewMode(getPrefs().view);
+      if (!touchViewer && resized && getPrefs()) zoom.setViewMode(getPrefs().view);
     }
     if (listSignature(latestHost) !== initialSignature) {
       renderDisplayList(latestHost);
@@ -443,32 +425,38 @@ export function installPanels({
     if (displayChanged) {
       renderModeControls(latestHost);
     }
-  };
+  }
+  $('displayButton').onclick = () => openDisplayPanel($('displayButton'));
 
   function preference(key, value) {
     const prefs = getPrefs();
     if (prefs[key] === value) return;
     prefs[key] = value;
-    if (key === 'codec') onCodecChange?.();
     save();
     refreshBadges();
     connect();
   }
 
-  function updateLiveStream(payload) {
+  function updateLiveStream(payload, onSuccess) {
     const session = getCurrent();
     streamUpdates = streamUpdates.then(async () => {
       if (getCurrent() !== session) return;
-      await applyLiveStream(payload);
+      await applyLiveStream(payload, onSuccess);
     });
   }
 
-  async function applyLiveStream(payload) {
+  async function applyLiveStream(payload, onSuccess) {
     const current = getCurrent();
     if (current?.id) {
       try {
-        await api('/api/sessions/' + encodeURIComponent(current.id) + '/stream', 'POST', payload);
-        return;
+        const sizeChanged = payload.updateMaxSize &&
+          ((current.offerMaxSize?.maxWidth ?? 0) !== payload.maxWidth ||
+           (current.offerMaxSize?.maxHeight ?? 0) !== payload.maxHeight);
+        const res = await api('/api/sessions/' + encodeURIComponent(current.id) + '/stream', 'POST', payload);
+        if (!sizeChanged || res?.maxSizeApplied === true) {
+          if (getCurrent() === current) onSuccess?.(current);
+          return;
+        }
       } catch {
       }
     }
@@ -485,262 +473,201 @@ export function installPanels({
     save();
     refreshBadges();
     syncDataSaverUi?.(currentPrefs.dataSaver);
+    const nextMaxSize = resolveOfferMaxSize(touchViewer, getDisplay(), currentPrefs.dataSaver);
     updateLiveStream({
       fps: mode.fps,
       updateBitrate: true,
       maxBitrateMbps: mode.maxBitrateMbps,
+      updateMaxSize: true,
+      maxWidth: nextMaxSize?.maxWidth ?? 0,
+      maxHeight: nextMaxSize?.maxHeight ?? 0,
+    }, (session) => {
+      session.offerMaxSize = nextMaxSize;
+      session.fps = mode.fps;
     });
   }
 
   $('qualityButton').onclick = () => {
     if (!openPanel(t('toolbar.stream'), $('qualityButton'))) return;
-    const prefs = getPrefs();
-    const modeRow = segmentedField(
+    const streamPanel = renderStreamPanel({
+      panel,
       content,
-      t('panel.streamMode'),
-      [
-        ['auto', t('panel.auto')],
-        ['saver', t('panel.dataSaver')],
-      ],
-      prefs.dataSaver ? 'saver' : 'auto',
-      (value) => setDataSaver(value === 'saver'),
-    );
-    const modeButtons = [...modeRow.querySelectorAll('.segmented button')];
-    syncDataSaverUi = (isSaver) => {
-      if (modeButtons[0]) modeButtons[0].setAttribute('aria-pressed', String(!isSaver));
-      if (modeButtons[1]) modeButtons[1].setAttribute('aria-pressed', String(Boolean(isSaver)));
-    };
-    content.append(el('p', t('panel.streamModeDesc'), 'sub'));
-    segmentedField(
-      content,
-      t('panel.statsHud'),
-      [
-        ['off', t('panel.off')],
-        ['on', t('panel.on')],
-      ],
-      prefs.hud ? 'on' : 'off',
-      (v) => {
-        const currentPrefs = getPrefs();
-        if (!currentPrefs) return;
-        currentPrefs.hud = v === 'on';
-        save();
-        refreshHud();
-      },
-    );
-    if (getHost()?.platform === 'windows') {
-      const cadBtn = el('button', t('panel.sendCad'), 'panelActionBtn');
-      cadBtn.type = 'button';
-      cadBtn.onclick = () => {
-        input?.sendSas?.();
-        closePanel();
-      };
-      content.append(cadBtn);
-    }
-    const details = el('details');
-    const summary = el('summary', t('panel.advanced'));
-    details.append(summary);
-    const browserCodecs = window.RTCRtpReceiver?.getCapabilities?.('video')?.codecs;
-    const supported = (getHost().codecs || []).filter(
-      (c) => !browserCodecs || browserCodecs.some((b) => codecName(b.mimeType) === codecName(c)),
-    );
-    const codecRow = selectField(
-      details,
-      t('panel.codec'),
-      [['auto', t('panel.automatic')], ...supported.map((c) => [c, c])],
-      prefs.codec,
-      (v) => preference('codec', v),
-    );
-    const codecSelect = codecRow.querySelector('select');
-    const readings = el('dl', null, 'readings');
-    function reading(label) {
-      const value = el('dd', 'Waiting for media…');
-      readings.append(el('dt', label), value);
-      return value;
-    }
-    const sender = reading('Host Encoder');
-    const receiver = reading('Browser Decoder');
-    const network = reading('Connection');
-    const relayFixRow = el('dd', null, 'relay-fix-row');
-    relayFixRow.hidden = true;
-    const relayFixBtn = el('button', t('panel.relayFixAction'), 'relay-fix-btn');
-    relayFixBtn.type = 'button';
-    let relayCopyTimer = null;
-    relayFixBtn.onclick = async () => {
-      const path = formatNetworkPath(lastNetworkPath) || 'DERP';
-      const detail = lastRttText ? ' (' + lastRttText + ')' : '';
-      const host = getHost().name || 'this host';
-      const prompt = t('panel.relayFixPrompt', { path, detail, host });
-      try {
-        await navigator.clipboard.writeText(prompt);
-      } catch {
-        const ta = document.createElement('textarea');
-        ta.value = prompt;
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.append(ta);
-        ta.select();
-        document.execCommand('copy');
-        ta.remove();
-      }
-      relayFixBtn.textContent = t('panel.relayFixCopied');
-      clearTimeout(relayCopyTimer);
-      relayCopyTimer = setTimeout(() => {
-        relayFixBtn.textContent = t('panel.relayFixAction');
-      }, 1800);
-    };
-    relayFixRow.append(relayFixBtn);
-    readings.append(relayFixRow);
-    details.append(readings);
-    content.append(details);
-    const wakeablePeers = getHost()?.wakeablePeers;
-    if (Array.isArray(wakeablePeers) && wakeablePeers.length > 0) {
-      const wolSection = el('div', null, 'wolSection');
-      wolSection.append(el('div', t('wol.section'), 'wolTitle'));
-      const wolList = el('div', null, 'wolList');
-      const formatLastSeen = (raw) => {
-        if (!raw || typeof raw !== 'string') return '';
-        const ts = Date.parse(raw);
-        if (!Number.isFinite(ts) || new Date(ts).getUTCFullYear() < 2000) return '';
-        const elapsed = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-        if (elapsed < 60) return t('time.justNow');
-        if (elapsed < 3600) return t('time.minAgo', { n: Math.floor(elapsed / 60) });
-        if (elapsed < 86400) return t('time.hourAgo', { n: Math.floor(elapsed / 3600) });
-        return t('time.dayAgo', { n: Math.floor(elapsed / 86400) });
-      };
-      for (const peer of wakeablePeers) {
-        if (!peer?.mac) continue;
-        const row = el('div', null, 'wolRow');
-        const info = el('div', null, 'wolInfo');
-        const rel = formatLastSeen(peer.lastSeen);
-        const meta = rel ? `${t('wol.offline')} · ${rel}` : t('wol.offline');
-        info.append(el('span', peer.name || peer.mac, 'wolName'), el('span', meta, 'wolMeta'));
-        const btn = el('button', t('wol.wake'), 'wolBtn');
-        btn.type = 'button';
-        btn.onclick = async () => {
-          btn.disabled = true;
-          try {
-            const payload = { mac: peer.mac };
-            if (peer.broadcast) payload.broadcast = peer.broadcast;
-            const res = await api('/api/wake', 'POST', payload);
-            const via = res?.via || getHost()?.name || '';
-            if (showToast) showToast(t('wol.sentVia', { host: via }), 4000);
-          } catch (error) {
-            if (showToast) showToast(error?.message || t('wol.failed'), 5000);
-          } finally {
-            btn.disabled = false;
-          }
-        };
-        row.append(info, btn);
-        wolList.append(row);
-      }
-      if (wolList.childElementCount > 0) {
-        wolSection.append(wolList);
-        content.append(wolSection);
-      }
-    }
-    let previousSession, previousSender, previousReceiver, sampling;
-    let lastNetworkPath = '';
-    let lastRttText = '';
-    let lastMbpsText = '';
-    const renderNetwork = () => {
-      network.textContent = join(formatNetworkPath(lastNetworkPath), lastRttText, lastMbpsText) || 'Waiting for network…';
-      relayFixRow.hidden = !lastNetworkPath.startsWith('relay:');
-    };
-    const join = (...values) => values.filter(Boolean).join(' · ');
-    const isVisible = (session) =>
-      document.visibilityState === 'visible' &&
-      session === getCurrent() &&
-      panel.open &&
-      details.open &&
-      details.isConnected;
-
-    function mediaReadout(record, implementation, efficient, timeKey, frameKey, previous) {
-      const count = record[frameKey] - (previous?.[frameKey] ?? 0);
-      const seconds = record[timeKey] - (previous?.[timeKey] ?? 0);
-      return join(
-        record[implementation],
-        record[efficient] === true && 'HW',
-        record.frameWidth && record.frameHeight && record.frameWidth + ' × ' + record.frameHeight,
-        Number.isFinite(record.framesPerSecond) && Math.round(record.framesPerSecond) + ' fps',
-        count > 0 && seconds >= 0 && `${((seconds * 1000) / count).toFixed(1)} ms/f`,
-      );
-    }
-    async function readSender(session) {
-      const record = await api('/api/sessions/' + encodeURIComponent(session.id) + '/stats');
-      if (!isVisible(session)) return;
-      sender.textContent =
-        mediaReadout(
-          record,
-          'encoderImplementation',
-          'powerEfficientEncoder',
-          'totalEncodeTime',
-          'framesEncoded',
-          previousSender,
-        ) || 'Waiting for encoder…';
-      lastNetworkPath = record.networkPath || '';
-      renderNetwork();
-      previousSender = record;
-    }
-    async function readReceiver(session) {
-      const report = await session.pc.getStats();
-      if (session !== getCurrent() || !panel.open || !details.isConnected) return;
-      const inbound = [...report.values()].find(
-        (r) => r.type === 'inbound-rtp' && r.kind === 'video',
-      );
-      if (!inbound) return;
-      const codec = report.get(inbound.codecId)?.mimeType?.split('/')[1];
-      if (codec && getPrefs()?.codec === 'auto')
-        codecSelect.options[0].text = t('panel.automaticCodec', { codec });
-      if (!details.open) return;
-      const pair = report.get(report.get(inbound.transportId)?.selectedCandidatePairId);
-      const dt = previousReceiver ? (inbound.timestamp - previousReceiver.timestamp) / 1000 : 0;
-      const bits = (inbound.bytesReceived - previousReceiver?.bytesReceived) * 8;
-      receiver.textContent = join(
-        codec,
-        mediaReadout(
-          inbound,
-          'decoderImplementation',
-          'powerEfficientDecoder',
-          'totalDecodeTime',
-          'framesDecoded',
-          previousReceiver,
-        ),
-        Number.isFinite(inbound.framesDropped) && `dropped ${inbound.framesDropped}`,
-      );
-      lastRttText = Number.isFinite(pair?.currentRoundTripTime)
-        ? `${Math.round(pair.currentRoundTripTime * 1000)} ms RTT`
-        : '';
-      lastMbpsText = dt > 0 && bits >= 0 ? (bits / 1e6 / dt).toFixed(1) + ' Mbps' : '';
-      renderNetwork();
-      previousReceiver = inbound;
-    }
-    async function sample() {
-      const session = getCurrent();
-      if (sampling || !session?.id || !isVisible(session)) return;
-      if (session !== previousSession) {
-        previousSession = session;
-        previousReceiver = previousSender = null;
-        lastNetworkPath = lastRttText = lastMbpsText = '';
-      }
-      sampling = true;
-      const results = await Promise.allSettled([readSender(session), readReceiver(session)]);
-      if (isVisible(session)) {
-        for (const [i, result] of results.entries()) {
-          if (result.status === 'rejected')
-            [sender, receiver][i].textContent = result.reason?.message || String(result.reason);
-        }
-      }
-      sampling = false;
-    }
-    details.ontoggle = () => {
-      clearInterval(statTimer);
-      if (!details.open) return;
-      sample();
-      statTimer = setInterval(sample, 1000);
-    };
-    const current = getCurrent();
-    if (current) readReceiver(current).catch((error) => (receiver.textContent = error.message));
+      touchViewer,
+      input,
+      getHost,
+      getDisplay,
+      getPrefs,
+      getSwapCtrlCmd,
+      setSwapCtrlCmd,
+      getCurrent,
+      save,
+      preference,
+      setDataSaver,
+      refreshHud,
+      subscribeRtcStats,
+      getLatestRtcStats,
+      closePanel,
+      showToast,
+    });
+    syncDataSaverUi = streamPanel.syncDataSaverUi;
+    disposeStream = streamPanel.dispose;
   };
 
-  return { closePanel, refreshUpdate, setDataSaver };
+  return { closePanel, openDisplayPanel, refreshUpdate, setDataSaver };
+}
+
+export function initConnectionAuth({ showConnection, getHost, load }) {
+  const authForm = $('authForm');
+  const connection = $('connection');
+  const syncAuthViewport = () => {
+    const vv = window.visualViewport;
+    if (!vv || connection.hidden || (authForm.hidden && $('unlockForm').hidden)) {
+      connection.style.removeProperty('--auth-lift');
+      return;
+    }
+    const card = connection.querySelector('.connectionCard').getBoundingClientRect();
+    const currentLift = parseFloat(connection.style.getPropertyValue('--auth-lift')) || 0;
+    const top = vv.offsetTop + Math.max(8, (vv.height - card.height) / 2);
+    const lift = top - card.top + currentLift;
+    connection.style.setProperty('--auth-lift', lift + 'px');
+  };
+  window.addEventListener('resize', syncAuthViewport);
+  window.visualViewport?.addEventListener('resize', syncAuthViewport);
+  window.visualViewport?.addEventListener('scroll', syncAuthViewport);
+  new MutationObserver(syncAuthViewport).observe(connection, {
+    attributes: true, attributeFilter: ['hidden'], subtree: true,
+  });
+  const authCells = [...authForm.querySelectorAll('.authCode input')];
+  let authPending = false;
+  let authComposing = false;
+  let legacyToken = '';
+  const authReady = () => authForm.classList.toggle('pending', authPending);
+  const canSubmitAuth = () => !authPending && (Boolean(legacyToken) || authCells.every(cell => cell.value));
+  const editAuth = () => {
+    legacyToken = '';
+    authForm.classList.remove('invalid');
+    $('authError').hidden = true;
+    for (const cell of authCells) cell.removeAttribute('aria-invalid');
+  };
+  const fillAuth = (text, index) => {
+    editAuth();
+    const raw = text.trim();
+    if (/^[a-f0-9]{7,}$/i.test(raw)) legacyToken = raw;
+    const code = raw.replace(/[\s-]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (code.length >= 6) index = 0;
+    const chars = code.slice(0, 6 - index);
+    for (let i = 0; i < chars.length; i++) authCells[index + i].value = chars[i];
+    if (!chars.length) authCells[index].value = '';
+    authCells[Math.min(index + chars.length, 5)].focus();
+    authReady();
+    if (canSubmitAuth()) authForm.requestSubmit();
+  };
+  authCells.forEach((cell, index) => {
+    cell.onfocus = () => cell.select();
+    cell.addEventListener('compositionstart', () => { authComposing = true; });
+    cell.addEventListener('compositionend', () => { authComposing = false; fillAuth(cell.value, index); });
+    cell.oninput = event => {
+      if (!authComposing && !event.isComposing) fillAuth(event.data || cell.value, index);
+    };
+    cell.onpaste = event => {
+      event.preventDefault();
+      fillAuth(event.clipboardData.getData('text'), index);
+    };
+    cell.onkeydown = event => {
+      if (authComposing || event.isComposing || event.keyCode === 229) return;
+      if (event.key === 'Backspace') {
+        event.preventDefault();
+        editAuth();
+        const target = cell.value ? index : Math.max(index - 1, 0);
+        authCells[target].value = '';
+        authCells[target].focus();
+        authReady();
+      } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        authCells[Math.max(0, Math.min(5, index + (event.key === 'ArrowLeft' ? -1 : 1)))].focus();
+      }
+    };
+  });
+  const showAuth = (invalid = false) => {
+    showConnection(t('conn.authPlaceholder'));
+    authForm.reset();
+    legacyToken = '';
+    authForm.hidden = false;
+    $('authError').textContent = '';
+    $('authError').hidden = true;
+    authForm.classList.toggle('invalid', Boolean(invalid));
+    for (const cell of authCells) cell.setAttribute('aria-invalid', String(Boolean(invalid)));
+    authReady();
+    setTimeout(() => authCells[0].focus(), 0);
+  };
+  onLanguageChange(() => {
+    if (!authForm.hidden) $('connectionTitle').textContent = t('conn.authPlaceholder');
+    if (!$('unlockForm').hidden) $('connectionTitle').textContent = t('unlock.title');
+  });
+  authForm.onsubmit = async (event) => {
+    event.preventDefault();
+    if (authPending || (!legacyToken && !authCells.every(cell => cell.value))) return;
+    const token = legacyToken || authCells.map(cell => cell.value).join('');
+    authPending = true;
+    authReady();
+    try {
+      await api('/api/auth', 'POST', { token });
+      authForm.reset();
+      legacyToken = '';
+      showConnection(t('conn.connecting'));
+      await load();
+    } catch {
+      showAuth(true);
+    } finally {
+      authPending = false;
+      authReady();
+    }
+  };
+
+  const unlockForm = $('unlockForm');
+  const unlockInput = $('unlockInput');
+  const showLocked = (canUnlock = getHost()?.canUnlock) => {
+    if (!canUnlock) { showConnection(t('conn.sessionLocked'), true); return; }
+    showConnection(t('unlock.title'));
+    unlockForm.classList.remove('invalid');
+    unlockInput.removeAttribute('aria-invalid');
+    $('unlockError').hidden = true;
+    $('unlockSubmit').disabled = false;
+    unlockForm.hidden = false;
+    setTimeout(() => unlockInput.focus(), 0);
+  };
+  unlockInput.oninput = () => {
+    unlockForm.classList.remove('invalid');
+    unlockInput.removeAttribute('aria-invalid');
+    $('unlockError').hidden = true;
+  };
+  unlockForm.onsubmit = async event => {
+    event.preventDefault();
+    if ($('unlockSubmit').disabled) return;
+    const password = unlockInput.value;
+    unlockInput.value = '';
+    if (!password) return;
+    $('unlockSubmit').disabled = true;
+    $('unlockError').hidden = true;
+    try {
+      await api('/api/unlock', 'POST', { password });
+      showConnection(t('conn.connecting'));
+      await load();
+    } catch (error) {
+      if (error.authRequired) showAuth(true);
+      else {
+        unlockForm.classList.remove('invalid');
+        void unlockForm.offsetWidth;
+        unlockForm.classList.add('invalid');
+        unlockInput.setAttribute('aria-invalid', 'true');
+        const showMsg = error.status === 429 || error.code === 'unlock-rate-limited';
+        $('unlockError').textContent = showMsg ? error.message : '';
+        $('unlockError').hidden = !showMsg;
+        unlockInput.focus();
+      }
+    } finally {
+      $('unlockSubmit').disabled = false;
+    }
+  };
+  return { showAuth, showLocked };
 }

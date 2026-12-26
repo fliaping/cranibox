@@ -1,6 +1,7 @@
 #pragma once
 #include "media/CapturePolicy.h"
 #include "Input.h"
+#include "focus/TextFocusProbe.h"
 #include "Loopback.h"
 #include "RtcMedia.h"
 #include <tailrtc.h>
@@ -11,6 +12,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace tv {
 struct Rtc {
@@ -34,36 +36,44 @@ struct SessionDiag {
     std::string capture;
     std::string colorConvert;
     std::string error;
+    std::string errorCode;
     int width = 0;
     int height = 0;
     int fps = 0;
     int framesEncoded = 0;
+    bool hdr = false;
     uint64_t connectedAtMs = 0;
 };
 
 class Session {
 public:
-    Session(Rtc&, Display, int fps, int maxBitrate, bool showCursor = false);
+    Session(Rtc&, Display, int fps, int maxBitrate, bool showCursor = false,
+            Input::InputSink inputSink = nullptr, void* inputSinkCtx = nullptr);
     ~Session();
     bool valid() const { return transport_ != nullptr; }
 
     bool updateStream(std::optional<int> fps, std::optional<int> maxBitrate,
-                      std::optional<bool> showCursor = std::nullopt, std::string* err = nullptr);
+                      std::optional<bool> showCursor = std::nullopt, std::string* err = nullptr,
+                      std::optional<PixelSize> maxSize = std::nullopt);
     bool switchDisplay(Display display, std::optional<int> fps, std::optional<int> maxBitrate,
                        std::optional<bool> showCursor = std::nullopt,
                        std::optional<std::string> expectedDisplayId = std::nullopt);
     std::string currentDisplayId() const;
-    bool answer(const std::string& offer, const std::string& ip, bool audio,
+    bool answer(const std::string& offer, const std::vector<std::string>& hostIps, bool audio,
                 std::string& sdpOut, std::string& errOut,
                 const std::string& codec = "", const std::string& preferredCodec = "",
-                bool direct = false, int hevcLevel = 0, int maxWidth = 0, int maxHeight = 0);
+                bool direct = false, int hevcLevel = 0, int maxWidth = 0, int maxHeight = 0,
+                bool hdr = false);
     std::shared_ptr<StreamStats> stats = std::make_shared<StreamStats>();
     SessionDiag diagnostics() const;
     bool expired() const;
     void displayChanged();
     void sendMessage(const std::string& text);
+    void sendBinary(const uint8_t* data, size_t len);
+    void sendBinary(const std::vector<uint8_t>& data);
 
 private:
+    friend struct SessionBitrateTestAccess;
     static void onConnectedCb(void* ud);
     static void onDisconnectedCb(void* ud);
     static void onRequestKeyframeCb(void* ud);
@@ -71,13 +81,15 @@ private:
     static void onDataChannelOpenCb(void* ud, const char* label);
     static void onDataChannelMessageCb(void* ud, const uint8_t* data, size_t len);
 
+    void closeSession();
     void configureStream(int fps, int maxBitrate);
-    void startVideoLocked(VideoCodec codec, H264Profile h264Profile, CaptureFitPolicy fitPolicy);
+    void startVideoLocked(VideoCodec codec, H264Profile h264Profile, CaptureFitPolicy fitPolicy, bool hdr = false);
     void syncAudioLocked(bool wantAudio);
 
     Rtc& rtc_;
     Display display_;
     Input input_;
+    std::unique_ptr<TextFocusProbe> textFocus_;
     tailrtc_t* transport_ = nullptr;
     tailrtc_video_codec_t negotiatedCodec_ = TAILRTC_CODEC_H264;
     CaptureFitPolicy fitPolicy_{};
@@ -98,8 +110,9 @@ private:
     std::atomic<uint64_t> lastSasReqMs_{0};
     std::atomic<uint64_t> peerEventCount_{0};
     bool timerPeriodActive_ = false;
-    std::atomic<int> maxBitrateAtomic_{25000000};
-    std::atomic<int> lastTargetBitrate_{4000000};
+    int maxBitrateLimit_ = 25000000;
+    int lastTargetBitrate_ = 4000000;
+    bool hasTransportTarget_ = false;
     mutable std::mutex negotiation_;
     std::mutex videoMutex_;
     mutable std::mutex displayIdMutex_;

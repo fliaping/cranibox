@@ -1,5 +1,7 @@
 #include "tr_audio.h"
 #include "TailOpus.h"
+#include "tailrtc.h"
+#include "media_clock.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -12,6 +14,7 @@
 #include <pthread.h>
 #include <pipewire/pipewire.h>
 #include <spa/param/audio/format-utils.h>
+#include <spa/buffer/meta.h>
 #endif
 
 enum {
@@ -19,7 +22,7 @@ enum {
     TR_AUDIO_CHANNELS    = 2,
     TR_AUDIO_FRAME_SIZE  = 960, /* 20 ms at 48 kHz */
     TR_AUDIO_BITRATE_BPS = 128000,
-    TR_AUDIO_MAX_PACKET  = 1500,
+    TR_AUDIO_MAX_PACKET  = TAILRTC_AUDIO_MAX_PAYLOAD,
 };
 
 struct tr_audio {
@@ -29,7 +32,11 @@ struct tr_audio {
 
     float pcm_accum[TR_AUDIO_FRAME_SIZE * TR_AUDIO_CHANNELS];
     size_t accum_frames;
-    int64_t next_pts_us;
+    tr_media_audio_clock_t clock;
+    int64_t frame_pts_us;
+    int64_t last_sent_pts_us;
+    int clock_anchored;
+    int has_sent;
     bool running;
 
 #ifdef TAILREMOTE_HAS_PIPEWIRE
@@ -91,10 +98,23 @@ static void on_stream_process(void *userdata) {
 
     const float *src = (const float *)((const uint8_t *)buf->datas[0].data + offset);
     size_t frames_left = size / stride;
+    const struct spa_meta_header *header = spa_buffer_find_meta_data(
+        buf, SPA_META_Header, sizeof(struct spa_meta_header));
+    const bool discontinuity = header && (header->flags & SPA_META_HEADER_FLAG_DISCONT);
+    const bool has_pts = header && header->pts >= 0;
+    const int64_t buf_pts_us = has_pts ? header->pts / 1000LL : monotonic_us();
+    if (tr_media_audio_clock_sync(&audio->clock, buf_pts_us, has_pts ? 1 : 0,
+                                  audio->last_sent_pts_us, audio->has_sent,
+                                  TR_AUDIO_SAMPLE_RATE, TR_AUDIO_FRAME_SIZE,
+                                  &audio->clock_anchored, discontinuity ? 1 : 0)) {
+        audio->accum_frames = 0;
+    }
 
     while (frames_left > 0) {
         const size_t need = (size_t)TR_AUDIO_FRAME_SIZE - audio->accum_frames;
         const size_t take = (frames_left < need) ? frames_left : need;
+        const int64_t pts_us = tr_media_audio_take(&audio->clock, take, TR_AUDIO_SAMPLE_RATE);
+        if (audio->accum_frames == 0) audio->frame_pts_us = pts_us;
 
         memcpy(audio->pcm_accum + audio->accum_frames * TR_AUDIO_CHANNELS,
                src,
@@ -112,11 +132,9 @@ static void on_stream_process(void *userdata) {
                                                     pkt,
                                                     (int)sizeof(pkt));
                 if (pkt_len > 0) {
-                    if (audio->next_pts_us == 0) {
-                        audio->next_pts_us = monotonic_us();
-                    }
-                    audio->on_opus_pkt(pkt, (size_t)pkt_len, audio->next_pts_us, audio->userdata);
-                    audio->next_pts_us += 20000; /* 20 ms */
+                    audio->last_sent_pts_us = audio->frame_pts_us;
+                    audio->has_sent = 1;
+                    audio->on_opus_pkt(pkt, (size_t)pkt_len, audio->frame_pts_us, audio->userdata);
                 }
             }
             audio->accum_frames = 0;
@@ -126,10 +144,23 @@ static void on_stream_process(void *userdata) {
     pw_stream_queue_buffer(audio->stream, b);
 }
 
+static void on_stream_param_changed(void *userdata, uint32_t id, const struct spa_pod *param) {
+    struct tr_audio *audio = userdata;
+    if (id != SPA_PARAM_Format || !param) return;
+    uint8_t storage[128];
+    struct spa_pod_builder b = SPA_POD_BUILDER_INIT(storage, sizeof(storage));
+    const struct spa_pod *meta = spa_pod_builder_add_object(
+        &b, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta,
+        SPA_PARAM_META_type, SPA_POD_Id(SPA_META_Header),
+        SPA_PARAM_META_size, SPA_POD_Int(sizeof(struct spa_meta_header)));
+    pw_stream_update_params(audio->stream, &meta, 1);
+}
+
 static const struct pw_stream_events k_stream_events = {
     PW_VERSION_STREAM_EVENTS,
     .state_changed = on_stream_state_changed,
     .process = on_stream_process,
+    .param_changed = on_stream_param_changed,
 };
 
 #endif /* TAILREMOTE_HAS_PIPEWIRE */
@@ -163,7 +194,10 @@ int tr_audio_start(tr_audio_t *audio) {
     pthread_once(&g_pw_init_once, init_pipewire_once);
 
     audio->accum_frames = 0;
-    audio->next_pts_us = 0;
+    memset(&audio->clock, 0, sizeof(audio->clock));
+    audio->last_sent_pts_us = 0;
+    audio->clock_anchored = 0;
+    audio->has_sent = 0;
 
     audio->loop = pw_thread_loop_new("tailremote-audio", NULL);
     if (!audio->loop) {
@@ -269,7 +303,10 @@ void tr_audio_stop(tr_audio_t *audio) {
 #endif
 
     audio->accum_frames = 0;
-    audio->next_pts_us = 0;
+    memset(&audio->clock, 0, sizeof(audio->clock));
+    audio->last_sent_pts_us = 0;
+    audio->clock_anchored = 0;
+    audio->has_sent = 0;
     audio->running = false;
 }
 

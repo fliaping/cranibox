@@ -42,6 +42,7 @@ typedef enum {
     VAProfileH264High                = 7,
     VAProfileH264ConstrainedBaseline = 13,
     VAProfileHEVCMain                = 17,
+    VAProfileHEVCMain10              = 18,
 } VAProfile;
 
 /* Entrypoints */
@@ -59,7 +60,59 @@ typedef enum {
     VAConfigAttribEncMaxRefFrames   = 13,
     VAConfigAttribMaxPictureWidth   = 18,
     VAConfigAttribMaxPictureHeight  = 19,
+    VAConfigAttribEncHEVCFeatures   = 50,
+    VAConfigAttribEncHEVCBlockSizes = 51,
 } VAConfigAttribType;
+
+#define VA_FEATURE_NOT_SUPPORTED            0U
+#define VA_FEATURE_SUPPORTED                1U
+#define VA_FEATURE_REQUIRED                 2U
+
+typedef union _VAConfigAttribValEncHEVCFeatures {
+    struct {
+        uint32_t separate_colour_planes    : 2;
+        uint32_t scaling_lists             : 2;
+        uint32_t amp                       : 2;
+        uint32_t sao                       : 2;
+        uint32_t pcm                       : 2;
+        uint32_t temporal_mvp              : 2;
+        uint32_t strong_intra_smoothing    : 2;
+        uint32_t dependent_slices          : 2;
+        uint32_t sign_data_hiding          : 2;
+        uint32_t constrained_intra_pred    : 2;
+        uint32_t transform_skip            : 2;
+        uint32_t cu_qp_delta               : 2;
+        uint32_t weighted_prediction       : 2;
+        uint32_t transquant_bypass         : 2;
+        uint32_t deblocking_filter_disable : 2;
+        uint32_t reserved                  : 2;
+    } bits;
+    uint32_t value;
+} VAConfigAttribValEncHEVCFeatures;
+
+_Static_assert(sizeof(VAConfigAttribValEncHEVCFeatures) == sizeof(uint32_t),
+               "VAConfigAttribValEncHEVCFeatures must be 32 bits");
+
+typedef union _VAConfigAttribValEncHEVCBlockSizes {
+    struct {
+        uint32_t log2_max_coding_tree_block_size_minus3    : 2;
+        uint32_t log2_min_coding_tree_block_size_minus3    : 2;
+        uint32_t log2_min_luma_coding_block_size_minus3    : 2;
+        uint32_t log2_max_luma_transform_block_size_minus2 : 2;
+        uint32_t log2_min_luma_transform_block_size_minus2 : 2;
+        uint32_t max_max_transform_hierarchy_depth_inter   : 2;
+        uint32_t min_max_transform_hierarchy_depth_inter   : 2;
+        uint32_t max_max_transform_hierarchy_depth_intra   : 2;
+        uint32_t min_max_transform_hierarchy_depth_intra   : 2;
+        uint32_t log2_max_pcm_coding_block_size_minus3     : 2;
+        uint32_t log2_min_pcm_coding_block_size_minus3     : 2;
+        uint32_t reserved                                  : 10;
+    } bits;
+    uint32_t value;
+} VAConfigAttribValEncHEVCBlockSizes;
+
+_Static_assert(sizeof(VAConfigAttribValEncHEVCBlockSizes) == sizeof(uint32_t),
+               "VAConfigAttribValEncHEVCBlockSizes must be 32 bits");
 
 typedef struct _VAConfigAttrib {
     VAConfigAttribType type;
@@ -67,6 +120,10 @@ typedef struct _VAConfigAttrib {
 } VAConfigAttrib;
 
 /* RT formats */
+#define VA_RT_FORMAT_YUV420_10 0x00000100U
+#define VA_RT_FORMAT_RGB32_10 0x00200000U
+#define VA_FOURCC_P010 0x30313050U
+#define VA_FOURCC_A2B10G10R10 0x30334241U
 #define VA_RT_FORMAT_YUV420                 0x00000001U
 #define VA_RT_FORMAT_RGB32                  0x00020000U
 
@@ -615,86 +672,7 @@ typedef struct _VAEncSliceParameterBufferHEVC {
     uint32_t      va_reserved[VA_PADDING_MEDIUM - 2];
 } VAEncSliceParameterBufferHEVC;
 
-/* VA-VPP structures (va/va_vpp.h) */
-#define VA_FILTER_SCALING_DEFAULT           0x00000000U
-#define VA_FILTER_SCALING_FAST              0x00000100U
-#define VA_SOURCE_RANGE_UNKNOWN             0
-#define VA_SOURCE_RANGE_REDUCED             1
-#define VA_SOURCE_RANGE_FULL                2
-
-typedef struct _VARectangle {
-    int16_t  x;
-    int16_t  y;
-    uint16_t width;
-    uint16_t height;
-} VARectangle;
-
-typedef enum _VAProcColorStandardType {
-    VAProcColorStandardNone       = 0,
-    VAProcColorStandardBT601      = 1,
-    VAProcColorStandardBT709      = 2,
-    VAProcColorStandardSRGB       = 8,
-    VAProcColorStandardExplicit   = 13,
-} VAProcColorStandardType;
-
-#define VA_MIRROR_NONE       0x00000000U
-#define VA_MIRROR_HORIZONTAL 0x00000001U
-#define VA_MIRROR_VERTICAL   0x00000002U
-
-typedef enum _VAProcMode {
-    VAProcDefaultMode     = 0,
-    VAProcPowerSavingMode = 1,
-    VAProcPerformanceMode = 2,
-} VAProcMode;
-
-typedef struct _VAProcColorProperties {
-    uint8_t chroma_sample_location;
-    uint8_t color_range;
-    uint8_t colour_primaries;
-    uint8_t transfer_characteristics;
-    uint8_t matrix_coefficients;
-    uint8_t reserved[3];
-} VAProcColorProperties;
-
-typedef struct _VABlendState {
-    unsigned int flags;
-    float        global_alpha;
-    float        min_luma;
-    float        max_luma;
-} VABlendState;
-
-typedef struct _VAProcPipelineParameterBuffer {
-    VASurfaceID             surface;
-    const VARectangle      *surface_region;
-    VAProcColorStandardType surface_color_standard;
-    const VARectangle      *output_region;
-    uint32_t                output_background_color;
-    VAProcColorStandardType output_color_standard;
-    uint32_t                pipeline_flags;
-    uint32_t                filter_flags;
-    VABufferID             *filters;
-    uint32_t                num_filters;
-    VASurfaceID            *forward_references;
-    uint32_t                num_forward_references;
-    VASurfaceID            *backward_references;
-    uint32_t                num_backward_references;
-    uint32_t                rotation_state;
-    const VABlendState     *blend_state;
-    uint32_t                mirror_state;
-    VASurfaceID            *additional_outputs;
-    uint32_t                num_additional_outputs;
-    uint32_t                input_surface_flag;
-    uint32_t                output_surface_flag;
-    VAProcColorProperties   input_color_properties;
-    VAProcColorProperties   output_color_properties;
-    VAProcMode              processing_mode;
-    void                   *output_hdr_metadata;
-#if defined(__AMD64__) || defined(__x86_64__) || defined(__amd64__) || defined(__LP64__)
-    uint32_t                va_reserved[VA_PADDING_LARGE - 16];
-#else
-    uint32_t                va_reserved[VA_PADDING_LARGE - 13];
-#endif
-} VAProcPipelineParameterBuffer;
+#include "tr_vaapi_abi_vpp.h"
 
 /* Function pointer types for dlopen("libva.so.2") + dlopen("libva-drm.so.2") */
 typedef VADisplay (*PFN_vaGetDisplayDRM)(int fd);

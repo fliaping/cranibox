@@ -40,7 +40,6 @@ void tr_jb_uint(tr_jb_t *jb, uint64_t val);
 void tr_jb_double(tr_jb_t *jb, double val);
 void tr_jb_bool(tr_jb_t *jb, bool val);
 void tr_jb_null(tr_jb_t *jb);
-void tr_jb_raw(tr_jb_t *jb, const char *raw_json, size_t len);
 
 /* Convenience key-value helpers inside an object */
 void tr_jb_kv_str(tr_jb_t *jb, const char *key, const char *val);
@@ -48,7 +47,6 @@ void tr_jb_kv_int(tr_jb_t *jb, const char *key, int64_t val);
 void tr_jb_kv_uint(tr_jb_t *jb, const char *key, uint64_t val);
 void tr_jb_kv_double(tr_jb_t *jb, const char *key, double val);
 void tr_jb_kv_bool(tr_jb_t *jb, const char *key, bool val);
-void tr_jb_kv_null(tr_jb_t *jb, const char *key);
 void tr_jb_kv_obj_begin(tr_jb_t *jb, const char *key);
 void tr_jb_kv_arr_begin(tr_jb_t *jb, const char *key);
 

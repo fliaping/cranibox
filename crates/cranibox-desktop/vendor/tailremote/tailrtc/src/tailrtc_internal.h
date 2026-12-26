@@ -10,8 +10,35 @@
 
 #include "tailrtc_platform.h"
 
+static inline uint16_t tailrtc_rd_be16(const uint8_t *p)
+{
+    return (uint16_t)(((uint16_t)p[0] << 8) | (uint16_t)p[1]);
+}
+
+static inline uint32_t tailrtc_rd_be32(const uint8_t *p)
+{
+    return ((uint32_t)p[0] << 24) |
+           ((uint32_t)p[1] << 16) |
+           ((uint32_t)p[2] << 8)  |
+           (uint32_t)p[3];
+}
+
+static inline void tailrtc_wr_be16(uint8_t *p, uint16_t v)
+{
+    p[0] = (uint8_t)((v >> 8) & 0xFFu);
+    p[1] = (uint8_t)(v & 0xFFu);
+}
+
+static inline void tailrtc_wr_be32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)((v >> 24) & 0xFFu);
+    p[1] = (uint8_t)((v >> 16) & 0xFFu);
+    p[2] = (uint8_t)((v >> 8) & 0xFFu);
+    p[3] = (uint8_t)(v & 0xFFu);
+}
+
 /* ---- Slab ring buffer (zero malloc on hot RTP send path) ---- */
-#define TAILRTC_SLAB_SLOTS 1024u
+#define TAILRTC_SLAB_SLOTS 2048u
 #define TAILRTC_SLAB_MASK  (TAILRTC_SLAB_SLOTS - 1u)
 #define TAILRTC_SLAB_SLOT_SIZE 1500u
 
@@ -47,6 +74,7 @@ void tailrtc_slab_commit_write_ex(tailrtc_slab_t *slab,
 const uint8_t *tailrtc_slab_peek_read(tailrtc_slab_t *slab, uint32_t *out_idx, uint16_t *out_len, uint64_t *out_enqueue_ms);
 tailrtc_slab_slot_t *tailrtc_slab_peek_slot(tailrtc_slab_t *slab, uint32_t *out_idx);
 void tailrtc_slab_release_read(tailrtc_slab_t *slab, uint32_t idx);
+uint32_t tailrtc_slab_used(const tailrtc_slab_t *slab);
 
 /* ---- SDP Parser & Answer Generator ---- */
 #define TAILRTC_MAX_CANDIDATES 16
@@ -94,6 +122,7 @@ typedef struct tailrtc_sdp_offer_s {
     uint8_t rtx_pt;  /* 0 if RTX not offered for selected video_pt */
     char h264_profile_level_id[16];
     int h264_packetization_mode;
+    int h265_profile_id;
     char video_fmtp[128]; /* raw fmtp for H.265 (or H.264) */
 
     int rtcp_mux;
@@ -148,6 +177,7 @@ typedef struct tailrtc_sdp_answer_params_s {
 
 int tailrtc_sdp_parse_offer(const char *sdp, tailrtc_sdp_offer_t *out);
 int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tailrtc_sdp_offer_t *out);
+int tailrtc_sdp_audio_send_enabled(const tailrtc_sdp_offer_t *offer);
 int tailrtc_sdp_generate_answer(const tailrtc_sdp_answer_params_t *params,
                                 char *out_buf,
                                 size_t out_cap);
@@ -268,6 +298,8 @@ typedef struct tailrtc_rtp_sender_s {
     uint32_t octets_sent;
     uint32_t last_rtp_ts;
     uint64_t last_rtp_mono_ms;
+    uint64_t clock_mono_ms;
+    uint32_t clock_rtp_ts;
 } tailrtc_rtp_sender_t;
 
 void tailrtc_rtp_sender_init(tailrtc_rtp_sender_t *sender,
@@ -278,6 +310,10 @@ void tailrtc_rtp_sender_init(tailrtc_rtp_sender_t *sender,
 void tailrtc_rtp_sender_set_playout_delay(tailrtc_rtp_sender_t *sender,
                                           uint8_t ext_id);
 
+void tailrtc_rtp_sender_set_playout_delay_bounds(tailrtc_rtp_sender_t *sender,
+                                                 unsigned min_10ms,
+                                                 unsigned max_10ms);
+
 void tailrtc_rtp_sender_update_playout_delay(tailrtc_rtp_sender_t *sender,
                                              double rtt_ms);
 
@@ -286,6 +322,16 @@ void tailrtc_rtp_sender_set_twcc(tailrtc_rtp_sender_t *sender,
 
 size_t tailrtc_rtp_sender_header_len(const tailrtc_rtp_sender_t *sender);
 uint8_t tailrtc_rtp_sender_twcc_offset(const tailrtc_rtp_sender_t *sender);
+size_t tailrtc_rtp_effective_max_payload(const tailrtc_rtp_sender_t *sender);
+
+typedef struct tailrtc_nal_cursor_s {
+    const uint8_t *buf;
+    size_t len;
+    size_t off;
+    int is_avcc;
+} tailrtc_nal_cursor_t;
+
+int tailrtc_nal_next(tailrtc_nal_cursor_t *cur, const uint8_t **out_ptr, size_t *out_len);
 
 typedef uint8_t *(*tailrtc_rtp_acquire_buf_t)(void *ctx, size_t *out_cap);
 typedef int (*tailrtc_rtp_commit_buf_t)(void *ctx, size_t pkt_len);
@@ -403,8 +449,9 @@ void tailrtc_sctp_start(tailrtc_sctp_t *sctp, uint64_t now_ms);
 int tailrtc_sctp_feed_packet(tailrtc_sctp_t *sctp, const uint8_t *pkt, size_t len, uint64_t now_ms);
 void tailrtc_sctp_tick(tailrtc_sctp_t *sctp, uint64_t now_ms);
 
-/* Thread-safe enqueue for user UTF-8 string messages (drains on I/O thread). */
+/* Thread-safe enqueue for user DataChannel messages (drains on I/O thread). */
 int tailrtc_sctp_enqueue_text(tailrtc_sctp_t *sctp, const char *utf8, size_t len);
+int tailrtc_sctp_enqueue_binary(tailrtc_sctp_t *sctp, const uint8_t *data, size_t len);
 
 /* Direct I/O-thread send of a message on a specific stream/PPID (used for DCEP & tests). */
 int tailrtc_sctp_send_message(tailrtc_sctp_t *sctp,
@@ -418,12 +465,19 @@ int tailrtc_sctp_is_established(const tailrtc_sctp_t *sctp);
 int tailrtc_sctp_is_dc_open(const tailrtc_sctp_t *sctp);
 
 /* ---- Session internal state & cross-module declarations ---- */
-#define TAILRTC_STUN_TX_RING 32u
+#define TAILRTC_STUN_TX_RING 128u
+#define TAILRTC_MAX_PENDING_PEERS 8u
 #define TAILRTC_HISTORY_SLOTS 2048u
 #define TAILRTC_HISTORY_MASK  (TAILRTC_HISTORY_SLOTS - 1u)
 #define TAILRTC_AUDIO_RING_SLOTS 64u
 #define TAILRTC_AUDIO_RING_MASK  (TAILRTC_AUDIO_RING_SLOTS - 1u)
-#define TAILRTC_AUDIO_SLOT_MAX   512u
+#define TAILRTC_AUDIO_SLOT_MAX   TAILRTC_AUDIO_MAX_PAYLOAD
+
+typedef struct tailrtc_pending_peer_s {
+    struct sockaddr_storage addr;
+    socklen_t len;
+    int verified;
+} tailrtc_pending_peer_t;
 
 typedef struct tailrtc_audio_slot_s {
     _Alignas(4) uint8_t data[TAILRTC_AUDIO_SLOT_MAX];
@@ -458,6 +512,7 @@ struct tailrtc_s {
     char local_ufrag[16];
     char local_pwd[32];
     char preferred_codec[16];
+    int prefer_h265_main10;
     uint64_t ice_tie_breaker;
     uint32_t video_ssrc;
     uint32_t rtx_ssrc;
@@ -479,9 +534,9 @@ struct tailrtc_s {
     socklen_t remote_addr_len;
     int has_remote_addr;
     int remote_nominated;
-    struct sockaddr_storage pending_remote_addr;
-    socklen_t pending_remote_addr_len;
-    int has_pending_remote_addr;
+    tailrtc_pending_peer_t pending_peers[TAILRTC_MAX_PENDING_PEERS];
+    size_t pending_peer_count;
+    int dtls_rx_seen;
     uint64_t last_consent_ms;
 
     tailrtc_dtls_t *dtls;
@@ -519,6 +574,9 @@ struct tailrtc_s {
     int tx_mid_frame;
     uint32_t tx_mid_frame_ts;
     uint64_t socket_stall_since_ms;
+    uint64_t last_impairment_us;
+    int playout_elevated;
+    uint64_t last_audio_send_us;
     tailrtc_bwe_t bwe;
     tailrtc_rtp_hist_entry_t rtp_history[TAILRTC_HISTORY_SLOTS];
 
@@ -543,6 +601,8 @@ struct tailrtc_s {
     _Atomic int dtls_failed;
     _Atomic int disconnected_notified;
     _Atomic uint64_t last_kf_req_ms;
+    _Atomic int slab_kf_pending;
+    _Atomic int slab_oversized_stepdown;
 
     tailrtc_mutex_t stats_lock;
     uint64_t packets_sent;
@@ -562,12 +622,12 @@ struct tailrtc_s {
     uint32_t available_outgoing_bitrate_bps;
     uint32_t target_bitrate_bps;
     tailrtc_video_codec_t negotiated_codec;
-    uint8_t negotiated_h264_pt;
     uint8_t negotiated_video_pt;
     uint8_t negotiated_rtx_pt;
     uint8_t negotiated_twcc_ext_id;
     char negotiated_profile_level_id[16];
     char negotiated_fmtp[128];
+    int negotiated_h265_profile_id;
 };
 
 /* Crypto helpers (tailrtc_crypto.c) */
@@ -595,17 +655,21 @@ void tailrtc_sctp_dc_open_cb(void *ctx, uint16_t stream_id, const char *label);
 void tailrtc_sctp_dc_msg_cb(void *ctx, uint16_t stream_id, uint32_t ppid,
                             const uint8_t *data, size_t len);
 void tailrtc_fire_target_bitrate(tailrtc_t *rtc, uint32_t bitrate_bps);
-void tailrtc_fire_request_keyframe(tailrtc_t *rtc);
+int tailrtc_fire_request_keyframe(tailrtc_t *rtc);
+uint32_t tailrtc_video_frame_packet_count(const tailrtc_rtp_sender_t *sender,
+                                          const tailrtc_video_frame_t *frame);
 int tailrtc_transport_start_io(tailrtc_t *rtc);
 
 /* Media TX/RX, pacer, NACK/RTX, RTCP (tailrtc_media.c) */
 int tailrtc_maybe_send_rtcp_sr(tailrtc_t *rtc);
+void tailrtc_update_playout_delay(tailrtc_t *rtc, double rtt_ms);
 void tailrtc_handle_rtcp_packet(tailrtc_t *rtc, uint8_t *rx_buf, size_t len);
 void tailrtc_drain_audio_ring(tailrtc_t *rtc);
 int tailrtc_drain_tx_slab(tailrtc_t *rtc);
 
 /* ---- Utility ---- */
 uint64_t tailrtc_now_ms(void);
+uint64_t tailrtc_media_now_ms(void);
 uint64_t tailrtc_now_us(void);
 uint64_t tailrtc_now_unix_us(void);
 

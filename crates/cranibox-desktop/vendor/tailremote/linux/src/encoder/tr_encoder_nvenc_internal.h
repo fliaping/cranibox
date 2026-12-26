@@ -14,12 +14,6 @@
 #include <string.h>
 #include <time.h>
 
-/* DRM FourCC helpers */
-#define TR_FOURCC(a, b, c, d) \
-    ((uint32_t)(a) | ((uint32_t)(b) << 8) | ((uint32_t)(c) << 16) | ((uint32_t)(d) << 24))
-#define TR_DRM_FORMAT_ABGR8888 TR_FOURCC('A', 'B', '2', '4')
-#define TR_DRM_FORMAT_XBGR8888 TR_FOURCC('X', 'B', '2', '4')
-
 typedef struct {
     void *cuda_so;
     void *nvenc_so;
@@ -35,6 +29,10 @@ typedef struct {
     PFN_cuMemFree_v2       cuMemFree;
     PFN_cuMemcpy2DAsync_v2 cuMemcpy2DAsync;
     PFN_cuMemcpy2D_v2      cuMemcpy2D;
+    PFN_cuModuleLoadData    cuModuleLoadData;
+    PFN_cuModuleUnload      cuModuleUnload;
+    PFN_cuModuleGetFunction cuModuleGetFunction;
+    PFN_cuLaunchKernel      cuLaunchKernel;
 
     PFN_NvEncodeAPIGetMaxSupportedVersion getMaxSupportedVersion;
     PFN_NvEncodeAPICreateInstance         createInstance;
@@ -48,6 +46,7 @@ typedef struct tr_nvenc_ctx {
     void           *nv_enc;
 
     tr_codec_t      codec;
+    bool            hdr;
     uint32_t        width;
     uint32_t        height;
     uint32_t        fps;
@@ -64,6 +63,13 @@ typedef struct tr_nvenc_ctx {
     NV_ENC_OUTPUT_PTR     bitstream_buf;
     uint8_t              *scale_buf;
     size_t                scale_buf_size;
+    CUmodule              scale_mod;
+    CUfunction            scale_fn;
+    bool                  scale_ptx_failed;
+    CUdeviceptr           cu_src_buf;
+    size_t                cu_src_pitch;
+    uint32_t              cu_src_w;
+    uint32_t              cu_src_h;
 
     uint32_t     frame_idx;
     bool         first_frame;
@@ -75,3 +81,5 @@ typedef struct tr_nvenc_ctx {
 bool tr_nvenc_load_libs(nvenc_libs_t *l);
 void tr_nvenc_unload_libs(nvenc_libs_t *l);
 bool tr_nvenc_codec_guid_supported(const nvenc_libs_t *l, void *nv_enc, const NV_ENC_GUID *target);
+int tr_nvenc_scale_gpu(tr_nvenc_ctx_t *enc, const tr_frame_t *frame, size_t src_pitch);
+void tr_nvenc_scale_destroy(tr_nvenc_ctx_t *enc);

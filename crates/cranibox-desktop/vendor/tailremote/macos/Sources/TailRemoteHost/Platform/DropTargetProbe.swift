@@ -360,34 +360,27 @@ final class DropTargetProbe {
     nonisolated private static func queryFinderPathViaAppleScript(windowNumber: Int, bounds: CGRect) -> String? {
         let script = """
         on run argv
-          if (count of argv) < 5 then return ""
-          set targetID to (item 1 of argv) as integer
-          set tLeft to (item 2 of argv) as integer
-          set tTop to (item 3 of argv) as integer
-          set tRight to (item 4 of argv) as integer
-          set tBottom to (item 5 of argv) as integer
-          tell application "Finder"
-            if (count of Finder windows) is 0 then return ""
-            repeat with w in Finder windows
-              try
-                if (id of w) is targetID then
-                  return POSIX path of (target of w as alias)
-                end if
-              end try
-            end repeat
-            repeat with w in Finder windows
-              try
-                set b to bounds of w
-                if ((item 1 of b) - tLeft) >= -2 and ((item 1 of b) - tLeft) <= 2 and ¬
-                   ((item 2 of b) - tTop) >= -2 and ((item 2 of b) - tTop) <= 2 and ¬
-                   ((item 3 of b) - tRight) >= -2 and ((item 3 of b) - tRight) <= 2 and ¬
-                   ((item 4 of b) - tBottom) >= -2 and ((item 4 of b) - tBottom) <= 2 then
-                  return POSIX path of (target of w as alias)
-                end if
-              end try
-            end repeat
-          end tell
-          return ""
+        if (count of argv) < 5 then return ""
+        set targetID to (item 1 of argv) as integer
+        set tLeft to (item 2 of argv) as integer
+        set tTop to (item 3 of argv) as integer
+        set tRight to (item 4 of argv) as integer
+        set tBottom to (item 5 of argv) as integer
+        tell application "Finder"
+        if (count of Finder windows) is 0 then return ""
+        repeat with w in Finder windows
+        try
+        if (id of w) is targetID then return POSIX path of (target of w as alias)
+        end try
+        end repeat
+        repeat with w in Finder windows
+        try
+        set b to bounds of w
+        if ((item 1 of b) - tLeft) >= -2 and ((item 1 of b) - tLeft) <= 2 and ((item 2 of b) - tTop) >= -2 and ((item 2 of b) - tTop) <= 2 and ((item 3 of b) - tRight) >= -2 and ((item 3 of b) - tRight) <= 2 and ((item 4 of b) - tBottom) >= -2 and ((item 4 of b) - tBottom) <= 2 then return POSIX path of (target of w as alias)
+        end try
+        end repeat
+        end tell
+        return ""
         end run
         """
         let proc = Process()

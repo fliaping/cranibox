@@ -6,8 +6,8 @@
 #include "idle-inhibit-unstable-v1-client-protocol.h"
 #include "linux-dmabuf-unstable-v1-client-protocol.h"
 #include "wlr-screencopy-unstable-v1-client-protocol.h"
+#include "xdg-output-unstable-v1-client-protocol.h"
 
-#include <dlfcn.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,18 +15,8 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
-/* DRM FourCC codes */
-#define TR_FOURCC(a, b, c, d) \
-    ((uint32_t)(a) | ((uint32_t)(b) << 8) | ((uint32_t)(c) << 16) | ((uint32_t)(d) << 24))
-#define TR_DRM_FORMAT_ARGB8888 TR_FOURCC('A', 'R', '2', '4')
-#define TR_DRM_FORMAT_XRGB8888 TR_FOURCC('X', 'R', '2', '4')
-#define TR_DRM_FORMAT_ABGR8888 TR_FOURCC('A', 'B', '2', '4')
-#define TR_DRM_FORMAT_XBGR8888 TR_FOURCC('X', 'B', '2', '4')
-
-#define TR_GBM_BO_USE_RENDERING (1U << 2)
-#define TR_GBM_BO_USE_LINEAR    (1U << 4)
-
-static atomic_uint_fast64_t g_next_dmabuf_id = 1;
+static struct wl_output *select_target_output(tr_capture_t *cap);
+static void try_rebind_target_output(tr_capture_t *cap);
 
 static uint32_t wl_shm_to_drm_format(uint32_t wl_fmt) {
     switch (wl_fmt) {
@@ -122,216 +112,6 @@ static int shm_buf_ensure(struct wl_shm *shm, shm_buf_t *b,
     return 0;
 }
 
-static bool is_supported_dmabuf_format(uint32_t fmt) {
-    return fmt == TR_DRM_FORMAT_ARGB8888 || fmt == TR_DRM_FORMAT_XRGB8888 ||
-           fmt == TR_DRM_FORMAT_ABGR8888 || fmt == TR_DRM_FORMAT_XBGR8888;
-}
-
-static bool drm_render_node_is_nvidia(int render_idx) {
-    char sysfs_path[128];
-    snprintf(sysfs_path, sizeof(sysfs_path),
-             "/sys/class/drm/renderD%d/device/vendor", render_idx);
-    FILE *f = fopen(sysfs_path, "r");
-    if (!f) {
-        return false;
-    }
-    char buf[32];
-    bool is_nv = false;
-    if (fgets(buf, sizeof(buf), f)) {
-        if (strtoul(buf, NULL, 0) == 0x10deUL) {
-            is_nv = true;
-        }
-    }
-    fclose(f);
-    return is_nv;
-}
-
-static bool gbm_init_device(tr_capture_t *cap) {
-    memset(&cap->gbm, 0, sizeof(cap->gbm));
-    cap->drm_fd = -1;
-    cap->gbm_dev = NULL;
-
-    cap->gbm.so = dlopen("libgbm.so.1", RTLD_LAZY | RTLD_LOCAL);
-    if (!cap->gbm.so) {
-        return false;
-    }
-    cap->gbm.create_device   = (pfn_gbm_create_device)dlsym(cap->gbm.so, "gbm_create_device");
-    cap->gbm.device_destroy  = (pfn_gbm_device_destroy)dlsym(cap->gbm.so, "gbm_device_destroy");
-    cap->gbm.bo_create       = (pfn_gbm_bo_create)dlsym(cap->gbm.so, "gbm_bo_create");
-    cap->gbm.bo_destroy      = (pfn_gbm_bo_destroy)dlsym(cap->gbm.so, "gbm_bo_destroy");
-    cap->gbm.bo_get_fd       = (pfn_gbm_bo_get_fd)dlsym(cap->gbm.so, "gbm_bo_get_fd");
-    cap->gbm.bo_get_stride   = (pfn_gbm_bo_get_stride)dlsym(cap->gbm.so, "gbm_bo_get_stride");
-    cap->gbm.bo_get_offset   = (pfn_gbm_bo_get_offset)dlsym(cap->gbm.so, "gbm_bo_get_offset");
-    cap->gbm.bo_get_modifier = (pfn_gbm_bo_get_modifier)dlsym(cap->gbm.so, "gbm_bo_get_modifier");
-
-    if (!cap->gbm.create_device || !cap->gbm.device_destroy ||
-        !cap->gbm.bo_create || !cap->gbm.bo_destroy ||
-        !cap->gbm.bo_get_fd || !cap->gbm.bo_get_stride) {
-        dlclose(cap->gbm.so);
-        memset(&cap->gbm, 0, sizeof(cap->gbm));
-        return false;
-    }
-
-    for (int idx = 128; idx <= 135; idx++) {
-        if (drm_render_node_is_nvidia(idx)) {
-            continue;
-        }
-        char dev_path[64];
-        snprintf(dev_path, sizeof(dev_path), "/dev/dri/renderD%d", idx);
-        int fd = open(dev_path, O_RDWR | O_CLOEXEC);
-        if (fd < 0) {
-            continue;
-        }
-        struct gbm_device *dev = cap->gbm.create_device(fd);
-        if (dev) {
-            cap->drm_fd  = fd;
-            cap->gbm_dev = dev;
-            return true;
-        }
-        close(fd);
-    }
-
-    dlclose(cap->gbm.so);
-    memset(&cap->gbm, 0, sizeof(cap->gbm));
-    return false;
-}
-
-static void dmabuf_buf_destroy(tr_capture_t *cap, dmabuf_buf_t *b) {
-    if (b->wl_buf) {
-        wl_buffer_destroy(b->wl_buf);
-        b->wl_buf = NULL;
-    }
-    if (b->fd >= 0) {
-        close(b->fd);
-        b->fd = -1;
-    }
-    if (b->bo && cap->gbm.bo_destroy) {
-        cap->gbm.bo_destroy(b->bo);
-        b->bo = NULL;
-    }
-    b->width      = 0;
-    b->height     = 0;
-    b->stride     = 0;
-    b->offset     = 0;
-    b->drm_format = 0;
-    b->modifier   = 0;
-    b->id         = 0;
-}
-
-typedef struct {
-    struct wl_buffer *wl_buf;
-    bool              done;
-    bool              failed;
-} dmabuf_create_state_t;
-
-static void dmabuf_params_created(void *data, struct zwp_linux_buffer_params_v1 *params,
-                                  struct wl_buffer *buffer) {
-    (void)params;
-    dmabuf_create_state_t *st = (dmabuf_create_state_t *)data;
-    st->wl_buf = buffer;
-    st->done   = true;
-}
-
-static void dmabuf_params_failed(void *data, struct zwp_linux_buffer_params_v1 *params) {
-    (void)params;
-    dmabuf_create_state_t *st = (dmabuf_create_state_t *)data;
-    st->failed = true;
-    st->done   = true;
-}
-
-static const struct zwp_linux_buffer_params_v1_listener k_dmabuf_params_listener = {
-    .created = dmabuf_params_created,
-    .failed  = dmabuf_params_failed,
-};
-
-static int dmabuf_buf_ensure(tr_capture_t *cap, dmabuf_buf_t *b,
-                             uint32_t w, uint32_t h, uint32_t drm_fmt) {
-    if (b->wl_buf && b->width == w && b->height == h && b->drm_format == drm_fmt) {
-        return 0;
-    }
-
-    dmabuf_buf_destroy(cap, b);
-
-    if (!cap->gbm_dev || !cap->linux_dmabuf || cap->dmabuf_ver < 1 || w == 0 || h == 0) {
-        return -1;
-    }
-
-    struct gbm_bo *bo = cap->gbm.bo_create(cap->gbm_dev, w, h, drm_fmt,
-                                           TR_GBM_BO_USE_RENDERING | TR_GBM_BO_USE_LINEAR);
-    if (!bo) {
-        return -1;
-    }
-
-    int fd = cap->gbm.bo_get_fd(bo);
-    if (fd < 0) {
-        cap->gbm.bo_destroy(bo);
-        return -1;
-    }
-
-    uint32_t stride = cap->gbm.bo_get_stride(bo);
-    uint32_t offset = cap->gbm.bo_get_offset ? cap->gbm.bo_get_offset(bo, 0) : 0;
-    uint64_t mod    = cap->gbm.bo_get_modifier ? cap->gbm.bo_get_modifier(bo) : 0;
-
-    struct wl_event_queue *q = wl_display_create_queue(cap->dpy);
-    if (!q) {
-        close(fd);
-        cap->gbm.bo_destroy(bo);
-        return -1;
-    }
-
-    struct zwp_linux_buffer_params_v1 *params =
-        zwp_linux_dmabuf_v1_create_params(cap->linux_dmabuf);
-    if (!params) {
-        wl_event_queue_destroy(q);
-        close(fd);
-        cap->gbm.bo_destroy(bo);
-        return -1;
-    }
-
-    dmabuf_create_state_t st;
-    memset(&st, 0, sizeof(st));
-    wl_proxy_set_queue((struct wl_proxy *)params, q);
-    zwp_linux_buffer_params_v1_add_listener(params, &k_dmabuf_params_listener, &st);
-    zwp_linux_buffer_params_v1_add(params, fd, 0, offset, stride,
-                                   (uint32_t)(mod >> 32),
-                                   (uint32_t)(mod & 0xFFFFFFFFU));
-    zwp_linux_buffer_params_v1_create(params, (int32_t)w, (int32_t)h, drm_fmt, 0);
-    wl_display_roundtrip_queue(cap->dpy, q);
-    zwp_linux_buffer_params_v1_destroy(params);
-
-    if (st.wl_buf) {
-        wl_proxy_set_queue((struct wl_proxy *)st.wl_buf, NULL);
-    }
-    wl_event_queue_destroy(q);
-
-    if (!st.done || st.failed || !st.wl_buf) {
-        if (st.wl_buf) {
-            wl_buffer_destroy(st.wl_buf);
-        }
-        close(fd);
-        cap->gbm.bo_destroy(bo);
-        return -1;
-    }
-
-    b->bo         = bo;
-    b->fd         = fd;
-    b->width      = w;
-    b->height     = h;
-    b->stride     = stride;
-    b->offset     = offset;
-    b->drm_format = drm_fmt;
-    b->modifier   = mod;
-    b->id         = (uint64_t)atomic_fetch_add(&g_next_dmabuf_id, 1);
-    b->wl_buf     = st.wl_buf;
-    return 0;
-}
-
-void tr_capture_release_dmabufs(tr_capture_t *cap) {
-    for (int i = 0; i < TR_BUF_SLOTS; i++) {
-        dmabuf_buf_destroy(cap, &cap->dmabufs[i]);
-    }
-}
-
 /* wl_output listener (v4 provides output name directly) */
 static void output_handle_geometry(void *data, struct wl_output *o, int32_t x, int32_t y,
                                    int32_t pw, int32_t ph, int32_t subpixel,
@@ -345,10 +125,23 @@ static void output_handle_mode(void *data, struct wl_output *o, uint32_t flags,
     wl_output_entry_t *entry = (wl_output_entry_t *)data;
     if ((flags & WL_OUTPUT_MODE_CURRENT) && refresh > 0) {
         entry->refresh_hz = (refresh + 500) / 1000;
+        if (entry->cap && entry->output == entry->cap->target_output) {
+            entry->cap->monitor_hz = entry->refresh_hz;
+        }
     }
 }
 static void output_handle_done(void *data, struct wl_output *o) {
-    (void)data; (void)o;
+    (void)o;
+    wl_output_entry_t *entry = (wl_output_entry_t *)data;
+    if (!entry || !entry->cap) {
+        return;
+    }
+    if (entry->name[0] == '\0' && !entry->cap->xdg_output_mgr) {
+        snprintf(entry->name, sizeof(entry->name), "wl_output-%u", entry->global_name);
+    }
+    if (entry->name[0] != '\0') {
+        try_rebind_target_output(entry->cap);
+    }
 }
 static void output_handle_scale(void *data, struct wl_output *o, int32_t factor) {
     (void)data; (void)o; (void)factor;
@@ -373,6 +166,103 @@ static const struct wl_output_listener k_output_listener = {
     .description = output_handle_description,
 };
 
+static void xdg_output_handle_logical_position(void *data, struct zxdg_output_v1 *xo,
+                                               int32_t x, int32_t y) {
+    (void)data; (void)xo; (void)x; (void)y;
+}
+static void xdg_output_handle_logical_size(void *data, struct zxdg_output_v1 *xo,
+                                           int32_t w, int32_t h) {
+    (void)data; (void)xo; (void)w; (void)h;
+}
+static void xdg_output_handle_done(void *data, struct zxdg_output_v1 *xo) {
+    (void)xo;
+    wl_output_entry_t *entry = (wl_output_entry_t *)data;
+    if (!entry || !entry->cap) {
+        return;
+    }
+    if (entry->name[0] == '\0') {
+        snprintf(entry->name, sizeof(entry->name), "wl_output-%u", entry->global_name);
+    }
+    try_rebind_target_output(entry->cap);
+}
+static void xdg_output_handle_name(void *data, struct zxdg_output_v1 *xo, const char *name) {
+    (void)xo;
+    wl_output_entry_t *entry = (wl_output_entry_t *)data;
+    if (name && name[0] && entry->name[0] == '\0') {
+        snprintf(entry->name, sizeof(entry->name), "%s", name);
+    }
+}
+static void xdg_output_handle_description(void *data, struct zxdg_output_v1 *xo, const char *desc) {
+    (void)data; (void)xo; (void)desc;
+}
+
+static const struct zxdg_output_v1_listener k_xdg_output_listener = {
+    .logical_position = xdg_output_handle_logical_position,
+    .logical_size     = xdg_output_handle_logical_size,
+    .done             = xdg_output_handle_done,
+    .name             = xdg_output_handle_name,
+    .description      = xdg_output_handle_description,
+};
+
+#ifdef ZWP_LINUX_DMABUF_V1_GET_DEFAULT_FEEDBACK_SINCE_VERSION
+static void dmabuf_feedback_done(void *data, struct zwp_linux_dmabuf_feedback_v1 *fb) {
+    (void)data; (void)fb;
+}
+
+static void dmabuf_feedback_format_table(void *data, struct zwp_linux_dmabuf_feedback_v1 *fb,
+                                         int32_t fd, uint32_t size) {
+    (void)fb;
+    tr_capture_dmabuf_set_format_table((tr_capture_t *)data, fd, size);
+}
+
+static void dmabuf_feedback_main_device(void *data, struct zwp_linux_dmabuf_feedback_v1 *fb,
+                                        struct wl_array *device) {
+    (void)fb;
+    tr_capture_t *cap = (tr_capture_t *)data;
+    if (cap && device && device->size == sizeof(dev_t)) {
+        memcpy(&cap->dmabuf_main_device, device->data, sizeof(dev_t));
+        cap->has_dmabuf_main_device = true;
+    }
+}
+
+static void dmabuf_feedback_tranche_done(void *data, struct zwp_linux_dmabuf_feedback_v1 *fb) {
+    (void)data; (void)fb;
+}
+
+static void dmabuf_feedback_tranche_target_device(void *data,
+                                                  struct zwp_linux_dmabuf_feedback_v1 *fb,
+                                                  struct wl_array *device) {
+    (void)data; (void)fb; (void)device;
+}
+
+static void dmabuf_feedback_tranche_formats(void *data,
+                                            struct zwp_linux_dmabuf_feedback_v1 *fb,
+                                            struct wl_array *indices) {
+    (void)fb;
+    tr_capture_t *cap = (tr_capture_t *)data;
+    if (cap && indices && indices->data && indices->size >= sizeof(uint16_t)) {
+        tr_capture_dmabuf_add_tranche_formats(
+            cap, (const uint16_t *)indices->data, indices->size / sizeof(uint16_t));
+    }
+}
+
+static void dmabuf_feedback_tranche_flags(void *data,
+                                          struct zwp_linux_dmabuf_feedback_v1 *fb,
+                                          uint32_t flags) {
+    (void)data; (void)fb; (void)flags;
+}
+
+static const struct zwp_linux_dmabuf_feedback_v1_listener k_dmabuf_feedback_listener = {
+    .done                  = dmabuf_feedback_done,
+    .format_table          = dmabuf_feedback_format_table,
+    .main_device           = dmabuf_feedback_main_device,
+    .tranche_done          = dmabuf_feedback_tranche_done,
+    .tranche_target_device = dmabuf_feedback_tranche_target_device,
+    .tranche_formats       = dmabuf_feedback_tranche_formats,
+    .tranche_flags         = dmabuf_feedback_tranche_flags,
+};
+#endif
+
 /* wl_registry listener */
 static void registry_handle_global(void *data, struct wl_registry *reg,
                                    uint32_t name, const char *iface, uint32_t version) {
@@ -387,7 +277,12 @@ static void registry_handle_global(void *data, struct wl_registry *reg,
     } else if (strcmp(iface, wl_shm_interface.name) == 0) {
         cap->shm = (struct wl_shm *)wl_registry_bind(reg, name, &wl_shm_interface, 1);
     } else if (strcmp(iface, zwp_linux_dmabuf_v1_interface.name) == 0) {
-        uint32_t bind_ver = version < 3 ? version : 3;
+#ifdef ZWP_LINUX_DMABUF_V1_GET_DEFAULT_FEEDBACK_SINCE_VERSION
+        uint32_t max_ver = 4;
+#else
+        uint32_t max_ver = 3;
+#endif
+        uint32_t bind_ver = version < max_ver ? version : max_ver;
         cap->linux_dmabuf = (struct zwp_linux_dmabuf_v1 *)
             wl_registry_bind(reg, name, &zwp_linux_dmabuf_v1_interface, bind_ver);
         cap->dmabuf_ver = bind_ver;
@@ -396,21 +291,80 @@ static void registry_handle_global(void *data, struct wl_registry *reg,
         cap->screencopy_mgr = (struct zwlr_screencopy_manager_v1 *)
             wl_registry_bind(reg, name, &zwlr_screencopy_manager_v1_interface, bind_ver);
         cap->screencopy_ver = bind_ver;
+    } else if (strcmp(iface, zxdg_output_manager_v1_interface.name) == 0 && !cap->xdg_output_mgr) {
+        uint32_t bind_ver = version < 3u ? version : 3u;
+        cap->xdg_output_mgr = (struct zxdg_output_manager_v1 *)
+            wl_registry_bind(reg, name, &zxdg_output_manager_v1_interface, bind_ver);
     } else if (strcmp(iface, wl_output_interface.name) == 0) {
-        if (cap->output_count < TR_MAX_OUTPUTS) {
+        wl_output_entry_t *e = NULL;
+        for (int i = 0; i < TR_MAX_OUTPUTS; i++) {
+            if (!cap->outputs[i].output) {
+                e = &cap->outputs[i];
+                break;
+            }
+        }
+        if (e) {
             uint32_t bind_ver = version < 4 ? version : 4;
-            wl_output_entry_t *e = &cap->outputs[cap->output_count++];
             memset(e, 0, sizeof(*e));
+            e->cap = cap;
             e->global_name = name;
+            e->version = bind_ver;
             e->output = (struct wl_output *)
                 wl_registry_bind(reg, name, &wl_output_interface, bind_ver);
-            wl_output_add_listener(e->output, &k_output_listener, e);
+            if (e->output) {
+                wl_output_add_listener(e->output, &k_output_listener, e);
+                cap->output_count++;
+                if (cap->xdg_output_mgr) {
+                    e->xdg_output = zxdg_output_manager_v1_get_xdg_output(
+                        cap->xdg_output_mgr, e->output);
+                    if (e->xdg_output) {
+                        zxdg_output_v1_add_listener(e->xdg_output, &k_xdg_output_listener, e);
+                    }
+                }
+            }
         }
     }
 }
 
 static void registry_handle_global_remove(void *data, struct wl_registry *reg, uint32_t name) {
-    (void)data; (void)reg; (void)name;
+    (void)reg;
+    tr_capture_t *cap = (tr_capture_t *)data;
+    if (!cap) {
+        return;
+    }
+    for (int i = 0; i < TR_MAX_OUTPUTS; i++) {
+        wl_output_entry_t *e = &cap->outputs[i];
+        if (!e->output || e->global_name != name) {
+            continue;
+        }
+        bool was_target = (e->output == cap->target_output);
+        if (e->xdg_output) {
+            zxdg_output_v1_destroy(e->xdg_output);
+            e->xdg_output = NULL;
+        }
+        if (e->version >= 3u) {
+            wl_output_release(e->output);
+        } else {
+            wl_output_destroy(e->output);
+        }
+        memset(e, 0, sizeof(*e));
+        if (cap->output_count > 0) {
+            cap->output_count--;
+        }
+        if (was_target) {
+            cap->target_output = NULL;
+            cap->monitor_hz = 0;
+            if (cap->active_frame) {
+                zwlr_screencopy_frame_v1_destroy(cap->active_frame);
+                cap->active_frame = NULL;
+            }
+            cap->frame_done = false;
+            cap->frame_failed = false;
+            cap->use_damage_next = false;
+            try_rebind_target_output(cap);
+        }
+        break;
+    }
 }
 
 static const struct wl_registry_listener k_registry_listener = {
@@ -428,7 +382,7 @@ static void submit_frame_copy(tr_capture_t *cap) {
         cap->linux_dmabuf && cap->dmabuf_ver >= 1 &&
         cap->gbm_dev && cap->got_dmabuf_info) {
         dmabuf_buf_t *db = &cap->dmabufs[cap->capture_idx];
-        if (dmabuf_buf_ensure(cap, db, cap->dmabuf_w, cap->dmabuf_h, cap->dmabuf_fmt) == 0) {
+        if (tr_capture_dmabuf_ensure(cap, db, cap->dmabuf_w, cap->dmabuf_h, cap->dmabuf_fmt) == 0) {
             cap->active_is_dmabuf = true;
             if (cap->use_damage_next && cap->screencopy_ver >= 2) {
                 zwlr_screencopy_frame_v1_copy_with_damage(cap->active_frame, db->wl_buf);
@@ -513,7 +467,7 @@ static void frame_handle_linux_dmabuf(void *data, struct zwlr_screencopy_frame_v
                                       uint32_t format, uint32_t width, uint32_t height) {
     (void)frame;
     tr_capture_t *cap = (tr_capture_t *)data;
-    if (!cap->got_dmabuf_info && is_supported_dmabuf_format(format)) {
+    if (!cap->got_dmabuf_info && tr_capture_is_supported_dmabuf_format(format)) {
         cap->got_dmabuf_info = true;
         cap->dmabuf_fmt      = format;
         cap->dmabuf_w        = width;
@@ -561,68 +515,114 @@ static struct wl_output *select_target_output(tr_capture_t *cap) {
     }
 
     char want[64] = {0};
+    char primary[64] = {0};
     if (cap->display_id[0] != '\0') {
         snprintf(want, sizeof(want), "%s", cap->display_id);
-    } else {
-        tr_display_t list[TR_MAX_OUTPUTS];
-        int n = tr_capture_list_displays(list, TR_MAX_OUTPUTS);
-        for (int i = 0; i < n; i++) {
-            if (list[i].primary) {
-                snprintf(want, sizeof(want), "%s", list[i].id);
-                break;
-            }
+    } else if (cap->target_output_name[0] != '\0') {
+        snprintf(want, sizeof(want), "%s", cap->target_output_name);
+    }
+
+    tr_display_t list[TR_MAX_OUTPUTS];
+    int n = tr_capture_list_displays(list, TR_MAX_OUTPUTS);
+    for (int i = 0; i < n; i++) {
+        if (list[i].primary) {
+            snprintf(primary, sizeof(primary), "%s", list[i].id);
+            break;
+        }
+    }
+    if (want[0] == '\0' && primary[0] != '\0') {
+        snprintf(want, sizeof(want), "%s", primary);
+    }
+
+    wl_output_entry_t *chosen = NULL;
+    wl_output_entry_t *primary_entry = NULL;
+    wl_output_entry_t *first_entry = NULL;
+    for (int i = 0; i < TR_MAX_OUTPUTS; i++) {
+        wl_output_entry_t *e = &cap->outputs[i];
+        if (!e->output) {
+            continue;
+        }
+        if (!first_entry) {
+            first_entry = e;
+        }
+        if (want[0] != '\0' && strcmp(e->name, want) == 0) {
+            chosen = e;
+            break;
+        }
+        if (!primary_entry && primary[0] != '\0' && strcmp(e->name, primary) == 0) {
+            primary_entry = e;
         }
     }
 
-    if (want[0] != '\0') {
-        for (int i = 0; i < cap->output_count; i++) {
-            if (strcmp(cap->outputs[i].name, want) == 0) {
-                cap->monitor_hz = cap->outputs[i].refresh_hz;
-                atomic_store(&cap->is_headless, is_headless_display_id(cap->outputs[i].name));
-                return cap->outputs[i].output;
-            }
-        }
+    if (!chosen) {
+        chosen = primary_entry ? primary_entry : first_entry;
     }
-    cap->monitor_hz = cap->outputs[0].refresh_hz;
-    atomic_store(&cap->is_headless, is_headless_display_id(cap->outputs[0].name));
-    return cap->outputs[0].output;
+    if (!chosen) {
+        return NULL;
+    }
+
+    if (chosen->name[0] != '\0') {
+        snprintf(cap->target_output_name, sizeof(cap->target_output_name), "%s", chosen->name);
+    }
+    cap->monitor_hz = chosen->refresh_hz;
+    atomic_store(&cap->is_headless, is_headless_display_id(chosen->name));
+    return chosen->output;
+}
+
+static void try_rebind_target_output(tr_capture_t *cap) {
+    if (!cap || !cap->wayland_initialized || cap->target_output != NULL || cap->output_count <= 0) {
+        return;
+    }
+    cap->target_output = select_target_output(cap);
+    if (cap->target_output) {
+        cap->use_damage_next = false;
+        tr_capture_sync_cursor_hide(cap);
+        tr_capture_start_frame(cap);
+    }
 }
 
 void tr_capture_close_wayland(tr_capture_t *cap) {
+    cap->wayland_initialized = false;
     if (cap->active_frame) {
         zwlr_screencopy_frame_v1_destroy(cap->active_frame);
         cap->active_frame = NULL;
     }
     for (int i = 0; i < TR_BUF_SLOTS; i++) {
         shm_buf_destroy(&cap->bufs[i]);
-        dmabuf_buf_destroy(cap, &cap->dmabufs[i]);
         free(cap->flip_bufs[i]);
         cap->flip_bufs[i] = NULL;
         cap->flip_caps[i] = 0;
     }
+    tr_capture_release_dmabufs(cap);
+    tr_capture_dmabuf_clear_formats(cap);
+    tr_capture_gbm_destroy(cap);
+    cap->has_dmabuf_main_device = false;
+    cap->preferred_render_idx = 0;
+    atomic_store(&cap->selected_render_idx, 0);
 
-    if (cap->gbm_dev && cap->gbm.device_destroy) {
-        cap->gbm.device_destroy(cap->gbm_dev);
-        cap->gbm_dev = NULL;
-    }
-    if (cap->drm_fd >= 0) {
-        close(cap->drm_fd);
-        cap->drm_fd = -1;
-    }
-    if (cap->gbm.so) {
-        dlclose(cap->gbm.so);
-        memset(&cap->gbm, 0, sizeof(cap->gbm));
-    }
-
-    for (int i = 0; i < cap->output_count; i++) {
+    for (int i = 0; i < TR_MAX_OUTPUTS; i++) {
+        if (cap->outputs[i].xdg_output) {
+            zxdg_output_v1_destroy(cap->outputs[i].xdg_output);
+            cap->outputs[i].xdg_output = NULL;
+        }
         if (cap->outputs[i].output) {
-            wl_output_destroy(cap->outputs[i].output);
+            if (cap->outputs[i].version >= 3u) {
+                wl_output_release(cap->outputs[i].output);
+            } else {
+                wl_output_destroy(cap->outputs[i].output);
+            }
             cap->outputs[i].output = NULL;
         }
+        memset(&cap->outputs[i], 0, sizeof(cap->outputs[i]));
     }
     cap->output_count  = 0;
     cap->target_output = NULL;
     cap->monitor_hz    = 0;
+
+    if (cap->xdg_output_mgr) {
+        zxdg_output_manager_v1_destroy(cap->xdg_output_mgr);
+        cap->xdg_output_mgr = NULL;
+    }
 
     if (cap->idle_inhibitor) {
         zwp_idle_inhibitor_v1_destroy(cap->idle_inhibitor);
@@ -669,10 +669,54 @@ bool tr_capture_open_wayland(tr_capture_t *cap) {
         return false;
     }
 
+    cap->has_dmabuf_main_device = false;
+    cap->preferred_render_idx = 0;
+    atomic_store(&cap->selected_render_idx, 0);
+
     cap->registry = wl_display_get_registry(cap->dpy);
     wl_registry_add_listener(cap->registry, &k_registry_listener, cap);
     wl_display_roundtrip(cap->dpy); /* globals */
-    wl_display_roundtrip(cap->dpy); /* wl_output.name and mode events */
+    if (cap->xdg_output_mgr) {
+        for (int i = 0; i < TR_MAX_OUTPUTS; i++) {
+            wl_output_entry_t *e = &cap->outputs[i];
+            if (!e->output || e->xdg_output) continue;
+            e->xdg_output = zxdg_output_manager_v1_get_xdg_output(cap->xdg_output_mgr, e->output);
+            if (e->xdg_output) {
+                zxdg_output_v1_add_listener(e->xdg_output, &k_xdg_output_listener, e);
+            }
+        }
+    }
+#ifdef ZWP_LINUX_DMABUF_V1_GET_DEFAULT_FEEDBACK_SINCE_VERSION
+    struct zwp_linux_dmabuf_feedback_v1 *dmabuf_fb = NULL;
+    if (cap->linux_dmabuf && cap->dmabuf_ver >= 4u) {
+        dmabuf_fb = zwp_linux_dmabuf_v1_get_default_feedback(cap->linux_dmabuf);
+        if (dmabuf_fb) {
+            zwp_linux_dmabuf_feedback_v1_add_listener(
+                dmabuf_fb, &k_dmabuf_feedback_listener, cap);
+        }
+    }
+#endif
+    wl_display_roundtrip(cap->dpy); /* wl_output / zxdg_output / dmabuf feedback events */
+#ifdef ZWP_LINUX_DMABUF_V1_GET_DEFAULT_FEEDBACK_SINCE_VERSION
+    if (dmabuf_fb) {
+        zwp_linux_dmabuf_feedback_v1_destroy(dmabuf_fb);
+        dmabuf_fb = NULL;
+    }
+    tr_capture_dmabuf_clear_format_table(cap);
+#endif
+    if (cap->has_dmabuf_main_device) {
+        int render_idx = 0;
+        if (tr_capture_resolve_render_node_from_dev(cap->dmabuf_main_device, &render_idx)) {
+            cap->preferred_render_idx = render_idx;
+            atomic_store(&cap->selected_render_idx, render_idx);
+        }
+    }
+    for (int i = 0; i < TR_MAX_OUTPUTS; i++) {
+        if (cap->outputs[i].output && cap->outputs[i].name[0] == '\0') {
+            snprintf(cap->outputs[i].name, sizeof(cap->outputs[i].name),
+                     "wl_output-%u", cap->outputs[i].global_name);
+        }
+    }
 
     if (!cap->shm || !cap->screencopy_mgr) {
         fprintf(stderr, "[capture] compositor missing wl_shm or zwlr_screencopy_manager_v1\n");
@@ -686,6 +730,7 @@ bool tr_capture_open_wayland(tr_capture_t *cap) {
         tr_capture_close_wayland(cap);
         return false;
     }
+    cap->wayland_initialized = true;
     tr_capture_sync_cursor_hide(cap);
 
     if (cap->compositor && cap->idle_inhibit_mgr) {
@@ -698,7 +743,7 @@ bool tr_capture_open_wayland(tr_capture_t *cap) {
     }
 
     if (cap->linux_dmabuf && cap->dmabuf_ver >= 1 && !atomic_load(&cap->dmabuf_disabled)) {
-        (void)gbm_init_device(cap);
+        (void)tr_capture_gbm_init(cap);
     }
     return true;
 }

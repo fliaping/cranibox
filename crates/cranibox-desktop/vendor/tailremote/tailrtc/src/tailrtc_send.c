@@ -1,13 +1,41 @@
 #include "tailrtc_internal.h"
 
 #include <string.h>
+#if defined(__APPLE__)
+#include <time.h>
+#endif
+
+uint64_t tailrtc_media_now_ms(void)
+{
+#if defined(__APPLE__)
+    return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000000ULL;
+#else
+    return tailrtc_now_ms();
+#endif
+}
+
+void tailrtc_set_media_clock(tailrtc_t *rtc, uint64_t host_time_ns)
+{
+    if (!rtc) {
+        return;
+    }
+    uint64_t now_ms = host_time_ns / 1000000ULL;
+    uint64_t seconds = host_time_ns / 1000000000ULL;
+    uint64_t remainder = host_time_ns % 1000000000ULL;
+    tailrtc_mutex_lock(&rtc->send_lock);
+    rtc->rtp_sender.clock_mono_ms = now_ms;
+    rtc->rtp_sender.clock_rtp_ts = (uint32_t)(seconds * 90000ULL + remainder * 90000ULL / 1000000000ULL);
+    rtc->audio_rtp_sender.clock_mono_ms = now_ms;
+    rtc->audio_rtp_sender.clock_rtp_ts = (uint32_t)(seconds * 48000ULL + remainder * 48000ULL / 1000000000ULL);
+    tailrtc_mutex_unlock(&rtc->send_lock);
+}
 
 int tailrtc_send_audio_packet(tailrtc_t *rtc,
                               const uint8_t *opus_data,
                               size_t len,
                               uint32_t rtp_ts_48khz)
 {
-    if (!rtc || !opus_data || len == 0 || len > TAILRTC_AUDIO_SLOT_MAX - 32u) {
+    if (!rtc || !opus_data || len == 0 || len > TAILRTC_AUDIO_MAX_PAYLOAD) {
         return -1;
     }
     if (!atomic_load_explicit(&rtc->connected, memory_order_acquire) ||
@@ -78,6 +106,64 @@ static int slab_commit_cb(void *vctx, size_t pkt_len)
     return 0;
 }
 
+uint32_t tailrtc_video_frame_packet_count(const tailrtc_rtp_sender_t *sender,
+                                          const tailrtc_video_frame_t *frame)
+{
+    if (!sender || !frame || !frame->data || frame->len == 0) {
+        return 0u;
+    }
+    tailrtc_nal_cursor_t cursor = { frame->data, frame->len, 0, frame->is_avcc ? 1 : 0 };
+    size_t nal_len = 0;
+    if (!tailrtc_nal_next(&cursor, NULL, &nal_len)) {
+        return 0u;
+    }
+
+    size_t max_pay = tailrtc_rtp_effective_max_payload(sender);
+    if (max_pay <= 3u) {
+        return UINT32_MAX;
+    }
+
+    uint64_t total = 0u;
+    int is_h265 = (frame->codec == TAILRTC_CODEC_H265);
+    if (frame->is_keyframe) {
+        if (is_h265) {
+            if (frame->vps && frame->vps_len > 0 &&
+                frame->sps && frame->sps_len > 0 &&
+                frame->pps && frame->pps_len > 0) {
+                size_t ap_len = 2u + (2u + frame->vps_len) + (2u + frame->sps_len) + (2u + frame->pps_len);
+                total += (ap_len <= max_pay && frame->vps_len >= 2u &&
+                          frame->sps_len >= 2u && frame->pps_len >= 2u) ? 1u : 3u;
+            }
+        } else {
+            if (frame->sps && frame->sps_len > 0 &&
+                frame->pps && frame->pps_len > 0) {
+                size_t stap_len = 1u + 2u + frame->sps_len + 2u + frame->pps_len;
+                total += (stap_len <= max_pay) ? 1u : 2u;
+            }
+        }
+    }
+
+    do {
+        if (nal_len <= max_pay) {
+            total += 1u;
+        } else if (is_h265) {
+            if (nal_len <= 2u) {
+                total += 1u;
+            } else {
+                size_t max_frag = max_pay - 3u;
+                size_t pay = nal_len - 2u;
+                total += (uint64_t)((pay + max_frag - 1u) / max_frag);
+            }
+        } else {
+            size_t max_frag = max_pay - 2u;
+            size_t pay = nal_len - 1u;
+            total += (uint64_t)((pay + max_frag - 1u) / max_frag);
+        }
+    } while (tailrtc_nal_next(&cursor, NULL, &nal_len));
+
+    return (total > UINT32_MAX) ? UINT32_MAX : (uint32_t)total;
+}
+
 int tailrtc_send_video_frame_ex(tailrtc_t *rtc, const tailrtc_video_frame_t *frame)
 {
     if (!rtc || !frame || !frame->data || frame->len == 0) {
@@ -97,8 +183,25 @@ int tailrtc_send_video_frame_ex(tailrtc_t *rtc, const tailrtc_video_frame_t *fra
     ctx.enqueue_ms = tailrtc_now_ms();
 
     tailrtc_mutex_lock(&rtc->send_lock);
+    uint32_t need_pkts = tailrtc_video_frame_packet_count(&rtc->rtp_sender, frame);
+    uint32_t used_slots = tailrtc_slab_used(&rtc->tx_slab);
+    uint32_t free_slots = (used_slots < TAILRTC_SLAB_SLOTS) ? (TAILRTC_SLAB_SLOTS - used_slots) : 0u;
+    if (need_pkts > free_slots) {
+        tailrtc_mutex_unlock(&rtc->send_lock);
+        atomic_fetch_add_explicit(&rtc->tx_slab.drops, 1u, memory_order_relaxed);
+        if (need_pkts > TAILRTC_SLAB_SLOTS) {
+            atomic_store_explicit(&rtc->slab_oversized_stepdown, 1, memory_order_release);
+        }
+        atomic_store_explicit(&rtc->slab_kf_pending, 1, memory_order_release);
+        tailrtc_wake_io_thread(rtc);
+        return -1;
+    }
     ctx.hdr_len = (uint8_t)tailrtc_rtp_sender_header_len(&rtc->rtp_sender);
     ctx.twcc_offset = tailrtc_rtp_sender_twcc_offset(&rtc->rtp_sender);
+
+    if (frame->is_keyframe) {
+        atomic_store_explicit(&rtc->slab_kf_pending, 0, memory_order_release);
+    }
 
     int pkts;
     if (frame->codec == TAILRTC_CODEC_H265) {
@@ -128,7 +231,7 @@ int tailrtc_send_video_frame_ex(tailrtc_t *rtc, const tailrtc_video_frame_t *fra
             &ctx);
     }
     if (pkts > 0) {
-        rtc->rtp_sender.last_rtp_mono_ms = ctx.enqueue_ms;
+        rtc->rtp_sender.last_rtp_mono_ms = tailrtc_media_now_ms();
     }
     tailrtc_mutex_unlock(&rtc->send_lock);
 
@@ -145,34 +248,43 @@ int tailrtc_send_video_frame_ex(tailrtc_t *rtc, const tailrtc_video_frame_t *fra
     }
 
     if (pkts < 0 && ctx.emit_failed) {
-        tailrtc_fire_request_keyframe(rtc);
+        atomic_store_explicit(&rtc->slab_kf_pending, 1, memory_order_release);
+        tailrtc_wake_io_thread(rtc);
     }
 
     return pkts;
 }
 
-int tailrtc_send_video_frame(tailrtc_t *rtc,
-                             const uint8_t *frame_data,
-                             size_t len,
-                             int is_avcc,
-                             uint32_t rtp_timestamp_90khz,
-                             int is_keyframe,
-                             const uint8_t *sps,
-                             size_t sps_len,
-                             const uint8_t *pps,
-                             size_t pps_len)
+static int send_datachannel_impl(tailrtc_t *rtc, const uint8_t *data, size_t len, bool is_binary)
 {
-    tailrtc_video_frame_t f;
-    memset(&f, 0, sizeof(f));
-    f.codec = TAILRTC_CODEC_H264;
-    f.data = frame_data;
-    f.len = len;
-    f.is_avcc = is_avcc;
-    f.rtp_timestamp_90khz = rtp_timestamp_90khz;
-    f.is_keyframe = is_keyframe;
-    f.sps = sps;
-    f.sps_len = sps_len;
-    f.pps = pps;
-    f.pps_len = pps_len;
-    return tailrtc_send_video_frame_ex(rtc, &f);
+    if (!rtc || !rtc->sctp || (!data && len > 0)) {
+        return -1;
+    }
+    uint32_t effective_max = atomic_load_explicit(&rtc->peer_max_dc_msg_size, memory_order_acquire);
+    if (effective_max == 0u || effective_max > TAILRTC_SCTP_MAX_MSG_SIZE) {
+        effective_max = TAILRTC_SCTP_MAX_MSG_SIZE;
+    }
+    if (len > effective_max) {
+        return -1;
+    }
+    if (!atomic_load_explicit(&rtc->connected, memory_order_acquire)) {
+        return -2;
+    }
+    int rc = is_binary
+        ? tailrtc_sctp_enqueue_binary(rtc->sctp, data, len)
+        : tailrtc_sctp_enqueue_text(rtc->sctp, (const char *)data, len);
+    if (rc == 0) {
+        tailrtc_wake_io_thread(rtc);
+    }
+    return rc;
+}
+
+int tailrtc_send_datachannel(tailrtc_t *rtc, const char *utf8, size_t len)
+{
+    return send_datachannel_impl(rtc, (const uint8_t *)utf8, len, false);
+}
+
+int tailrtc_send_datachannel_binary(tailrtc_t *rtc, const uint8_t *data, size_t len)
+{
+    return send_datachannel_impl(rtc, data, len, true);
 }

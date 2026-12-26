@@ -134,6 +134,10 @@ int tr_clipboard_read(char *mime_out, size_t mime_cap, uint8_t **data_out, size_
     if (run_capture_stdout(list_argv, 1000, TR_CLIP_TYPES_CAP, &types_buf, &types_len) == 0 &&
         types_buf != NULL) {
         const char *types_str = (const char *)types_buf;
+        if (mime_list_contains(types_str, "x-kde-passwordManagerHint")) {
+            free(types_buf);
+            return -1;
+        }
         /* Respect caller's pre-filled MIME hint if available */
         if (mime_out && mime_cap > 0 && mime_out[0] != '\0' &&
             mime_list_contains(types_str, mime_out)) {

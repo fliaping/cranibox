@@ -107,7 +107,7 @@ bool change(const Display& d, int w, int h, std::string* err) {
     if (!target.dmSize) return false;
     auto id = identity(d);
     if (id.empty()) {
-        if (err) *err = "Could not identify physical monitor";
+        if (err) *err = kNoPhysicalMonitor;
         return false;
     }
     Record previous{};

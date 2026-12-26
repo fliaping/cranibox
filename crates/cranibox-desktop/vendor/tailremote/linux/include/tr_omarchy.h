@@ -46,10 +46,6 @@ pid_t tr_omarchy_copy_text_spawn(const char *text);
 /* Copy UTF-8 text via wl-copy and wait (with bounded timeout) for exit status 0. */
 bool tr_omarchy_copy_text(const char *text);
 
-/* Copy prompt via wl-copy and launch interactive AI CLI in terminal if available.
- * Returns >0 if terminal+CLI exec succeeded, 0 if copied to clipboard only, -1 if both failed. */
-int tr_omarchy_launch_ai_fix(const char *prompt, char *out_cli, size_t cli_cap);
-
 /* Non-blocking variant for UI threads: spawns wl-copy (returning its PID via *out_copy_pid)
  * and launches the interactive AI CLI in terminal without blocking (returning any intermediate
  * helper PID to reap via *out_helper_pid).

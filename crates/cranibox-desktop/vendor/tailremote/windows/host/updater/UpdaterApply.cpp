@@ -3,9 +3,11 @@
 #include "Firewall.h"
 #include "HttpClient.h"
 #include "I18n.h"
+#include "ProtectedFs.h"
 #include "WinFs.h"
 #include <windows.h>
 #include <bcrypt.h>
+#include <wincrypt.h>
 #include <softpub.h>
 #include <wintrust.h>
 #include <shellapi.h>
@@ -22,11 +24,61 @@ bool httpDownloadToFile(const std::wstring& url, const std::wstring& dest, std::
                                   512ULL * 1024ULL * 1024ULL, 10000, 15000, onProgress);
 }
 
-std::wstring tempUpdateDir() {
-    std::wstring base = fs::tempDirectory();
-    auto dir = fs::join(base, L"TailRemoteUpdate");
-    fs::createDirectories(dir);
-    return dir;
+std::wstring trimWide(std::wstring_view s) {
+    size_t start = 0;
+    while (start < s.size() && (s[start] == L' ' || s[start] == L'\t' || s[start] == L'\r' || s[start] == L'\n')) {
+        ++start;
+    }
+    size_t end = s.size();
+    while (end > start && (s[end - 1] == L' ' || s[end - 1] == L'\t' || s[end - 1] == L'\r' || s[end - 1] == L'\n')) {
+        --end;
+    }
+    return std::wstring(s.substr(start, end - start));
+}
+
+bool wideEqualsIgnoreCase(const std::wstring& a, const std::wstring& b) {
+    return !a.empty() && !b.empty() && _wcsicmp(a.c_str(), b.c_str()) == 0;
+}
+
+std::wstring certNameString(PCCERT_CONTEXT cert, DWORD type, void* typePara) {
+    if (!cert) return {};
+    const DWORD len = CertGetNameStringW(cert, type, 0, typePara, nullptr, 0);
+    if (len <= 1) return {};
+    std::wstring out(len, L'\0');
+    const DWORD written = CertGetNameStringW(cert, type, 0, typePara, out.data(), len);
+    if (written <= 1) return {};
+    out.resize(written - 1);
+    return trimWide(out);
+}
+
+bool verifyPortablePayloadDirectory(const std::wstring& rootDir,
+                                    bool requireSignature,
+                                    const SignerIdentity& installedSelf) {
+    if (rootDir.empty() || fs::isPathOrAncestorReparsePoint(rootDir) || fs::hasReparsePointInTree(rootDir)) {
+        return false;
+    }
+    const auto hostExe = fs::join(rootDir, L"TailRemote.exe");
+    if (!fs::isRegularFile(hostExe) || fs::isReparsePoint(hostExe)) return false;
+
+    bool allValid = true;
+    const bool enumOk = fs::forEachRecursive(rootDir, [&](const fs::DirEntry& entry) {
+        if (entry.isReparsePoint()) {
+            allValid = false;
+            return false;
+        }
+        if (requireSignature && entry.isRegularFile() && isExecutablePayloadPath(entry.path)) {
+            if (!verifyTrustedUpdateBinary(entry.path, installedSelf)) {
+                allValid = false;
+                return false;
+            }
+        }
+        return true;
+    });
+    return enumOk && allValid;
+}
+
+std::wstring createUpdateStagingDir() {
+    return fs::createProtectedStagingDir(L"TailRemoteUpdate", false);
 }
 
 bool extractZipWithTar(const std::wstring& zipPath, const std::wstring& destDir, std::string& error) {
@@ -83,8 +135,8 @@ void waitForPid(DWORD pid, DWORD timeoutMs) {
 
 void waitForTargetDirProcesses(const std::wstring& targetDir, DWORD timeoutMs) {
     const DWORD selfPid = GetCurrentProcessId();
-    const DWORD deadline = GetTickCount() + timeoutMs;
-    while (GetTickCount() < deadline) {
+    const ULONGLONG start = GetTickCount64();
+    while (GetTickCount64() - start < timeoutMs) {
         bool anyRunning = false;
         HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if (snap != INVALID_HANDLE_VALUE) {
@@ -151,12 +203,31 @@ void startTailRemoteService() {
     CloseServiceHandle(scm);
 }
 
-bool copyDirectoryWithRetry(const std::wstring& src, const std::wstring& dst) {
+bool copyDirectoryWithRetry(const std::wstring& src, const std::wstring& dst, bool hardenForService) {
+    if (fs::isPathOrAncestorReparsePoint(src) || fs::hasReparsePointInTree(src) ||
+        fs::isPathOrAncestorReparsePoint(dst)) {
+        return false;
+    }
     bool allOk = true;
     const bool enumOk = fs::forEachRecursive(src, [&](const fs::DirEntry& entry) {
+        if (entry.isReparsePoint()) {
+            allOk = false;
+            return false;
+        }
         auto target = fs::join(dst, entry.relPath);
+        if (fs::exists(target) && fs::isReparsePoint(target)) {
+            allOk = false;
+            return false;
+        }
         if (entry.isDirectory()) {
-            fs::createDirectories(target);
+            if (!fs::createDirectories(target)) {
+                allOk = false;
+                return false;
+            }
+            if (hardenForService && !fs::applyProtectedInstallSecurity(target, true)) {
+                allOk = false;
+                return false;
+            }
             return true;
         }
         fs::createDirectories(fs::parentPath(target));
@@ -169,6 +240,10 @@ bool copyDirectoryWithRetry(const std::wstring& src, const std::wstring& dst) {
             Sleep(300);
         }
         if (!copied) {
+            allOk = false;
+            return false;
+        }
+        if (hardenForService && !fs::applyProtectedInstallSecurity(target, false)) {
             allOk = false;
             return false;
         }
@@ -251,7 +326,7 @@ std::string computeFileSha256(const std::wstring& filePath) {
     return out;
 }
 
-bool isAuthenticodeSigned(const std::wstring& filePath) {
+long verifyAuthenticodeSignature(const std::wstring& filePath) {
     auto verifyWithFlags = [&](DWORD provFlags) -> LONG {
         WINTRUST_FILE_INFO fileInfo{};
         fileInfo.cbStruct = sizeof(fileInfo);
@@ -279,7 +354,90 @@ bool isAuthenticodeSigned(const std::wstring& filePath) {
     if (status == CERT_E_UNTRUSTEDROOT || status == CERT_E_CHAINING) {
         status = verifyWithFlags(0);
     }
-    return status == ERROR_SUCCESS;
+    return status;
+}
+
+bool isAuthenticodeSigned(const std::wstring& filePath) {
+    return verifyAuthenticodeSignature(filePath) == ERROR_SUCCESS;
+}
+
+SignerIdentity queryAuthenticodeSigner(const std::wstring& filePath) {
+    SignerIdentity id;
+    if (filePath.empty() || fs::isReparsePoint(filePath)) return id;
+
+    HCERTSTORE hStore = nullptr;
+    HCRYPTMSG hMsg = nullptr;
+    if (!CryptQueryObject(CERT_QUERY_OBJECT_FILE, filePath.c_str(),
+                          CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED_EMBED,
+                          CERT_QUERY_FORMAT_FLAG_BINARY, 0, nullptr, nullptr, nullptr,
+                          &hStore, &hMsg, nullptr)) {
+        return id;
+    }
+
+    DWORD signerInfoSize = 0;
+    if (CryptMsgGetParam(hMsg, CMSG_SIGNER_INFO_PARAM, 0, nullptr, &signerInfoSize) &&
+        signerInfoSize > 0 && signerInfoSize <= 1024 * 1024) {
+        std::vector<uint8_t> buf(signerInfoSize);
+        if (CryptMsgGetParam(hMsg, CMSG_SIGNER_INFO_PARAM, 0, buf.data(), &signerInfoSize)) {
+            const auto* signerInfo = reinterpret_cast<const CMSG_SIGNER_INFO*>(buf.data());
+            CERT_INFO certInfo{};
+            certInfo.Issuer = signerInfo->Issuer;
+            certInfo.SerialNumber = signerInfo->SerialNumber;
+            PCCERT_CONTEXT cert = CertFindCertificateInStore(
+                hStore, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, 0, CERT_FIND_SUBJECT_CERT, &certInfo, nullptr);
+            if (cert) {
+                id.organization = certNameString(cert, CERT_NAME_ATTR_TYPE, const_cast<char*>(szOID_ORGANIZATION_NAME));
+                id.commonName = certNameString(cert, CERT_NAME_ATTR_TYPE, const_cast<char*>(szOID_COMMON_NAME));
+                id.displayName = certNameString(cert, CERT_NAME_SIMPLE_DISPLAY_TYPE, nullptr);
+                CertFreeCertificateContext(cert);
+            }
+        }
+    }
+
+    if (hStore) CertCloseStore(hStore, 0);
+    if (hMsg) CryptMsgClose(hMsg);
+    return id;
+}
+
+bool isTrustedUpdatePublisher(const SignerIdentity& candidate, const SignerIdentity& installedSelf) {
+    const std::wstring candOrg = trimWide(candidate.organization);
+    const std::wstring candCn = trimWide(candidate.commonName);
+    const std::wstring candDisplay = trimWide(candidate.displayName);
+    if (candOrg.empty() && candCn.empty() && candDisplay.empty()) return false;
+
+    static constexpr const wchar_t* kOfficialPublishers[] = {
+        L"SignPath Foundation",
+        L"Red Dawn Digital LLC",
+    };
+    for (const wchar_t* official : kOfficialPublishers) {
+        const std::wstring expected(official);
+        if (wideEqualsIgnoreCase(candOrg, expected) ||
+            wideEqualsIgnoreCase(candCn, expected) ||
+            wideEqualsIgnoreCase(candDisplay, expected)) {
+            return true;
+        }
+    }
+
+    const std::wstring selfOrg = trimWide(installedSelf.organization);
+    const std::wstring selfCn = trimWide(installedSelf.commonName);
+    const std::wstring selfDisplay = trimWide(installedSelf.displayName);
+    if (wideEqualsIgnoreCase(candOrg, selfOrg)) return true;
+    if (wideEqualsIgnoreCase(candCn, selfCn)) return true;
+    if (selfOrg.empty() && selfCn.empty() && wideEqualsIgnoreCase(candDisplay, selfDisplay)) return true;
+    return false;
+}
+
+bool isExecutablePayloadPath(const std::wstring& filePath) {
+    const std::wstring ext = fs::extension(filePath);
+    return _wcsicmp(ext.c_str(), L".exe") == 0 ||
+           _wcsicmp(ext.c_str(), L".com") == 0 ||
+           _wcsicmp(ext.c_str(), L".dll") == 0;
+}
+
+bool verifyTrustedUpdateBinary(const std::wstring& filePath, const SignerIdentity& installedSelf) {
+    if (filePath.empty() || fs::isReparsePoint(filePath) || !fs::isRegularFile(filePath)) return false;
+    if (verifyAuthenticodeSignature(filePath) != ERROR_SUCCESS) return false;
+    return isTrustedUpdatePublisher(queryAuthenticodeSigner(filePath), installedSelf);
 }
 
 ApplyResult downloadAndApplyUpdate(const UpdateInfo& info,
@@ -293,7 +451,11 @@ ApplyResult downloadAndApplyUpdate(const UpdateInfo& info,
         return res;
     }
 
-    const auto updateDir = tempUpdateDir();
+    const auto updateDir = createUpdateStagingDir();
+    if (updateDir.empty()) {
+        res.error = "Could not prepare update folder";
+        return res;
+    }
     const std::wstring filename = info.isSetup
         ? (L"TailRemote-" + i18n::toWide(info.version) + L"-setup.exe")
         : (L"TailRemote-" + i18n::toWide(info.version) + L"-portable.zip");
@@ -321,22 +483,30 @@ ApplyResult downloadAndApplyUpdate(const UpdateInfo& info,
         lastErr = err;
     }
     if (!downloaded) {
+        fs::removeAll(updateDir);
         res.error = lastErr.empty() ? "All download mirrors failed" : lastErr;
         return res;
     }
 
     if (onStage) onStage(ApplyStage::Verifying);
+    if (fs::isReparsePoint(downloadPath) || !fs::isRegularFile(downloadPath)) {
+        fs::removeAll(updateDir);
+        res.error = "Downloaded update file is invalid";
+        return res;
+    }
     const std::string actualSha = computeFileSha256(downloadPath);
     if (actualSha.empty() || detail::toLowerAscii(actualSha) != detail::toLowerAscii(info.sha256)) {
-        fs::removePath(downloadPath);
+        fs::removeAll(updateDir);
         res.error = "SHA-256 verification failed";
         return res;
     }
 
-    const bool requireSignature = isAuthenticodeSigned(detail::selfExecutablePath());
+    const std::wstring selfPath = detail::selfExecutablePath();
+    const bool requireSignature = isAuthenticodeSigned(selfPath);
+    const SignerIdentity installedSelf = requireSignature ? queryAuthenticodeSigner(selfPath) : SignerIdentity{};
     if (info.isSetup) {
-        if (requireSignature && !isAuthenticodeSigned(downloadPath)) {
-            fs::removePath(downloadPath);
+        if (requireSignature && !verifyTrustedUpdateBinary(downloadPath, installedSelf)) {
+            fs::removeAll(updateDir);
             res.error = "Authenticode signature verification failed";
             return res;
         }
@@ -360,14 +530,15 @@ ApplyResult downloadAndApplyUpdate(const UpdateInfo& info,
             sei.lpDirectory = updateDir.c_str();
             sei.nShow = SW_SHOWNORMAL;
             if (!ShellExecuteExW(&sei)) {
+                fs::removeAll(updateDir);
                 res.error = GetLastError() == ERROR_CANCELLED ? "Update cancelled." : "Failed to launch installer";
                 return res;
             }
             childProc = sei.hProcess;
         }
-        if (!waitForInstallerProcess(childProc, res.error)) {
-            return res;
-        }
+        const bool ok = waitForInstallerProcess(childProc, res.error);
+        fs::removeAll(updateDir);
+        if (!ok) return res;
         res.ok = true;
         return res;
     }
@@ -376,20 +547,23 @@ ApplyResult downloadAndApplyUpdate(const UpdateInfo& info,
     const auto stageDir = fs::join(updateDir, L"stage-" + std::to_wstring(GetCurrentProcessId()));
     std::string extractErr;
     if (!extractZipWithTar(downloadPath, stageDir, extractErr)) {
-        fs::removePath(downloadPath);
-        fs::removeAll(stageDir);
+        fs::removeAll(updateDir);
         res.error = extractErr;
+        return res;
+    }
+    if (fs::hasReparsePointInTree(stageDir)) {
+        fs::removeAll(updateDir);
+        res.error = "Extracted update archive contains unsupported links";
         return res;
     }
     const auto sourceRoot = locateExtractedRoot(stageDir);
     if (sourceRoot.empty()) {
-        fs::removeAll(stageDir);
+        fs::removeAll(updateDir);
         res.error = "Extracted archive does not contain TailRemote.exe";
         return res;
     }
-    if (requireSignature && !isAuthenticodeSigned(fs::join(sourceRoot, L"TailRemote.exe"))) {
-        fs::removeAll(stageDir);
-        fs::removePath(downloadPath);
+    if (!verifyPortablePayloadDirectory(sourceRoot, requireSignature, installedSelf)) {
+        fs::removeAll(updateDir);
         res.error = "Authenticode signature verification failed";
         return res;
     }
@@ -398,7 +572,8 @@ ApplyResult downloadAndApplyUpdate(const UpdateInfo& info,
     const auto targetDir = detail::selfExecutableDir();
     const auto hostExe = fs::join(targetDir, L"TailRemote.exe");
     const auto helperExe = fs::join(updateDir, L"TailRemote-updater.exe");
-    if (!CopyFileW(hostExe.c_str(), helperExe.c_str(), FALSE)) {
+    if (!fs::copyFileNoReparse(hostExe, helperExe)) {
+        fs::removeAll(updateDir);
         res.error = "Could not prepare update helper";
         return res;
     }
@@ -411,11 +586,13 @@ ApplyResult downloadAndApplyUpdate(const UpdateInfo& info,
     PROCESS_INFORMATION pi{};
     if (!CreateProcessW(helperExe.c_str(), cmd.data(), nullptr, nullptr, FALSE,
                         DETACHED_PROCESS | CREATE_NO_WINDOW, nullptr, updateDir.c_str(), &si, &pi)) {
+        fs::removeAll(updateDir);
         res.error = "Could not launch update helper";
         return res;
     }
     CloseHandle(pi.hThread);
     if (!waitForInstallerProcess(pi.hProcess, res.error)) {
+        fs::removeAll(updateDir);
         return res;
     }
     res.ok = true;
@@ -435,6 +612,13 @@ int runApplyUpdate(const std::vector<std::wstring>& args) {
         if (end && end != args[4].c_str()) panelPid = static_cast<DWORD>(parsed);
     }
 
+    const std::wstring selfPath = detail::selfExecutablePath();
+    const bool requireSignature = isAuthenticodeSigned(selfPath);
+    const SignerIdentity installedSelf = requireSignature ? queryAuthenticodeSigner(selfPath) : SignerIdentity{};
+    if (!verifyPortablePayloadDirectory(sourceDir, requireSignature, installedSelf)) {
+        return 1;
+    }
+
     // Ask running TailRemoteHost tray window to close gracefully
     if (HWND hostWnd = FindWindowW(L"TailRemoteHost", nullptr)) {
         PostMessageW(hostWnd, WM_CLOSE, 0, 0);
@@ -447,7 +631,15 @@ int runApplyUpdate(const std::vector<std::wstring>& args) {
     waitForTargetDirProcesses(targetDir, 15000);
 
     bool serviceWasRunning = stopTailRemoteServiceIfRunning();
-    bool ok = copyDirectoryWithRetry(sourceDir, targetDir);
+    const bool hardenForService =
+        fs::isCurrentProcessElevated() && fs::isTrustedServiceDirectory(targetDir);
+    bool ok = true;
+    if (hardenForService) {
+        ok = fs::applyProtectedInstallSecurity(targetDir, true);
+    }
+    if (ok) {
+        ok = copyDirectoryWithRetry(sourceDir, targetDir, hardenForService);
+    }
     if (ok) ensureFirewallRules(fs::join(targetDir, L"TailRemote.exe"));
 
     if (serviceWasRunning) {

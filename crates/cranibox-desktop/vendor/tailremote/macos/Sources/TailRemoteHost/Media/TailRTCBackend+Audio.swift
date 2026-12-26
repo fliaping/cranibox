@@ -14,6 +14,7 @@ final class AudioToolboxOpusEncoder {
     private var converter: AudioConverterRef?
     private var pcmAccum: [Int16]
     private var accumFrames: Int = 0
+    private var frameTimestamp: UInt32 = 0
     private var outputBuf: [UInt8]
 
     private struct FillContext {
@@ -25,7 +26,7 @@ final class AudioToolboxOpusEncoder {
     init?() {
         // Encode 2-channel stereo Opus (RFC 7587 opus/48000/2).
         self.pcmAccum = [Int16](repeating: 0, count: Self.frameCountPerPacket * Self.channels)
-        self.outputBuf = [UInt8](repeating: 0, count: 512)
+        self.outputBuf = []
 
         var inDesc = AudioStreamBasicDescription(
             mSampleRate: 48_000.0,
@@ -57,12 +58,22 @@ final class AudioToolboxOpusEncoder {
         }
 
         var bitrate: UInt32 = 128_000
-        _ = AudioConverterSetProperty(
-            conv,
-            kAudioConverterEncodeBitRate,
-            UInt32(MemoryLayout<UInt32>.size),
-            &bitrate
-        )
+        var packetLimit = UInt32(TAILRTC_AUDIO_MAX_PAYLOAD) * 8
+        var maximumPacketSize: UInt32 = 0
+        var propertySize = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioConverterSetProperty(
+            conv, kAudioCodecPropertyPacketSizeLimitForVBR, propertySize, &packetLimit
+        ) == noErr,
+        AudioConverterSetProperty(
+            conv, kAudioConverterEncodeBitRate, propertySize, &bitrate
+        ) == noErr,
+        AudioConverterGetProperty(
+            conv, kAudioConverterPropertyMaximumOutputPacketSize, &propertySize, &maximumPacketSize
+        ) == noErr, maximumPacketSize > 0 else {
+            AudioConverterDispose(conv)
+            return nil
+        }
+        self.outputBuf = [UInt8](repeating: 0, count: Int(maximumPacketSize))
         self.converter = conv
     }
 
@@ -74,7 +85,8 @@ final class AudioToolboxOpusEncoder {
 
     func pushPCM(
         _ interleavedInt16: UnsafeBufferPointer<Int16>,
-        onPacket: (UnsafePointer<UInt8>, Int) -> Void
+        rtpTimestamp: UInt32,
+        onPacket: (UnsafePointer<UInt8>, Int, UInt32) -> Void
     ) {
         guard let converter,
               let srcBase = interleavedInt16.baseAddress else { return }
@@ -83,6 +95,9 @@ final class AudioToolboxOpusEncoder {
 
         var inFrameOffset = 0
         while inFrameOffset < totalInFrames {
+            if accumFrames == 0 {
+                frameTimestamp = rtpTimestamp &+ UInt32(inFrameOffset)
+            }
             let needed = Self.frameCountPerPacket - accumFrames
             let copyFrames = min(needed, totalInFrames - inFrameOffset)
             pcmAccum.withUnsafeMutableBufferPointer { dst in
@@ -102,7 +117,7 @@ final class AudioToolboxOpusEncoder {
 
     private func encodeAccumulatedFrame(
         converter: AudioConverterRef,
-        onPacket: (UnsafePointer<UInt8>, Int) -> Void
+        onPacket: (UnsafePointer<UInt8>, Int, UInt32) -> Void
     ) {
         var outPacketCount: UInt32 = 1
         var outPacketDesc = AudioStreamPacketDescription()
@@ -163,10 +178,10 @@ final class AudioToolboxOpusEncoder {
 
         guard (status == noErr || status == Self.kNoMoreAudioData), outPacketCount > 0 else { return }
         let encodedBytes = Int(outPacketDesc.mDataByteSize)
-        guard encodedBytes > 0, encodedBytes <= outputBuf.count else { return }
+        guard encodedBytes > 0, encodedBytes <= Int(TAILRTC_AUDIO_MAX_PAYLOAD) else { return }
         outputBuf.withUnsafeBufferPointer { buf in
             if let base = buf.baseAddress {
-                onPacket(base, encodedBytes)
+                onPacket(base, encodedBytes, frameTimestamp)
             }
         }
     }
@@ -174,10 +189,10 @@ final class AudioToolboxOpusEncoder {
 
 final class TailRTCSystemAudioOutput: NSObject, SCStreamOutput {
     let queue = DispatchQueue(label: "tailremote.tailrtc-system-audio", qos: .userInitiated)
-    private let onPCM: (UnsafeBufferPointer<Int16>) -> Void
+    private let onPCM: (UnsafeBufferPointer<Int16>, UInt64) -> Void
     private var scratch: [Int16] = [Int16](repeating: 0, count: 2048)
 
-    init(onPCM: @escaping (UnsafeBufferPointer<Int16>) -> Void) {
+    init(onPCM: @escaping (UnsafeBufferPointer<Int16>, UInt64) -> Void) {
         self.onPCM = onPCM
     }
 
@@ -217,7 +232,8 @@ final class TailRTCSystemAudioOutput: NSObject, SCStreamOutput {
                 }
             }
             scratch.withUnsafeBufferPointer { buf in
-                onPCM(UnsafeBufferPointer(start: buf.baseAddress, count: needed))
+                let pts = CMTimeConvertScale(sampleBuffer.presentationTimeStamp, timescale: 1_000_000_000, method: .default)
+                onPCM(UnsafeBufferPointer(start: buf.baseAddress, count: needed), UInt64(max(0, pts.value)))
             }
         }
     }
@@ -235,20 +251,13 @@ extension TailRTCSession {
     func enableAudioPipeline() {
         audioLock.withLock {
             if opusEncoder == nil {
-                if lastAudioHostTimeNs != 0 {
-                    let nowNs = DispatchTime.now().uptimeNanoseconds
-                    if nowNs > lastAudioHostTimeNs {
-                        audioRtpTimestamp &+= Self.samples48k(forNanoseconds: nowNs - lastAudioHostTimeNs)
-                        lastAudioHostTimeNs = nowNs
-                    }
-                }
                 opusEncoder = AudioToolboxOpusEncoder()
             }
         }
         hasAudio = true
         guard useSystemAudioCapture, systemAudioCaptureTask == nil else { return }
-        let output = TailRTCSystemAudioOutput { [weak self] pcm in
-            self?.pushAudioPCM(pcm, hostTime: 0)
+        let output = TailRTCSystemAudioOutput { [weak self] pcm, hostTime in
+            self?.pushAudioPCM(pcm, hostTime: hostTime)
         }
         systemAudioOutput = output
         systemAudioCaptureTask = Task {
@@ -310,22 +319,13 @@ extension TailRTCSession {
         hasAudio = false
     }
 
-    func pushAudioPCM(_ interleavedInt16: UnsafeBufferPointer<Int16>, hostTime _: UInt64) {
+    func pushAudioPCM(_ interleavedInt16: UnsafeBufferPointer<Int16>, hostTime: UInt64) {
         audioLock.withLock {
             guard let activeRTC = audioRTC, let encoder = opusEncoder else { return }
-            let nowNs = DispatchTime.now().uptimeNanoseconds
-            if lastAudioHostTimeNs != 0 && nowNs > lastAudioHostTimeNs {
-                let gapNs = nowNs - lastAudioHostTimeNs
-                if gapNs > 100_000_000 {
-                    audioRtpTimestamp &+= Self.samples48k(forNanoseconds: gapNs)
-                    lastAudioHostTimeNs = nowNs
-                }
-            }
-            encoder.pushPCM(interleavedInt16) { opusPtr, opusLen in
-                let ts = audioRtpTimestamp
-                audioRtpTimestamp &+= UInt32(AudioToolboxOpusEncoder.frameCountPerPacket)
-                lastAudioHostTimeNs = nowNs
-                _ = tailrtc_send_audio_packet(activeRTC, opusPtr, opusLen, ts)
+            let captureTime = hostTime > 0 ? hostTime : DispatchTime.now().uptimeNanoseconds
+            encoder.pushPCM(interleavedInt16, rtpTimestamp: Self.samples48k(forNanoseconds: captureTime)) {
+                opusPtr, opusLen, timestamp in
+                _ = tailrtc_send_audio_packet(activeRTC, opusPtr, opusLen, timestamp)
             }
         }
     }

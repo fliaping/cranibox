@@ -18,9 +18,7 @@ public:
     void sessionEnded();
     void noteCongestion();
     uint64_t reserveDeadlineNs(size_t bytes);
-    uint64_t reserveDelayNs(size_t bytes);
     void pace(size_t bytes, const std::atomic<bool>* abort = nullptr);
-    uint64_t currentCapBytesPerSec() const { return capBytesPerSec_.load(std::memory_order_acquire); }
 
 private:
     static uint64_t monotonicNowNs();
@@ -56,6 +54,7 @@ struct Response {
     void set_header(std::string key, std::string value) { headers[std::move(key)] = std::move(value); }
     void set_content(std::string data, std::string type);
     bool file(const std::wstring& path, std::string type);
+    bool file(HANDLE handle, std::string type);
 };
 
 class Server {

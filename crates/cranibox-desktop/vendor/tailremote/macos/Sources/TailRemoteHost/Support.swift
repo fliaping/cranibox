@@ -1,7 +1,7 @@
 import Foundation
 
 extension Array {
-    /// Lightweight stable insertion sort for small collections, avoiding per-type stdlib TimSort specializations.
+    /// Stable insertion sort for small collections.
     func insertionSorted(by areInIncreasingOrder: (Element, Element) -> Bool) -> [Element] {
         var result = self
         guard result.count > 1 else { return result }

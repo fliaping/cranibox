@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import Darwin
 import Foundation
 
 extension MediaEngine {
@@ -236,13 +237,84 @@ extension MediaEngine {
         return table
     }()
 
+    private typealias CursorSeedFunction = @convention(c) () -> Int32
+
+    private static let currentCursorSeedFunction: CursorSeedFunction? = {
+        let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2)
+        guard let symbol = dlsym(rtldDefault, "CGSCurrentCursorSeed")
+            ?? dlsym(rtldDefault, "SLSCurrentCursorSeed") else {
+            return nil
+        }
+        return unsafeBitCast(symbol, to: CursorSeedFunction.self)
+    }()
+
+    static func currentSystemCursorSeed() -> Int32? {
+        guard let fn = currentCursorSeedFunction else { return nil }
+        let seed = fn()
+        return seed != 0 ? seed : nil
+    }
+
+    private static var cachedCursorSeed: Int32 = 0
+    private static var cachedCursorSeedShape = "default"
+    private static weak var cachedCursor: NSCursor?
+    private static weak var cachedCursorImage: NSImage?
+    private static var cachedCursorHotSpot: NSPoint = .zero
+    private static var cachedCursorImageSize: NSSize = .zero
+    private static var cachedCursorRepIDs: [ObjectIdentifier] = []
+    private static var cachedCursorIdentityShape = "default"
+
+    static func resetCursorShapeCache() {
+        cachedCursorSeed = 0
+        cachedCursor = nil
+        cachedCursorImage = nil
+        cachedCursorRepIDs.removeAll(keepingCapacity: false)
+    }
+
     static func cursorShape(for cursor: NSCursor) -> String {
         guard let fingerprint = cursorFingerprint(cursor) else { return "default" }
         return knownCursorShapes[fingerprint] ?? "default"
     }
 
+    private static func matchesCachedCursor(_ candidate: NSCursor) -> Bool {
+        guard let cursor = cachedCursor, cursor === candidate,
+              let image = cachedCursorImage, image === candidate.image,
+              cachedCursorHotSpot == candidate.hotSpot,
+              cachedCursorImageSize == candidate.image.size else {
+            return false
+        }
+        let reps = candidate.image.representations
+        guard reps.count == cachedCursorRepIDs.count else { return false }
+        for index in reps.indices where ObjectIdentifier(reps[index]) != cachedCursorRepIDs[index] {
+            return false
+        }
+        return true
+    }
+
     static func currentCursorShape() -> String {
-        guard let current = NSCursor.currentSystem else { return "default" }
-        return cursorShape(for: current)
+        let seed = currentSystemCursorSeed() ?? 0
+        if seed != 0 && cachedCursorSeed == seed {
+            return cachedCursorSeedShape
+        }
+        guard let current = NSCursor.currentSystem else {
+            resetCursorShapeCache()
+            return "default"
+        }
+        let shape: String
+        if matchesCachedCursor(current) {
+            shape = cachedCursorIdentityShape
+        } else {
+            shape = cursorShape(for: current)
+            cachedCursor = current
+            cachedCursorImage = current.image
+            cachedCursorHotSpot = current.hotSpot
+            cachedCursorImageSize = current.image.size
+            cachedCursorRepIDs = current.image.representations.map(ObjectIdentifier.init)
+            cachedCursorIdentityShape = shape
+        }
+        cachedCursorSeed = seed
+        if seed != 0 {
+            cachedCursorSeedShape = shape
+        }
+        return shape
     }
 }

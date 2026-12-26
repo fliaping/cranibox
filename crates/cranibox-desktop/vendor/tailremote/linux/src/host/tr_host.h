@@ -30,6 +30,11 @@ uint16_t tr_host_http_port(const tr_host_t *host);
 const char *tr_host_url(const tr_host_t *host);
 const char *tr_host_direct_token(const tr_host_t *host);
 
+int tr_host_generate_direct_token(char *out, size_t cap);
+bool tr_host_is_short_direct_token(const char *token);
+void tr_host_format_direct_share_url(const char *ip, uint16_t port, const char *token,
+                                     char *out, size_t cap);
+
 #ifdef __cplusplus
 }
 #endif

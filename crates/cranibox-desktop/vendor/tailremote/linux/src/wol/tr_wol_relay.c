@@ -1,7 +1,7 @@
 #include "tr_wol_internal.h"
+#include "util/tr_curl.h"
 
 #include <ctype.h>
-#include <dlfcn.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -10,119 +10,6 @@ static int64_t wol_now_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000L);
-}
-
-enum {
-    WOL_CURL_GLOBAL_DEFAULT       = 3,
-    WOL_CURLOPT_POST              = 47,
-    WOL_CURLOPT_FOLLOWLOCATION    = 52,
-    WOL_CURLOPT_POSTFIELDSIZE     = 60,
-    WOL_CURLOPT_NOSIGNAL          = 99,
-    WOL_CURLOPT_TIMEOUT_MS        = 155,
-    WOL_CURLOPT_CONNECTTIMEOUT_MS = 156,
-    WOL_CURLOPT_WRITEDATA         = 10001,
-    WOL_CURLOPT_URL               = 10002,
-    WOL_CURLOPT_PROXY             = 10004,
-    WOL_CURLOPT_POSTFIELDS        = 10015,
-    WOL_CURLOPT_HTTPHEADER        = 10023,
-    WOL_CURLOPT_PRIVATE           = 10103,
-    WOL_CURLOPT_WRITEFUNCTION     = 20011,
-    WOL_CURLINFO_PRIVATE          = 1048597,
-    WOL_CURLINFO_RESPONSE_CODE    = 2097154,
-    WOL_CURLMOPT_MAX_TOTAL_CONNS  = 13,
-    WOL_CURLMSG_DONE              = 1,
-};
-
-typedef struct {
-    int msg;
-    void *easy_handle;
-    union {
-        void *whatever;
-        int result;
-    } data;
-} wol_curl_msg_t;
-
-typedef struct {
-    void *handle;
-    int (*global_init)(long);
-    void *(*easy_init)(void);
-    int (*easy_setopt)(void *, int, ...);
-    int (*easy_perform)(void *);
-    int (*easy_getinfo)(void *, int, ...);
-    void (*easy_cleanup)(void *);
-    void *(*slist_append)(void *, const char *);
-    void (*slist_free_all)(void *);
-    void *(*multi_init)(void);
-    int (*multi_add_handle)(void *, void *);
-    int (*multi_remove_handle)(void *, void *);
-    int (*multi_perform)(void *, int *);
-    int (*multi_poll)(void *, void *, unsigned int, int, int *);
-    wol_curl_msg_t *(*multi_info_read)(void *, int *);
-    int (*multi_cleanup)(void *);
-    int (*multi_setopt)(void *, int, ...);
-} wol_curl_t;
-
-static bool wol_curl_sym(void *h, void *dst, const char *name) {
-    void *sym = dlsym(h, name);
-    if (!sym) return false;
-    memcpy(dst, &sym, sizeof(sym));
-    return true;
-}
-
-static bool wol_curl_load(wol_curl_t *c) {
-    memset(c, 0, sizeof(*c));
-    c->handle = dlopen("libcurl.so.4", RTLD_LAZY | RTLD_LOCAL);
-    if (!c->handle) c->handle = dlopen("libcurl.so", RTLD_LAZY | RTLD_LOCAL);
-    if (!c->handle) return false;
-    bool ok = wol_curl_sym(c->handle, &c->global_init, "curl_global_init") &&
-              wol_curl_sym(c->handle, &c->easy_init, "curl_easy_init") &&
-              wol_curl_sym(c->handle, &c->easy_setopt, "curl_easy_setopt") &&
-              wol_curl_sym(c->handle, &c->easy_perform, "curl_easy_perform") &&
-              wol_curl_sym(c->handle, &c->easy_getinfo, "curl_easy_getinfo") &&
-              wol_curl_sym(c->handle, &c->easy_cleanup, "curl_easy_cleanup") &&
-              wol_curl_sym(c->handle, &c->slist_append, "curl_slist_append") &&
-              wol_curl_sym(c->handle, &c->slist_free_all, "curl_slist_free_all") &&
-              wol_curl_sym(c->handle, &c->multi_init, "curl_multi_init") &&
-              wol_curl_sym(c->handle, &c->multi_add_handle, "curl_multi_add_handle") &&
-              wol_curl_sym(c->handle, &c->multi_remove_handle, "curl_multi_remove_handle") &&
-              wol_curl_sym(c->handle, &c->multi_perform, "curl_multi_perform") &&
-              wol_curl_sym(c->handle, &c->multi_poll, "curl_multi_poll") &&
-              wol_curl_sym(c->handle, &c->multi_info_read, "curl_multi_info_read") &&
-              wol_curl_sym(c->handle, &c->multi_cleanup, "curl_multi_cleanup") &&
-              wol_curl_sym(c->handle, &c->multi_setopt, "curl_multi_setopt");
-    if (!ok) {
-        dlclose(c->handle);
-        memset(c, 0, sizeof(*c));
-        return false;
-    }
-    (void)c->global_init(WOL_CURL_GLOBAL_DEFAULT);
-    return true;
-}
-
-static void wol_curl_unload(wol_curl_t *c) {
-    if (c && c->handle) {
-        dlclose(c->handle);
-        memset(c, 0, sizeof(*c));
-    }
-}
-
-typedef struct {
-    char buf[8192];
-    size_t len;
-} wol_http_buf_t;
-
-static size_t wol_write_cb(char *ptr, size_t size, size_t nmemb, void *userdata) {
-    wol_http_buf_t *b = (wol_http_buf_t *)userdata;
-    size_t total = size * nmemb;
-    if (!b || total == 0) return total;
-    size_t avail = sizeof(b->buf) - 1 - b->len;
-    size_t copy = total < avail ? total : avail;
-    if (copy > 0) {
-        memcpy(b->buf + b->len, ptr, copy);
-        b->len += copy;
-        b->buf[b->len] = '\0';
-    }
-    return total;
 }
 
 static bool is_valid_relay_host(const char *dns) {
@@ -150,15 +37,14 @@ int tr_wol_relay_https_timeout(const char *peer_dns, const char *mac, const char
     long total_ms = timeout_ms > 5000 ? 5000L : (long)timeout_ms;
     long conn_ms = total_ms < 2000L ? total_ms : 2000L;
 
-    wol_curl_t curl;
-    if (!wol_curl_load(&curl)) {
+    const tr_curl_api_t *curl = tr_curl_get();
+    if (!curl) {
         wol_set_error(err_buf, err_cap, NULL, 502, "libcurl is not available for WoL relay.");
         return -1;
     }
 
-    void *easy = curl.easy_init();
+    void *easy = curl->easy_init();
     if (!easy) {
-        wol_curl_unload(&curl);
         wol_set_error(err_buf, err_cap, NULL, 502, "Could not initialize HTTP client for WoL relay.");
         return -1;
     }
@@ -180,32 +66,32 @@ int tr_wol_relay_https_timeout(const char *peer_dns, const char *mac, const char
     snprintf(origin_hdr, sizeof(origin_hdr), "Origin: https://%s:7443", peer_dns);
 
     void *hdrs = NULL;
-    hdrs = curl.slist_append(hdrs, origin_hdr);
-    hdrs = curl.slist_append(hdrs, "Content-Type: application/json");
+    hdrs = curl->slist_append(hdrs, origin_hdr);
+    hdrs = curl->slist_append(hdrs, "Content-Type: application/json");
 
-    wol_http_buf_t resp;
-    memset(&resp, 0, sizeof(resp));
+    char resp_buf[8192];
+    resp_buf[0] = '\0';
+    tr_curl_buf_t resp = { .buf = resp_buf, .cap = sizeof(resp_buf), .len = 0 };
 
-    (void)curl.easy_setopt(easy, WOL_CURLOPT_URL, url);
-    (void)curl.easy_setopt(easy, WOL_CURLOPT_POST, 1L);
-    (void)curl.easy_setopt(easy, WOL_CURLOPT_POSTFIELDS, body ? body : "{}");
-    (void)curl.easy_setopt(easy, WOL_CURLOPT_POSTFIELDSIZE, (long)blen);
-    (void)curl.easy_setopt(easy, WOL_CURLOPT_HTTPHEADER, hdrs);
-    (void)curl.easy_setopt(easy, WOL_CURLOPT_FOLLOWLOCATION, 0L);
-    (void)curl.easy_setopt(easy, WOL_CURLOPT_NOSIGNAL, 1L);
-    (void)curl.easy_setopt(easy, WOL_CURLOPT_PROXY, "");
-    (void)curl.easy_setopt(easy, WOL_CURLOPT_CONNECTTIMEOUT_MS, conn_ms);
-    (void)curl.easy_setopt(easy, WOL_CURLOPT_TIMEOUT_MS, total_ms);
-    (void)curl.easy_setopt(easy, WOL_CURLOPT_WRITEFUNCTION, wol_write_cb);
-    (void)curl.easy_setopt(easy, WOL_CURLOPT_WRITEDATA, &resp);
+    (void)curl->easy_setopt(easy, TR_CURLOPT_URL, url);
+    (void)curl->easy_setopt(easy, TR_CURLOPT_POST, 1L);
+    (void)curl->easy_setopt(easy, TR_CURLOPT_POSTFIELDS, body ? body : "{}");
+    (void)curl->easy_setopt(easy, TR_CURLOPT_POSTFIELDSIZE, (long)blen);
+    (void)curl->easy_setopt(easy, TR_CURLOPT_HTTPHEADER, hdrs);
+    (void)curl->easy_setopt(easy, TR_CURLOPT_FOLLOWLOCATION, 0L);
+    (void)curl->easy_setopt(easy, TR_CURLOPT_NOSIGNAL, 1L);
+    (void)curl->easy_setopt(easy, TR_CURLOPT_PROXY, "");
+    (void)curl->easy_setopt(easy, TR_CURLOPT_CONNECTTIMEOUT_MS, conn_ms);
+    (void)curl->easy_setopt(easy, TR_CURLOPT_TIMEOUT_MS, total_ms);
+    (void)curl->easy_setopt(easy, TR_CURLOPT_WRITEFUNCTION, tr_curl_write_buf_cb);
+    (void)curl->easy_setopt(easy, TR_CURLOPT_WRITEDATA, &resp);
 
-    int rc = curl.easy_perform(easy);
+    int rc = curl->easy_perform(easy);
     long code = 0;
-    (void)curl.easy_getinfo(easy, WOL_CURLINFO_RESPONSE_CODE, &code);
+    (void)curl->easy_getinfo(easy, TR_CURLINFO_RESPONSE_CODE, &code);
 
-    curl.slist_free_all(hdrs);
-    curl.easy_cleanup(easy);
-    wol_curl_unload(&curl);
+    curl->slist_free_all(hdrs);
+    curl->easy_cleanup(easy);
     free(body);
 
     if (rc != 0) {
@@ -235,23 +121,12 @@ int tr_wol_relay_https_timeout(const char *peer_dns, const char *mac, const char
     return 0;
 }
 
-int tr_wol_relay_https(const char *peer_dns, const char *mac, const char *broadcast,
-                       char *via_out, size_t via_cap,
-                       char *err_buf, size_t err_cap) {
-    return tr_wol_relay_https_timeout(peer_dns, mac, broadcast, 5000,
-                                      via_out, via_cap, err_buf, err_cap);
-}
-
 typedef struct {
     char id[128];
     char name[128];
     char dns[256];
     char url[340];
-    wol_http_buf_t resp;
-    long code;
-    bool ok;
-    void *easy;
-} wol_probe_job_t;
+} wol_probe_meta_t;
 
 size_t tr_wol_probe_online_peers_deadline(const char *const *peer_ids,
                                           const char *const *peer_names,
@@ -262,108 +137,51 @@ size_t tr_wol_probe_online_peers_deadline(const char *const *peer_ids,
     if (!out || cap == 0 || !peer_dns || peer_count == 0) return 0;
     if (deadline_ms > 0 && wol_now_ms() >= deadline_ms) return 0;
 
-    wol_curl_t curl;
-    if (!wol_curl_load(&curl)) return 0;
-    void *multi = curl.multi_init();
-    if (!multi) {
-        wol_curl_unload(&curl);
+    wol_probe_meta_t *meta = calloc(peer_count, sizeof(*meta));
+    if (!meta) return 0;
+    size_t job_count = 0;
+    for (size_t i = 0; i < peer_count; ++i) {
+        if (!is_valid_relay_host(peer_dns[i])) continue;
+        wol_probe_meta_t *m = &meta[job_count++];
+        memset(m, 0, sizeof(*m));
+        snprintf(m->id, sizeof(m->id), "%s", (peer_ids && peer_ids[i]) ? peer_ids[i] : "");
+        snprintf(m->name, sizeof(m->name), "%s", (peer_names && peer_names[i]) ? peer_names[i] : "");
+        snprintf(m->dns, sizeof(m->dns), "%s", peer_dns[i]);
+        snprintf(m->url, sizeof(m->url), "https://%s:7443/api/device", peer_dns[i]);
+    }
+    if (job_count == 0) { free(meta); return 0; }
+
+    tr_curl_probe_item_t *items = (tr_curl_probe_item_t *)calloc(job_count, sizeof(*items));
+    if (!items) { free(meta); return 0; }
+    for (size_t i = 0; i < job_count; ++i) {
+        items[i].url = meta[i].url;
+    }
+
+    tr_curl_probe_opts_t opts = {
+        .max_concurrent = 16,
+        .timeout_ms = 2200,
+        .connect_timeout_ms = 1500,
+        .deadline_ms = deadline_ms,
+        .stop_flag = NULL,
+        .measure_latency = false,
+    };
+    if (!tr_curl_probe_urls(items, job_count, &opts)) {
+        free(items);
+        free(meta);
         return 0;
     }
 
-    wol_probe_job_t jobs[TR_WOL_MAX_CACHED_PEERS];
-    size_t job_count = 0;
-    for (size_t i = 0; i < peer_count && job_count < TR_WOL_MAX_CACHED_PEERS; ++i) {
-        if (!is_valid_relay_host(peer_dns[i])) continue;
-        wol_probe_job_t *j = &jobs[job_count++];
-        memset(j, 0, sizeof(*j));
-        snprintf(j->id, sizeof(j->id), "%s", (peer_ids && peer_ids[i]) ? peer_ids[i] : "");
-        snprintf(j->name, sizeof(j->name), "%s", (peer_names && peer_names[i]) ? peer_names[i] : "");
-        snprintf(j->dns, sizeof(j->dns), "%s", peer_dns[i]);
-        snprintf(j->url, sizeof(j->url), "https://%s:7443/api/device", peer_dns[i]);
-    }
-
-    enum { kMaxConc = 16 };
-    (void)curl.multi_setopt(multi, WOL_CURLMOPT_MAX_TOTAL_CONNS, (long)kMaxConc);
-    size_t next = 0, in_flight = 0;
-    while (next < job_count || in_flight > 0) {
-        int64_t rem = (deadline_ms > 0) ? (deadline_ms - wol_now_ms()) : 2200;
-        if (deadline_ms > 0 && rem <= 0) break;
-
-        while (next < job_count && in_flight < kMaxConc) {
-            int64_t hrem = (deadline_ms > 0) ? (deadline_ms - wol_now_ms()) : 2200;
-            if (deadline_ms > 0 && hrem <= 0) break;
-            long to_ms = (hrem < 2200) ? (long)hrem : 2200L;
-            long cto_ms = (to_ms < 1500L) ? to_ms : 1500L;
-            wol_probe_job_t *j = &jobs[next++];
-            void *easy = curl.easy_init();
-            if (!easy) continue;
-            j->easy = easy;
-            (void)curl.easy_setopt(easy, WOL_CURLOPT_URL, j->url);
-            (void)curl.easy_setopt(easy, WOL_CURLOPT_WRITEFUNCTION, wol_write_cb);
-            (void)curl.easy_setopt(easy, WOL_CURLOPT_WRITEDATA, &j->resp);
-            (void)curl.easy_setopt(easy, WOL_CURLOPT_PRIVATE, j);
-            (void)curl.easy_setopt(easy, WOL_CURLOPT_FOLLOWLOCATION, 0L);
-            (void)curl.easy_setopt(easy, WOL_CURLOPT_NOSIGNAL, 1L);
-            (void)curl.easy_setopt(easy, WOL_CURLOPT_PROXY, "");
-            (void)curl.easy_setopt(easy, WOL_CURLOPT_CONNECTTIMEOUT_MS, cto_ms);
-            (void)curl.easy_setopt(easy, WOL_CURLOPT_TIMEOUT_MS, to_ms);
-            if (curl.multi_add_handle(multi, easy) == 0) {
-                in_flight++;
-            } else {
-                curl.easy_cleanup(easy);
-                j->easy = NULL;
-            }
-        }
-        if (in_flight == 0) break;
-
-        int running = 0;
-        (void)curl.multi_perform(multi, &running);
-        int msgs = 0;
-        wol_curl_msg_t *m = NULL;
-        while ((m = curl.multi_info_read(multi, &msgs)) != NULL) {
-            if (m->msg != WOL_CURLMSG_DONE) continue;
-            wol_probe_job_t *j = NULL;
-            (void)curl.easy_getinfo(m->easy_handle, WOL_CURLINFO_PRIVATE, &j);
-            if (j) {
-                j->ok = (m->data.result == 0);
-                (void)curl.easy_getinfo(m->easy_handle, WOL_CURLINFO_RESPONSE_CODE, &j->code);
-                (void)curl.multi_remove_handle(multi, j->easy);
-                curl.easy_cleanup(j->easy);
-                j->easy = NULL;
-                if (in_flight > 0) in_flight--;
-            }
-        }
-        if (in_flight > 0) {
-            int poll_ms = 50;
-            if (deadline_ms > 0) {
-                int64_t prem = deadline_ms - wol_now_ms();
-                if (prem <= 0) break;
-                if (prem < poll_ms) poll_ms = (int)prem;
-            }
-            (void)curl.multi_poll(multi, NULL, 0, poll_ms, NULL);
-        }
-    }
-
-    for (size_t i = 0; i < job_count; ++i) {
-        if (jobs[i].easy) {
-            (void)curl.multi_remove_handle(multi, jobs[i].easy);
-            curl.easy_cleanup(jobs[i].easy);
-            jobs[i].easy = NULL;
-        }
-    }
-
-    (void)curl.multi_cleanup(multi);
-    wol_curl_unload(&curl);
-
-    tr_wol_cached_peer_t pending_updates[TR_WOL_MAX_CACHED_PEERS];
+    tr_wol_cached_peer_t *pending_updates = calloc(job_count, sizeof(*pending_updates));
+    if (!pending_updates) { free(items); free(meta); return 0; }
     size_t pending_n = 0;
     int64_t now_sec = (int64_t)time(NULL);
 
     size_t out_n = 0;
     for (size_t i = 0; i < job_count && out_n < cap; ++i) {
-        wol_probe_job_t *j = &jobs[i];
-        if (!j->ok || j->code != 200 || j->resp.len == 0) continue;
-        tr_jv_t *root = tr_json_parse(j->resp.buf, j->resp.len);
+        const wol_probe_meta_t *m = &meta[i];
+        const tr_curl_probe_item_t *it = &items[i];
+        if (!it->ok || it->http_code != 200 || it->body_len == 0) continue;
+        tr_jv_t *root = tr_json_parse(it->body, it->body_len);
         if (!tr_jv_is_obj(root)) {
             tr_json_free(root);
             continue;
@@ -380,15 +198,17 @@ size_t tr_wol_probe_online_peers_deadline(const char *const *peer_ids,
 
         tr_wol_online_peer_t *op = &out[out_n];
         memset(op, 0, sizeof(*op));
-        snprintf(op->id, sizeof(op->id), "%s", j->id);
+        snprintf(op->id, sizeof(op->id), "%s", m->id);
         snprintf(op->name, sizeof(op->name), "%s",
-                 name[0] ? name : (j->name[0] ? j->name : j->dns));
-        snprintf(op->dns, sizeof(op->dns), "%s", j->dns);
+                 name[0] ? name : (m->name[0] ? m->name : m->dns));
+        snprintf(op->dns, sizeof(op->dns), "%s", m->dns);
         op->available = true;
-        tr_wol_parse_lan_array(tr_jv_get(root, "lan"), op->lans, &op->lan_count, TR_WOL_MAX_PEER_LANS);
+        size_t lan_cap = tr_jv_len(tr_jv_get(root, "lan"));
+        op->lans = calloc(lan_cap, sizeof(*op->lans));
+        if (op->lans) tr_wol_parse_lan_array(tr_jv_get(root, "lan"), op->lans, &op->lan_count, lan_cap);
         tr_json_free(root);
 
-        if (op->lan_count > 0 && pending_n < TR_WOL_MAX_CACHED_PEERS) {
+        if (op->lan_count > 0) {
             tr_wol_cached_peer_t *ce = &pending_updates[pending_n++];
             memset(ce, 0, sizeof(*ce));
             snprintf(ce->id, sizeof(ce->id), "%s", op->id);
@@ -396,26 +216,19 @@ size_t tr_wol_probe_online_peers_deadline(const char *const *peer_ids,
             snprintf(ce->name, sizeof(ce->name), "%s", op->name);
             snprintf(ce->device_type, sizeof(ce->device_type), "%s", dev_type_buf);
             ce->lan_count = op->lan_count;
-            memcpy(ce->lans, op->lans, op->lan_count * sizeof(op->lans[0]));
+            ce->lans = op->lans;
             ce->updated_at = now_sec;
         }
         out_n++;
     }
 
+    free(items);
     if (pending_n > 0) {
         (void)tr_wol_cache_merge_and_save(pending_updates, pending_n);
     }
+    free(pending_updates);
+    free(meta);
     return out_n;
-}
-
-size_t tr_wol_probe_online_peers(const char *const *peer_ids,
-                                 const char *const *peer_names,
-                                 const char *const *peer_dns,
-                                 size_t peer_count,
-                                 tr_wol_online_peer_t *out, size_t cap) {
-    return tr_wol_probe_online_peers_deadline(peer_ids, peer_names, peer_dns, peer_count,
-                                              wol_now_ms() + (TR_WOL_WAKE_DEADLINE_MS / 2),
-                                              out, cap);
 }
 
 static const tr_lan_iface_t *find_matching_lan(const tr_lan_iface_t *ifaces, size_t count,

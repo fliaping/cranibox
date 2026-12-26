@@ -251,6 +251,10 @@ bool respond(SOCKET s, Response& res, bool head, bool close) {
     std::string out = "HTTP/1.1 " + std::to_string(res.status) + " \r\n";
     for (const auto& [k, v] : res.headers) out += k + ": " + v + "\r\n";
     out += "\r\n";
+    if (!head && !res.provider && !res.body.empty() && res.body.size() <= 16384) {
+        out.append(res.body);
+        return writeAll(s, out);
+    }
     if (!writeAll(s, out)) return false;
     if (head) return true;
     if (res.provider) return res.provider([s](const char* p, size_t n){ return writeAll(s, {p, n}); });
@@ -321,13 +325,6 @@ uint64_t TransferPacer::reserveDeadlineNs(size_t bytes) {
     return deadline;
 }
 
-uint64_t TransferPacer::reserveDelayNs(size_t bytes) {
-    const uint64_t target = reserveDeadlineNs(bytes);
-    if (target == 0) return 0;
-    const uint64_t now = monotonicNowNs();
-    return target > now ? (target - now) : 0ull;
-}
-
 void TransferPacer::pace(size_t bytes, const std::atomic<bool>* abort) {
     const uint64_t target = reserveDeadlineNs(bytes);
     if (target == 0) {
@@ -364,10 +361,8 @@ void Response::set_content(std::string data, std::string type) {
     body = std::move(data);
     set_header("Content-Type", std::move(type));
 }
-bool Response::file(const std::wstring& path, std::string type) {
-    HANDLE raw = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                             FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-    if (raw == INVALID_HANDLE_VALUE) return false;
+bool Response::file(HANDLE raw, std::string type) {
+    if (!raw || raw == INVALID_HANDLE_VALUE) return false;
     std::shared_ptr<void> handle(raw, [](void* h) { if (h && h != INVALID_HANDLE_VALUE) CloseHandle(h); });
     LARGE_INTEGER sz{};
     if (!GetFileSizeEx(raw, &sz) || sz.QuadPart < 0) return false;
@@ -392,6 +387,11 @@ bool Response::file(const std::wstring& path, std::string type) {
         return true;
     };
     return true;
+}
+bool Response::file(const std::wstring& path, std::string type) {
+    HANDLE raw = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                             FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    return file(raw, std::move(type));
 }
 void Server::mount(const std::wstring& path) {
     root = fs::canonicalPath(path);
@@ -528,6 +528,8 @@ void Server::listen_after_bind() {
             break;
         }
         if (listener == INVALID_SOCKET || workers.size() >= 64) { closesocket(s); continue; }
+        BOOL nodelay = TRUE;
+        (void)setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nodelay), sizeof(nodelay));
         DWORD ms = 30000;
         if (setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<char*>(&ms), sizeof(ms)) ||
             setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<char*>(&ms), sizeof(ms))) {

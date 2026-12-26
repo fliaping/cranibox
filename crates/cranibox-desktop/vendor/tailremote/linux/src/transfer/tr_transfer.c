@@ -8,6 +8,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifdef __linux__
+#include <sys/random.h>
+#endif
 #include <time.h>
 #include <unistd.h>
 #if defined(__linux__) && !defined(RENAME_NOREPLACE)
@@ -15,7 +18,6 @@
 #endif
 
 #define TR_PROBED_TTL_MS        (15ULL * 60ULL * 1000ULL)
-#define TR_DOWNLOAD_TTL_MS      (30ULL * 60ULL * 1000ULL)
 #define TR_TRANSFER_MAX_SEGMENTS 32
 
 static uint64_t monotonic_ms(void) {
@@ -24,33 +26,51 @@ static uint64_t monotonic_ms(void) {
     return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000ULL);
 }
 
-static bool random_hex(char *out, size_t bytes_count) {
-    uint8_t raw[32];
-    if (bytes_count > sizeof(raw)) bytes_count = sizeof(raw);
-    int fd = open("/dev/urandom", O_RDONLY);
-    if (fd >= 0) {
-        size_t got = 0;
-        while (got < bytes_count) {
-            ssize_t r = read(fd, raw + got, bytes_count - got);
-            if (r <= 0) break;
+static bool read_csprng_bytes(uint8_t *buf, size_t len) {
+    size_t got = 0;
+#ifdef __linux__
+    while (got < len) {
+        ssize_t r = getrandom(buf + got, len - got, 0);
+        if (r > 0) {
             got += (size_t)r;
+            continue;
         }
-        close(fd);
-        if (got == bytes_count) {
-            static const char hex[] = "0123456789abcdef";
-            for (size_t i = 0; i < bytes_count; ++i) {
-                out[i * 2]     = hex[raw[i] >> 4];
-                out[i * 2 + 1] = hex[raw[i] & 0xF];
-            }
-            out[bytes_count * 2] = '\0';
-            return true;
-        }
+        if (r < 0 && errno == EINTR) continue;
+        if (r < 0 && errno == ENOSYS) break;
+        return false;
     }
-    /* Fallback if /dev/urandom unavailable */
-    uint64_t seed = monotonic_ms() ^ (uint64_t)getpid();
+    if (got == len) return true;
+#endif
+    int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    while (got < len) {
+        ssize_t r = read(fd, buf + got, len - got);
+        if (r > 0) {
+            got += (size_t)r;
+            continue;
+        }
+        if (r < 0 && errno == EINTR) continue;
+        close(fd);
+        return false;
+    }
+    close(fd);
+    return true;
+}
+
+static bool random_hex(char *out, size_t bytes_count) {
+    if (!out || bytes_count == 0 || bytes_count > 32) {
+        if (out) out[0] = '\0';
+        return false;
+    }
+    uint8_t raw[32];
+    if (!read_csprng_bytes(raw, bytes_count)) {
+        out[0] = '\0';
+        return false;
+    }
+    static const char hex[] = "0123456789abcdef";
     for (size_t i = 0; i < bytes_count; ++i) {
-        seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
-        snprintf(out + i * 2, 3, "%02x", (unsigned)((seed >> 32) & 0xFF));
+        out[i * 2]     = hex[raw[i] >> 4];
+        out[i * 2 + 1] = hex[raw[i] & 0xF];
     }
     out[bytes_count * 2] = '\0';
     return true;
@@ -95,6 +115,32 @@ void tr_transfer_resolve_user_dir(const char *env_override, const char *subdir, 
     mkdir(out, 0700);
 }
 
+static size_t bidi_utf8_len(const unsigned char *p) {
+    if (p[0] == 0xD8 && p[1] == 0x9C) return 2;
+    if (p[0] == 0xE2 && p[1] == 0x80 &&
+        (p[2] == 0x8E || p[2] == 0x8F || (p[2] >= 0xAA && p[2] <= 0xAE))) {
+        return 3;
+    }
+    if (p[0] == 0xE2 && p[1] == 0x81 && (p[2] >= 0xA6 && p[2] <= 0xA9)) {
+        return 3;
+    }
+    return 0;
+}
+
+static void strip_bidi_utf8_inplace(char *s) {
+    char *r = s;
+    char *w = s;
+    while (*r) {
+        size_t skip = bidi_utf8_len((const unsigned char *)r);
+        if (skip > 0) {
+            r += skip;
+            continue;
+        }
+        *w++ = *r++;
+    }
+    *w = '\0';
+}
+
 static void sanitize_leaf(const char *raw, char *out, size_t cap) {
     char decoded[512];
     if (!raw || !raw[0] || !tailhttp_percent_decode(raw, decoded, sizeof(decoded))) {
@@ -106,8 +152,13 @@ static void sanitize_leaf(const char *raw, char *out, size_t cap) {
         if (*p == '/' || *p == '\\') base = p + 1;
     }
     size_t len = 0;
-    for (const char *p = base; *p && len + 1 < cap; ++p) {
-        unsigned char c = (unsigned char)*p;
+    for (const char *p = base; *p && len + 1 < cap; ) {
+        size_t skip = bidi_utf8_len((const unsigned char *)p);
+        if (skip > 0) {
+            p += skip;
+            continue;
+        }
+        unsigned char c = (unsigned char)*p++;
         if (c < 0x20 || c == 0x7F || c == '/' || c == '\\') {
             out[len++] = '_';
         } else {
@@ -166,6 +217,7 @@ static bool ensure_safe_subdirs(const char *root_dir, const char *raw_rel_path,
         char *start = p;
         while (*p && *p != '/' && *p != '\\') p++;
         if (*p) *p++ = '\0';
+        strip_bidi_utf8_inplace(start);
         if (strcmp(start, ".") == 0 || strcmp(start, "..") == 0 || start[0] == '\0') {
             return false;
         }
@@ -202,6 +254,8 @@ tr_transfer_t *tr_transfer_create(void) {
     tr_transfer_t *t = (tr_transfer_t *)calloc(1, sizeof(*t));
     if (!t) return NULL;
     pthread_mutex_init(&t->mu, NULL);
+    pthread_mutex_init(&t->clip_mu, NULL);
+    pthread_cond_init(&t->clip_cv, NULL);
     tr_transfer_ensure_staging_dir(t->clipboard_dir, sizeof(t->clipboard_dir));
     tr_transfer_prune_staging(t->clipboard_dir, 600, NULL);
     return t;
@@ -209,6 +263,15 @@ tr_transfer_t *tr_transfer_create(void) {
 
 void tr_transfer_destroy(tr_transfer_t *t) {
     if (!t) return;
+    pthread_mutex_lock(&t->mu);
+    t->monitor_stop = true;
+    pthread_cond_signal(&t->clip_cv);
+    pthread_mutex_unlock(&t->mu);
+    if (t->monitor_started) pthread_join(t->clip_thread, NULL);
+    pthread_cond_destroy(&t->clip_cv);
+    pthread_mutex_destroy(&t->clip_mu);
+    free(t->clip_data);
+    free(t->clip_frame);
     pthread_mutex_destroy(&t->mu);
     free(t);
 }
@@ -541,66 +604,4 @@ int tr_transfer_finish_upload(tr_transfer_t *t, tr_upload_handle_t *h) {
         h->lease_key[0] = '\0';
     }
     return rc;
-}
-
-bool tr_transfer_register_download(tr_transfer_t *t, const char *filepath,
-                                   const char *display_name,
-                                   char *token_out, size_t token_cap) {
-    if (!t || !filepath || !token_out || token_cap < 33) return false;
-    char resolved[PATH_MAX];
-    if (!realpath(filepath, resolved)) return false;
-    struct stat st;
-    if (stat(resolved, &st) != 0 || !S_ISREG(st.st_mode)) return false;
-
-    char tok[33];
-    if (!random_hex(tok, 16)) return false;
-    uint64_t now = monotonic_ms();
-
-    pthread_mutex_lock(&t->mu);
-    int slot = -1;
-    int oldest = 0;
-    uint64_t oldest_exp = UINT64_MAX;
-    for (int i = 0; i < TR_MAX_DOWNLOADS; ++i) {
-        if (t->downloads[i].in_use && t->downloads[i].expires_at_ms <= now) {
-            t->downloads[i].in_use = false;
-        }
-        if (!t->downloads[i].in_use && slot < 0) {
-            slot = i;
-        } else if (t->downloads[i].in_use && t->downloads[i].expires_at_ms < oldest_exp) {
-            oldest_exp = t->downloads[i].expires_at_ms;
-            oldest = i;
-        }
-    }
-    if (slot < 0) slot = oldest;
-    download_entry_t *e = &t->downloads[slot];
-    e->in_use = true;
-    snprintf(e->token, sizeof(e->token), "%s", tok);
-    snprintf(e->path, sizeof(e->path), "%s", resolved);
-    snprintf(e->name, sizeof(e->name), "%s",
-             (display_name && display_name[0]) ? display_name : "download");
-    e->expires_at_ms = now + TR_DOWNLOAD_TTL_MS;
-    pthread_mutex_unlock(&t->mu);
-
-    snprintf(token_out, token_cap, "%s", tok);
-    return true;
-}
-
-bool tr_transfer_lookup_download(tr_transfer_t *t, const char *token,
-                                 char *path_out, size_t path_cap,
-                                 char *name_out, size_t name_cap) {
-    if (!t || !token || !token[0]) return false;
-    uint64_t now = monotonic_ms();
-    bool found = false;
-    pthread_mutex_lock(&t->mu);
-    for (int i = 0; i < TR_MAX_DOWNLOADS; ++i) {
-        download_entry_t *e = &t->downloads[i];
-        if (e->in_use && e->expires_at_ms > now && tailhttp_const_time_eq(e->token, token)) {
-            if (path_out && path_cap > 0) snprintf(path_out, path_cap, "%s", e->path);
-            if (name_out && name_cap > 0) snprintf(name_out, name_cap, "%s", e->name);
-            found = true;
-            break;
-        }
-    }
-    pthread_mutex_unlock(&t->mu);
-    return found;
 }

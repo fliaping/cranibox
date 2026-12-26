@@ -31,19 +31,24 @@ static void emit_slot(tr_capture_t *cap, int slot_idx, bool is_dmabuf,
 
     tr_frame_t f;
     memset(&f, 0, sizeof(f));
+    f.source_cap = cap;
 
     if (is_dmabuf) {
         dmabuf_buf_t *db = &cap->dmabufs[slot_idx];
         if (db->fd < 0 || db->width == 0 || db->height == 0) {
             return;
         }
-        f.width        = db->width;
-        f.height       = db->height;
-        f.stride       = db->stride;
-        f.drm_format   = db->drm_format;
-        f.drm_modifier = db->modifier;
-        f.dmabuf_id    = db->id;
-        f.dmabuf_fd    = db->fd;
+        f.width                   = db->width;
+        f.height                  = db->height;
+        f.stride                  = db->stride;
+        f.drm_format              = db->drm_format;
+        f.drm_modifier            = db->modifier;
+        f.dmabuf_id               = db->id;
+        f.dmabuf_fd               = db->fd;
+        f.dmabuf_num_planes       = 1u;
+        f.dmabuf_plane_fds[0]     = db->fd;
+        f.dmabuf_plane_offsets[0] = db->offset;
+        f.dmabuf_plane_strides[0] = db->stride;
         f.shm_data     = NULL;
         f.shm_size     = 0;
         f.pts_us       = pts_us;
@@ -147,7 +152,8 @@ static void *capture_thread_main(void *arg) {
     }
     cap->worker_started = true;
 
-    int fps = cap->target_fps > 0 ? cap->target_fps : 60;
+    int fps = atomic_load(&cap->target_fps);
+    if (fps <= 0) fps = 60;
     int64_t frame_interval_us = 1000000LL / (int64_t)fps;
     int64_t next_capture_us   = 0;
     int64_t last_ready_us     = 0;
@@ -163,6 +169,16 @@ static void *capture_thread_main(void *arg) {
     int wl_fd = wl_display_get_fd(cap->dpy);
 
     while (!atomic_load(&cap->stop_req)) {
+        int cur_fps = atomic_load(&cap->target_fps);
+        if (cur_fps <= 0) cur_fps = 60;
+        if (cur_fps != fps) {
+            fps = cur_fps;
+            frame_interval_us = 1000000LL / (int64_t)fps;
+            int64_t now_fps = mono_us();
+            if (next_capture_us > now_fps) {
+                next_capture_us = now_fps;
+            }
+        }
         while (wl_display_prepare_read(cap->dpy) != 0) {
             if (wl_display_dispatch_pending(cap->dpy) < 0) {
                 goto exit_loop;
@@ -179,7 +195,7 @@ static void *capture_thread_main(void *arg) {
         if (cap->frame_done || cap->frame_failed) {
             next_wake_us = now;
         }
-        if (!cap->active_frame && next_capture_us < next_wake_us) {
+        if (cap->target_output && !cap->active_frame && next_capture_us < next_wake_us) {
             next_wake_us = next_capture_us;
         }
         if (settle_remaining > 0 && has_any_frame) {
@@ -378,8 +394,7 @@ static void wake_capture_thread(tr_capture_t *cap) {
 }
 
 tr_capture_t *tr_capture_create(const char *display_id, int target_fps,
-                                tr_frame_cb on_frame, tr_cursor_cb on_cursor,
-                                void *userdata) {
+                                tr_frame_cb on_frame, void *userdata) {
     if (!on_frame) {
         return NULL;
     }
@@ -408,9 +423,8 @@ tr_capture_t *tr_capture_create(const char *display_id, int target_fps,
     if (display_id && display_id[0] != '\0') {
         snprintf(cap->display_id, sizeof(cap->display_id), "%s", display_id);
     }
-    cap->target_fps = target_fps > 0 ? target_fps : 60;
+    atomic_init(&cap->target_fps, target_fps > 0 ? target_fps : 60);
     cap->on_frame   = on_frame;
-    cap->on_cursor  = on_cursor;
     cap->userdata   = userdata;
     atomic_init(&cap->active, false);
     atomic_init(&cap->is_headless, is_headless_display_id(cap->display_id));
@@ -420,16 +434,80 @@ tr_capture_t *tr_capture_create(const char *display_id, int target_fps,
     atomic_init(&cap->show_cursor, false);
     atomic_init(&cap->cursor_dirty, false);
     atomic_init(&cap->dmabuf_disabled, false);
+    atomic_init(&cap->selected_render_idx, 0);
     return cap;
 }
 
+void tr_capture_set_hdr(tr_capture_t *cap, bool hdr) {
+    if (!cap) return;
+    cap->hdr = hdr;
+    if (cap->pw_cap) tr_capture_pw_set_hdr(cap->pw_cap, hdr);
+}
+
+static void on_portal_frame(const tr_frame_t *frame, void *userdata) {
+    tr_capture_t *cap = userdata;
+    tr_frame_t sourced = *frame;
+    sourced.source_cap = cap;
+    cap->on_frame(&sourced, cap->userdata);
+}
+
+const char *tr_capture_startup_error(const tr_capture_t *cap) {
+    return cap && cap->startup_error[0] ? cap->startup_error : "Wayland capture failed to start";
+}
+
+bool tr_capture_is_active(const tr_capture_t *cap) {
+    return cap && atomic_load(&cap->active);
+}
+
 int tr_capture_start(tr_capture_t *cap) {
+    return tr_capture_start_cancellable(cap, NULL);
+}
+
+int tr_capture_start_cancellable(tr_capture_t *cap, const atomic_bool *cancel) {
     if (!cap || cap->started) {
         return -1;
     }
     tr_capture_wake_dpms();
     atomic_store(&cap->stop_req, false);
     atomic_store(&cap->active, true);
+
+    if (tr_capture_detect_backend() == TR_CAPTURE_BACKEND_PORTAL) {
+        bool want_virtual = tr_portal_virtual_is_id(cap->display_id);
+        uint32_t req_w = 0u, req_h = 0u;
+        tr_display_t outputs[16];
+        int output_count = tr_capture_list_displays(outputs, 16);
+        tr_portal_startup_t startup = {.cancel = cancel};
+        tr_portal_session_t *ps = want_virtual
+            ? tr_portal_virtual_acquire(&req_w, &req_h)
+            : tr_portal_physical_acquire(atomic_load(&cap->show_cursor), outputs, output_count, &startup);
+        if (!ps) {
+            snprintf(cap->startup_error, sizeof(cap->startup_error), "%s",
+                     startup.error[0] ? startup.error : "Wayland Portal session unavailable");
+            atomic_store(&cap->active, false);
+            return -1;
+        }
+        cap->portal_node_id = want_virtual ? tr_portal_session_stream_node_id(ps)
+            : tr_portal_session_display_node(ps, cap->display_id, sizeof(cap->display_id));
+        tr_capture_pw_t *pw = tr_capture_pw_create_ex(
+            ps, cap->portal_node_id, req_w, req_h, atomic_load(&cap->target_fps), atomic_load(&cap->dmabuf_disabled),
+            atomic_load(&cap->show_cursor), on_portal_frame, cap);
+        if (!pw) {
+            if (!want_virtual) {
+                tr_portal_physical_release(ps);
+            }
+            tr_portal_session_unref(ps);
+            atomic_store(&cap->active, false);
+            return -1;
+        }
+        tr_capture_pw_set_hdr(pw, cap->hdr);
+        cap->portal_session = ps;
+        cap->pw_cap = pw;
+        cap->use_portal = true;
+        cap->portal_is_virtual = want_virtual;
+        cap->started = true;
+        return 0;
+    }
+
     if (pthread_create(&cap->thread, NULL, capture_thread_main, cap) != 0) {
         atomic_store(&cap->active, false);
         return -1;
@@ -445,6 +523,23 @@ void tr_capture_stop(tr_capture_t *cap) {
     }
     atomic_store(&cap->stop_req, true);
     atomic_store(&cap->active, false);
+    if (cap->use_portal) {
+        if (cap->pw_cap) {
+            tr_capture_pw_destroy(cap->pw_cap);
+            cap->pw_cap = NULL;
+        }
+        if (cap->portal_session) {
+            if (!cap->portal_is_virtual) {
+                tr_portal_physical_release(cap->portal_session);
+            }
+            tr_portal_session_unref(cap->portal_session);
+            cap->portal_session = NULL;
+        }
+        cap->use_portal = false;
+        cap->portal_is_virtual = false;
+        cap->started = false;
+        return;
+    }
     wake_capture_thread(cap);
     pthread_join(cap->thread, NULL);
     cap->started = false;
@@ -456,6 +551,12 @@ void tr_capture_set_show_cursor(tr_capture_t *cap, bool show) {
         return;
     }
     bool changed = (atomic_exchange(&cap->show_cursor, show) != show);
+    if (cap->use_portal) {
+        if (changed && cap->pw_cap) {
+            tr_capture_pw_set_show_cursor(cap->pw_cap, show);
+        }
+        return;
+    }
     tr_capture_sync_cursor_hide(cap);
     if (changed) {
         atomic_store(&cap->cursor_dirty, true);
@@ -463,11 +564,32 @@ void tr_capture_set_show_cursor(tr_capture_t *cap, bool show) {
     }
 }
 
+void tr_capture_set_fps(tr_capture_t *cap, int fps) {
+    if (!cap || fps <= 0) {
+        return;
+    }
+    int prev = atomic_exchange(&cap->target_fps, fps);
+    if (cap->use_portal) {
+        if (cap->pw_cap) {
+            tr_capture_pw_set_fps(cap->pw_cap, fps);
+        }
+        return;
+    }
+    if (prev == fps) {
+        return;
+    }
+    wake_capture_thread(cap);
+}
+
 void tr_capture_disable_dmabuf(tr_capture_t *cap) {
     if (!cap) {
         return;
     }
     if (!atomic_exchange(&cap->dmabuf_disabled, true)) {
+        if (cap->use_portal && cap->pw_cap) {
+            tr_capture_pw_disable_dmabuf(cap->pw_cap);
+            return;
+        }
         atomic_store(&cap->cursor_dirty, true);
         wake_capture_thread(cap);
     }
@@ -477,8 +599,34 @@ void tr_capture_request_settle(tr_capture_t *cap) {
     if (!cap) {
         return;
     }
+    if (cap->use_portal) {
+        tr_capture_pw_request_settle(cap->pw_cap);
+        return;
+    }
     atomic_store(&cap->settle_req, true);
     wake_capture_thread(cap);
+}
+
+int tr_capture_get_drm_render_idx(const tr_capture_t *cap) {
+    if (!cap || cap->use_portal) {
+        return 0;
+    }
+    return atomic_load(&cap->selected_render_idx);
+}
+
+const char *tr_capture_get_display_id(const tr_capture_t *cap) {
+    return cap ? cap->display_id : "";
+}
+
+uint32_t tr_capture_get_portal_node(tr_capture_t *cap) {
+    return cap ? cap->portal_node_id : 0;
+}
+
+struct tr_portal_session *tr_capture_get_portal_session(tr_capture_t *cap) {
+    if (!cap || !cap->use_portal) {
+        return NULL;
+    }
+    return cap->portal_session;
 }
 
 void tr_capture_destroy(tr_capture_t *cap) {

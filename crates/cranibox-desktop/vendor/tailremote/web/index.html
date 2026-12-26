@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="color-scheme" content="dark" />
     <meta name="theme-color" content="#09090b" />
+    <meta name="apple-itunes-app" content="app-id=6843180609" />
     <title>TailRemote</title>
     <link rel="manifest" href="viewer.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="icon.svg" />
@@ -14,11 +15,19 @@
     <link rel="modulepreload" href="api.js" />
     <link rel="modulepreload" href="codec.js" />
     <link rel="modulepreload" href="display-mode.js" />
+    <link rel="modulepreload" href="display-switcher.js" />
     <link rel="modulepreload" href="i18n.js" />
     <link rel="modulepreload" href="input.js" />
     <link rel="modulepreload" href="input-sender.js" />
+    <link rel="modulepreload" href="input-soft-keyboard.js" />
+    <link rel="modulepreload" href="input-touch.js" />
     <link rel="modulepreload" href="mobile-ui.js" />
+    <link rel="modulepreload" href="overlay.js" />
+    <link rel="modulepreload" href="panel-stream.js" />
     <link rel="modulepreload" href="panels.js" />
+    <link rel="modulepreload" href="presentation-watchdog.js" />
+    <link rel="modulepreload" href="rtc-stats.js" />
+    <link rel="modulepreload" href="session.js" />
     <link rel="modulepreload" href="transfer.js" />
     <link rel="modulepreload" href="transfer-clipboard.js" />
     <link rel="modulepreload" href="transfer-queue.js" />
@@ -37,7 +46,7 @@
     <script type="module" src="app.js"></script>
   </head>
   <body class="view-mode">
-    <main id="viewer" hidden>
+    <main id="viewer" class="booting">
       <div id="stage" tabindex="0" aria-label="Remote desktop" data-i18n-aria="stage.aria">
         <div id="desktopExtent" aria-hidden="true" hidden></div>
         <video id="screen" autoplay muted playsinline></video>
@@ -118,7 +127,7 @@
           </svg>
         </button>
       </div>
-      <button id="dockKeyboard" class="touch-only" type="button" aria-label="Keyboard" data-i18n-aria="toolbar.keyboard" hidden>
+      <button id="dockKeyboard" class="touch-only" type="button" aria-label="Keyboard" data-i18n-aria="toolbar.keys" hidden>
         <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <rect x="1.5" y="3.5" width="13" height="9" rx="1.5" />
           <path d="M4.25 6.5h.5M7 6.5h.5M9.75 6.5h.5M11.75 6.5h.5M5 9.5h6" />
@@ -141,25 +150,28 @@
           <div id="connectionTitle" data-i18n="conn.connecting">Connecting to your desktop…</div>
           <div id="connectionSub" class="connectionSub" hidden></div>
           <form id="authForm" class="authForm" hidden>
-            <input
-              id="authToken"
-              type="password"
-              autocomplete="current-password"
-              placeholder="Access token"
-              data-i18n-placeholder="conn.authPlaceholder"
-              aria-label="Access token"
-              data-i18n-aria="conn.authPlaceholder"
-              required
-            />
-            <button id="authSubmit" type="submit" data-i18n="conn.connect">Connect</button>
-            <p id="authError" class="authError" hidden></p>
+            <div class="authCode" role="group" aria-labelledby="connectionTitle">
+              <input id="authToken" type="text" aria-label="1 / 6" aria-describedby="connectionTitle authError" autocapitalize="characters" autocorrect="off" spellcheck="false" autocomplete="one-time-code" inputmode="text" required />
+              <input id="authDigit2" type="text" aria-label="2 / 6" aria-describedby="connectionTitle authError" autocapitalize="characters" autocorrect="off" spellcheck="false" autocomplete="one-time-code" inputmode="text" required />
+              <input id="authDigit3" type="text" aria-label="3 / 6" aria-describedby="connectionTitle authError" autocapitalize="characters" autocorrect="off" spellcheck="false" autocomplete="one-time-code" inputmode="text" required />
+              <input id="authDigit4" type="text" aria-label="4 / 6" aria-describedby="connectionTitle authError" autocapitalize="characters" autocorrect="off" spellcheck="false" autocomplete="one-time-code" inputmode="text" required />
+              <input id="authDigit5" type="text" aria-label="5 / 6" aria-describedby="connectionTitle authError" autocapitalize="characters" autocorrect="off" spellcheck="false" autocomplete="one-time-code" inputmode="text" required />
+              <input id="authDigit6" type="text" aria-label="6 / 6" aria-describedby="connectionTitle authError" autocapitalize="characters" autocorrect="off" spellcheck="false" autocomplete="one-time-code" inputmode="text" required />
+            </div>
+            <p id="authError" class="authError" role="alert" hidden></p>
+          </form>
+          <form id="unlockForm" class="authForm" hidden>
+            <input id="unlockInput" type="password" data-i18n-placeholder="unlock.password" data-i18n-aria="unlock.password" placeholder="Password" aria-label="Password" aria-describedby="unlockError" autocomplete="current-password" required />
+            <button id="unlockSubmit" type="submit" data-i18n="unlock.submit">Unlock</button>
+            <p id="unlockError" class="authError" role="alert" hidden></p>
           </form>
           <div class="connectionActions">
             <button id="switchDirection" hidden data-i18n="conn.switchDirection">Disconnect and switch</button>
             <button id="keepDirection" hidden data-i18n="conn.cancel">Cancel</button>
             <button id="reconnect" hidden data-i18n="conn.reconnect">Reconnect</button>
+            <button id="dataSaverButton" type="button" hidden data-i18n="conn.enableDataSaver">Enable Data Saver</button>
+            <button id="fallbackH264Button" type="button" hidden data-i18n="conn.tryH264">Switch to H.264</button>
             <button id="copyForAI" type="button" hidden data-i18n="ai.copy">Copy for AI</button>
-            <button id="fallbackH264Button" hidden data-i18n="conn.tryH264">Try H.264 (Low Bitrate)</button>
             <button id="addVirtualButton" hidden data-i18n="conn.addVirtual">Add virtual display</button>
           </div>
         </div>
@@ -179,6 +191,16 @@
           <span class="btnLabel" data-i18n="toolbar.display">Display</span>
           <span class="badgeDot" id="displayMismatchDot" hidden aria-hidden="true"></span>
         </button>
+        <div id="displaySwitcher" hidden>
+          <span class="divider" aria-hidden="true"></span>
+          <div id="displaySwitcherItems" role="group" aria-label="Displays" data-i18n-aria="panel.displays"></div>
+          <button type="button" id="displayMoreButton" class="disp-more" aria-haspopup="dialog" aria-expanded="false" aria-label="Display &amp; resolution" data-i18n-aria="toolbar.displayTitle" title="Display &amp; resolution" data-i18n-title="toolbar.displayTitle">
+            <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4.25 6.25 8 10l3.75-3.75" />
+            </svg>
+          </button>
+          <span class="divider" aria-hidden="true"></span>
+        </div>
         <button id="qualityButton" aria-haspopup="dialog" aria-expanded="false">
           <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M2.5 4.5h7m2.5 0h1.5M2.5 11.5h1.5m2.5 0h7" />
@@ -204,13 +226,6 @@
             <path d="M8 2v4.25" />
           </svg>
           <span class="btnLabel" data-i18n="toolbar.mouse">Mouse</span>
-        </button>
-        <button id="keyboardButton" class="touch-only" aria-haspopup="dialog" aria-expanded="false">
-          <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <rect x="1.5" y="3.5" width="13" height="9" rx="1.5" />
-            <path d="M4.25 6.5h.5m2.25 0h.5m2.25 0h.5m2 0h.5M4.25 9.5h7.5" />
-          </svg>
-          <span class="btnLabel" data-i18n="toolbar.keys">Keys</span>
         </button>
         <button id="updateButton" class="iconOnly" hidden aria-haspopup="dialog" aria-expanded="false" aria-label="Update host" data-i18n-aria="update.buttonAria" title="Update host" data-i18n-title="update.buttonAria">
           <svg class="icon update-idle" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

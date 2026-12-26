@@ -11,7 +11,6 @@ extern "C" {
 #define TR_WOL_MAGIC_PACKET_LEN 102
 #define TR_WOL_PORT             9
 #define TR_WOL_MAX_PEER_LANS    4
-#define TR_WOL_MAX_CACHED_PEERS 64
 #define TR_WOL_WAKE_DEADLINE_MS 12000
 
 typedef struct {
@@ -26,8 +25,9 @@ typedef struct {
     char id[128];
     char dns[256];
     char name[128];
+    char host_name[128];
     char device_type[32];
-    tr_lan_iface_t lans[TR_WOL_MAX_PEER_LANS];
+    tr_lan_iface_t *lans;
     size_t lan_count;
     int64_t updated_at;
 } tr_wol_cached_peer_t;
@@ -36,7 +36,7 @@ typedef struct {
     char id[128];
     char name[128];
     char dns[256];
-    tr_lan_iface_t lans[TR_WOL_MAX_PEER_LANS];
+    tr_lan_iface_t *lans;
     size_t lan_count;
     bool available;
 } tr_wol_online_peer_t;
@@ -83,6 +83,10 @@ bool tr_wol_is_allowed_local_broadcast(const char *ip,
 
 size_t tr_wol_active_lan_interfaces(tr_lan_iface_t *out, size_t cap);
 
+/* Loaded entries own lans. Query results borrow lans from their source entries. */
+size_t tr_wol_cache_load_alloc(tr_wol_cached_peer_t **out);
+void tr_wol_cache_free(tr_wol_cached_peer_t *entries, size_t count);
+void tr_wol_online_free(tr_wol_online_peer_t *entries, size_t count);
 size_t tr_wol_cache_load(tr_wol_cached_peer_t *out, size_t cap);
 bool tr_wol_cache_save(const tr_wol_cached_peer_t *entries, size_t count);
 bool tr_wol_cache_merge_and_save(const tr_wol_cached_peer_t *updates, size_t update_count);
@@ -106,19 +110,11 @@ int tr_wol_send_magic_packet(const char *mac, const char *broadcast,
                              const tr_lan_iface_t *local_lans, size_t local_lan_count,
                              char *err_buf, size_t err_cap, int *http_status_out);
 
-int tr_wol_relay_https(const char *peer_dns, const char *mac, const char *broadcast,
-                       char *via_out, size_t via_cap,
-                       char *err_buf, size_t err_cap);
 int tr_wol_relay_https_timeout(const char *peer_dns, const char *mac, const char *broadcast,
                                int timeout_ms,
                                char *via_out, size_t via_cap,
                                char *err_buf, size_t err_cap);
 
-size_t tr_wol_probe_online_peers(const char *const *peer_ids,
-                                 const char *const *peer_names,
-                                 const char *const *peer_dns,
-                                 size_t peer_count,
-                                 tr_wol_online_peer_t *out, size_t cap);
 size_t tr_wol_probe_online_peers_deadline(const char *const *peer_ids,
                                           const char *const *peer_names,
                                           const char *const *peer_dns,

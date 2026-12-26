@@ -52,14 +52,6 @@ void tr_transfer_abort_upload(tr_transfer_t *t, tr_upload_handle_t *h);
  * Returns 0 on success, -1 on failure (unlinking temp file on error). */
 int tr_transfer_finish_upload(tr_transfer_t *t, tr_upload_handle_t *h);
 
-/* Download token registry */
-bool tr_transfer_register_download(tr_transfer_t *t, const char *filepath,
-                                   const char *display_name,
-                                   char *token_out, size_t token_cap);
-bool tr_transfer_lookup_download(tr_transfer_t *t, const char *token,
-                                 char *path_out, size_t path_cap,
-                                 char *name_out, size_t name_cap);
-
 /* Clipboard bridge (calls tr_clipboard_read / tr_clipboard_write from tr_input.h) */
 char *tr_transfer_clipboard_get_text(tr_transfer_t *t);
 int tr_transfer_clipboard_set_text(tr_transfer_t *t, const char *text, size_t len);
@@ -75,6 +67,11 @@ int tr_transfer_build_uri_list(tr_transfer_t *t, const char *const *rel_paths, s
 
 /* Move staged clipboard/drop files into ~/Downloads as a lossless fallback. Returns count moved. */
 int tr_transfer_move_staged_to_downloads(tr_transfer_t *t, const char *const *rel_paths, size_t count);
+
+typedef bool (*tr_clipboard_event_cb)(void *ctx, const uint8_t *frame, size_t len, uint64_t revision);
+void tr_transfer_monitor_clipboard(tr_transfer_t *t, tr_clipboard_event_cb cb, void *ctx);
+void tr_transfer_clipboard_begin(tr_transfer_t *t);
+void tr_transfer_clipboard_suppress(tr_transfer_t *t);
 
 #ifdef __cplusplus
 }

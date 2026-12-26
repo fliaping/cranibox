@@ -33,30 +33,10 @@ int queryLocalSystemProcess() {
     return cached;
 }
 
-bool isLocalSystemProcess(bool& out, std::string* err = nullptr) {
-    int state = queryLocalSystemProcess();
-    if (state < 0) {
-        if (err) *err = "Could not determine process identity.";
-        return false;
-    }
-    out = (state == 1);
-    return true;
-}
-
-HANDLE querySessionUserToken() {
-    DWORD sessionId = 0;
-    if (!ProcessIdToSessionId(GetCurrentProcessId(), &sessionId))
-        sessionId = WTSGetActiveConsoleSessionId();
-    if (sessionId == 0xFFFFFFFF) return nullptr;
-    HANDLE userToken = nullptr;
-    if (!WTSQueryUserToken(sessionId, &userToken)) return nullptr;
-    return userToken;
-}
-
 bool knownFolder(REFKNOWNFOLDERID id, std::wstring& out, std::string* err = nullptr) {
     bool isSys = false;
-    if (!isLocalSystemProcess(isSys, err)) return false;
-    HANDLE userToken = querySessionUserToken();
+    if (!transfer_detail::isLocalSystemProcess(isSys, err)) return false;
+    HANDLE userToken = transfer_detail::querySessionUserToken();
     if (isSys && !userToken) {
         if (err) *err = "Could not resolve session user folder";
         return false;
@@ -79,6 +59,26 @@ bool knownFolder(REFKNOWNFOLDERID id, std::wstring& out, std::string* err = null
 } // namespace
 
 namespace transfer_detail {
+
+bool isLocalSystemProcess(bool& out, std::string* err) {
+    int state = queryLocalSystemProcess();
+    if (state < 0) {
+        if (err) *err = "Could not determine process identity.";
+        return false;
+    }
+    out = (state == 1);
+    return true;
+}
+
+HANDLE querySessionUserToken() {
+    DWORD sessionId = 0;
+    if (!ProcessIdToSessionId(GetCurrentProcessId(), &sessionId))
+        sessionId = WTSGetActiveConsoleSessionId();
+    if (sessionId == 0xFFFFFFFF) return nullptr;
+    HANDLE userToken = nullptr;
+    if (!WTSQueryUserToken(sessionId, &userToken)) return nullptr;
+    return userToken;
+}
 
 SessionUserImpersonation::SessionUserImpersonation(bool requireInService) {
     bool isSys = false;
@@ -174,11 +174,24 @@ void cleanupStaleClipboardTempFiles() {
     cleanupStaleClipboardTempFilesInDir(dir);
 }
 
+bool isBidiControlWide(wchar_t ch) {
+    return ch == 0x061C ||
+           ch == 0x200E || ch == 0x200F ||
+           (ch >= 0x202A && ch <= 0x202E) ||
+           (ch >= 0x2066 && ch <= 0x2069);
+}
+
+std::wstring stripBidiControlWide(std::wstring s) {
+    s.erase(std::remove_if(s.begin(), s.end(), isBidiControlWide), s.end());
+    return s;
+}
+
 std::wstring sanitizeFilename(const std::string& raw) {
     auto decoded = i18n::toWide(transfer_path::percentDecodeLenient(raw));
     // Extract leaf component after any '/' or '\\'
     auto pos = decoded.find_last_of(L"/\\");
     if (pos != std::wstring::npos) decoded = decoded.substr(pos + 1);
+    decoded = stripBidiControlWide(std::move(decoded));
     for (auto& ch : decoded) {
         if (ch < 32 || wcschr(L"<>:\"/\\|?*", ch) != nullptr) ch = L'_';
     }
@@ -305,18 +318,30 @@ bool canonicalizeRealDirectory(const std::wstring& raw, std::wstring& outCanonic
     }
 
     wchar_t finalBuf[MAX_PATH * 4]{};
-    const DWORD len = GetFinalPathNameByHandleW(h, finalBuf, static_cast<DWORD>(std::size(finalBuf)), FILE_NAME_NORMALIZED);
+    const DWORD len = GetFinalPathNameByHandleW(
+        h, finalBuf, static_cast<DWORD>(std::size(finalBuf)), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
     CloseHandle(h);
     if (len == 0 || len >= std::size(finalBuf)) return false;
 
-    std::wstring canon(finalBuf, len);
-    if (canon.rfind(L"\\\\?\\", 0) == 0) canon.erase(0, 4);
-    while (canon.size() > 3 && canon.back() == L'\\') canon.pop_back();
+    return transfer_detail::normalizeCanonicalDirectoryPath(std::wstring_view(finalBuf, len), outCanonical);
+}
+
+} // namespace
+
+namespace transfer_detail {
+
+bool normalizeCanonicalDirectoryPath(std::wstring_view finalPath, std::wstring& outCanonical) {
+    if (finalPath.find(L'/') != std::wstring_view::npos) return false;
+    std::wstring canon = fs::stripExtendedPathPrefix(finalPath);
+    if (canon.empty() || hasWinParentTraversal(canon)) return false;
+    const bool isDriveRooted =
+        canon.size() >= 3 && fs::isDriveLetter(canon[0]) && canon[1] == L':' && canon[2] == L'\\';
+    if (!isDriveRooted && !fs::isValidUncPath(canon)) return false;
     outCanonical = std::move(canon);
     return true;
 }
 
-} // namespace
+} // namespace transfer_detail
 
 Transfer::Transfer(const std::wstring& fixtureDirectory)
     : fixtureDirectory_(fixtureDirectory), lastSeq_(GetClipboardSequenceNumber()) {
@@ -457,6 +482,12 @@ bool Transfer::createUploadEntry(bool isDirectory, const std::string& rawFilenam
     if (!rawRelativePath.empty()) {
         auto parsed = transfer_path::parseSafeRelativePath(rawRelativePath, /*percentDecode=*/true);
         if (!parsed) return fail(400, "Invalid relative path.");
+        for (auto& seg : *parsed) {
+            seg = i18n::toUtf8(stripBidiControlWide(i18n::toWide(seg)));
+            if (!transfer_path::isValidWindowsSegment(seg)) {
+                return fail(400, "Invalid relative path.");
+            }
+        }
         if (isDirectory) {
             dirSegments = std::move(*parsed);
         } else {
@@ -578,15 +609,69 @@ bool Transfer::createUploadEntry(bool isDirectory, const std::string& rawFilenam
     return true;
 }
 
-std::optional<Transfer::DownloadEntry> Transfer::lookupDownload(const std::string& token) const {
-    std::lock_guard lock(mutex_);
-    for (const auto& [key, entry] : downloads_) {
-        if (key == token) {
-            if (fs::isRegularFile(entry.path)) return entry;
-            return std::nullopt;
+std::optional<Transfer::OpenedDownload> Transfer::openDownload(const std::string& token) const {
+    std::optional<DownloadEntry> found;
+    {
+        std::lock_guard lock(mutex_);
+        for (const auto& [key, entry] : downloads_) {
+            if (key == token) {
+                found = entry;
+                break;
+            }
         }
     }
-    return std::nullopt;
+    if (!found || found->path.empty()) return std::nullopt;
+
+    SessionUserImpersonation impersonate(/*requireInService=*/fixtureDirectory_.empty());
+    if (!impersonate.ok) return std::nullopt;
+
+    constexpr DWORD kShare = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    constexpr DWORD kBaseFlags = FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN;
+    HANDLE h = CreateFileW(found->path.c_str(), GENERIC_READ, kShare, nullptr, OPEN_EXISTING,
+                           kBaseFlags | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return std::nullopt;
+
+    auto closeAndFail = [&]() -> std::optional<OpenedDownload> {
+        CloseHandle(h);
+        return std::nullopt;
+    };
+
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (GetFileType(h) != FILE_TYPE_DISK || !GetFileInformationByHandle(h, &info) ||
+        (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_DEVICE)) != 0) {
+        return closeAndFail();
+    }
+
+    if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+        FILE_ATTRIBUTE_TAG_INFO tagInfo{};
+        if (!GetFileInformationByHandleEx(h, FileAttributeTagInfo, &tagInfo, sizeof(tagInfo))) {
+            return closeAndFail();
+        }
+        const bool isCloudPlaceholder = (tagInfo.ReparseTag & 0xFFFF0FFFUL) == 0x9000001AUL;
+        if (!isCloudPlaceholder) return closeAndFail();
+        HANDLE hydrated = CreateFileW(found->path.c_str(), GENERIC_READ, kShare, nullptr, OPEN_EXISTING, kBaseFlags,
+                                      nullptr);
+        if (hydrated == INVALID_HANDLE_VALUE) return closeAndFail();
+        BY_HANDLE_FILE_INFORMATION hydratedInfo{};
+        const bool sameIdentity =
+            GetFileType(hydrated) == FILE_TYPE_DISK &&
+            GetFileInformationByHandle(hydrated, &hydratedInfo) &&
+            (hydratedInfo.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_DEVICE)) == 0 &&
+            hydratedInfo.dwVolumeSerialNumber == info.dwVolumeSerialNumber &&
+            hydratedInfo.nFileIndexHigh == info.nFileIndexHigh &&
+            hydratedInfo.nFileIndexLow == info.nFileIndexLow;
+        if (!sameIdentity) {
+            CloseHandle(hydrated);
+            return closeAndFail();
+        }
+        CloseHandle(h);
+        h = hydrated;
+        info = hydratedInfo;
+    }
+
+    LARGE_INTEGER sz{};
+    if (!GetFileSizeEx(h, &sz) || sz.QuadPart < 0) return closeAndFail();
+    return OpenedDownload{h, found->name, static_cast<uint64_t>(sz.QuadPart)};
 }
 
 } // namespace tv

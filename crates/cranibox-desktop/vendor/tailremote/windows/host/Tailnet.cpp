@@ -11,7 +11,48 @@ struct Handle {
     HANDLE h = nullptr;
     ~Handle() { if (h && h != INVALID_HANDLE_VALUE) CloseHandle(h); }
 };
+
+struct ScHandle {
+    SC_HANDLE h = nullptr;
+    ~ScHandle() { if (h) CloseServiceHandle(h); }
+};
+
+std::wstring queryTailscaleServiceBinaryPath() {
+    ScHandle scm{OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)};
+    if (!scm.h) return {};
+    ScHandle svc{OpenServiceW(scm.h, L"Tailscale", SERVICE_QUERY_CONFIG)};
+    if (!svc.h) return {};
+    DWORD needed = 0;
+    if (QueryServiceConfigW(svc.h, nullptr, 0, &needed) ||
+        GetLastError() != ERROR_INSUFFICIENT_BUFFER || needed == 0) {
+        return {};
+    }
+    std::vector<BYTE> buf(needed);
+    auto* cfg = reinterpret_cast<QUERY_SERVICE_CONFIGW*>(buf.data());
+    if (!QueryServiceConfigW(svc.h, cfg, needed, &needed) || !cfg->lpBinaryPathName) {
+        return {};
+    }
+    return cfg->lpBinaryPathName;
+}
+
+std::wstring resolveTailscaleExe() {
+    PWSTR programFiles = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_ProgramFiles, 0, nullptr, &programFiles)) && programFiles) {
+        auto exe = fs::join(fs::join(programFiles, L"Tailscale"), L"tailscale.exe");
+        CoTaskMemFree(programFiles);
+        if (fs::isRegularFile(exe)) return exe;
+    } else if (programFiles) {
+        CoTaskMemFree(programFiles);
+    }
+    auto exe = tailscaleCliFromServiceBinaryPath(queryTailscaleServiceBinaryPath());
+    if (!exe.empty() && fs::isRegularFile(exe)) return exe;
+    return {};
+}
 } // namespace
+
+bool isTailscaleInstalled() {
+    return !resolveTailscaleExe().empty();
+}
 
 std::wstring executableDirectory() {
     std::wstring path(32768, L'\0');
@@ -29,11 +70,9 @@ bool tailscale(std::wstring args, std::string& output, std::string& err, Tailnet
         err = msg;
         return false;
     };
-    PWSTR programFiles = nullptr;
-    if (FAILED(SHGetKnownFolderPath(FOLDERID_ProgramFiles, 0, nullptr, &programFiles)) || !programFiles)
-        return fail(TailnetErrKind::Fatal, "Cannot locate Program Files");
-    auto exe = fs::join(fs::join(programFiles, L"Tailscale"), L"tailscale.exe");
-    CoTaskMemFree(programFiles);
+    auto exe = resolveTailscaleExe();
+    if (exe.empty())
+        return fail(TailnetErrKind::Fatal, "Tailscale isn't installed.");
     SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
     Handle reader, writer;
     if (!CreatePipe(&reader.h, &writer.h, &sa, 0))
@@ -48,7 +87,7 @@ bool tailscale(std::wstring args, std::string& output, std::string& err, Tailnet
     PROCESS_INFORMATION pi{};
     auto cmd = L"\"" + exe + L"\" " + args;
     if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
-        return fail(TailnetErrKind::Fatal, "Install Tailscale for Windows");
+        return fail(TailnetErrKind::Fatal, "Cannot start Tailscale");
     Handle proc{pi.hProcess}, thread{pi.hThread};
     CloseHandle(writer.h); writer.h = nullptr;
     auto end = GetTickCount64() + 8000;
@@ -73,20 +112,6 @@ bool tailscale(std::wstring args, std::string& output, std::string& err, Tailnet
     GetExitCodeProcess(proc.h, &status);
     if (status) return fail(TailnetErrKind::Transient, "Tailscale command failed");
     return true;
-}
-
-std::string TailnetPeer::activeNetworkPath() const {
-    auto trim = [](const std::string& s) -> std::string {
-        size_t a = s.find_first_not_of(" \t\r\n");
-        if (a == std::string::npos) return {};
-        size_t b = s.find_last_not_of(" \t\r\n");
-        return s.substr(a, b - a + 1);
-    };
-    if (!trim(curAddr).empty()) return "direct";
-    if (active) {
-        if (auto r = trim(relay); !r.empty()) return "relay:" + r;
-    }
-    return {};
 }
 
 TailnetResult readTailnet() {
@@ -140,10 +165,12 @@ TailnetResult readTailnet() {
         if (name.ends_with('.')) name.pop_back();
         TailnetPeer peer;
         peer.id = node.str("ID");
-        peer.name = node.str("HostName", name);
+        peer.hostName = node.str("HostName");
+        peer.name = resolvePeerDisplayName(peer.hostName, name);
         peer.dns = name;
         peer.os = node.str("OS");
         peer.curAddr = node.str("CurAddr");
+        peer.peerRelay = node.str("PeerRelay");
         peer.relay = node.str("Relay");
         peer.lastSeen = node.str("LastSeen");
         peer.online = node.boolean("Online", false);
@@ -157,27 +184,6 @@ TailnetResult readTailnet() {
 }
 
 bool configureServe(const Tailnet& net, std::string& err, TailnetErrKind* kindOut) {
-    if (kindOut) *kindOut = TailnetErrKind::None;
-    std::string raw;
-    if (!tailscale(L"serve status --json", raw, err, kindOut)) return false;
-    auto configDoc = JsonDoc::parse(raw);
-    auto config = configDoc.root();
-    auto failFatal = [&](const char* msg) {
-        if (kindOut) *kindOut = TailnetErrKind::Fatal;
-        err = msg;
-        return false;
-    };
-    if (config["AllowFunnel"][net.authority].boolean(false))
-        return failFatal("Port 7443 has public Funnel access enabled");
-    const std::string target = "http://127.0.0.1:17581";
-    if (auto webEntry = config["Web"][net.authority]; webEntry.isObject()) {
-        if (webEntry["Handlers"]["/"].str("Proxy") == target) return true;
-        return failFatal("Tailscale port 7443 is already in use");
-    }
-    if (config["TCP"].contains("7443")) return failFatal("Port 7443 is occupied");
-    if (net.certDomains.empty())
-        return failFatal("Enable MagicDNS and HTTPS Certificates in your Tailscale Admin Console (https://login.tailscale.com/admin/dns).");
-    std::string ignored;
-    return tailscale(L"serve --bg --https=7443 http://127.0.0.1:17581", ignored, err, kindOut);
+    return configureServeWith(net, err, kindOut, tailscale);
 }
 } // namespace tv

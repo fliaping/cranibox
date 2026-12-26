@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdint>
 #include <string_view>
 #include <tuple>
 #include <vector>
@@ -66,5 +67,46 @@ inline std::tuple<int, double, double> encoderRankKey(const EncoderMetrics& m, i
 inline bool encoderCandidateBetter(const EncoderMetrics& a, const EncoderMetrics& b, int fps) {
     return encoderRankKey(a, fps) < encoderRankKey(b, fps);
 }
+
+inline bool isHardwareEncoderImplementation(std::string_view implementation) {
+    return !implementation.empty() && implementation != "h264_mf_software";
+}
+
+inline bool useBt709SdrTransfer(uint32_t vendorId, std::string_view friendlyName) {
+    return vendorId == 0x1002u ||
+           friendlyName.find("AMD") != std::string_view::npos ||
+           friendlyName.find("AMF") != std::string_view::npos;
+}
+
+struct HardwareEncoderWatchdog {
+    static constexpr uint32_t kMinSubmittedFrames = 20;
+    static constexpr int64_t kMinElapsedMs = 2500;
+
+    bool armed = false;
+    bool hasFirstSubmit = false;
+    uint32_t submittedFrames = 0;
+    int64_t firstSubmitMs = 0;
+
+    void reset(bool isHardware) {
+        armed = isHardware;
+        hasFirstSubmit = false;
+        submittedFrames = 0;
+        firstSubmitMs = 0;
+    }
+
+    bool recordSubmitAndCheckStalled(int64_t nowMs, uint64_t producedPackets) {
+        if (!armed) return false;
+        if (producedPackets > 0) {
+            armed = false;
+            return false;
+        }
+        if (!hasFirstSubmit) {
+            hasFirstSubmit = true;
+            firstSubmitMs = nowMs;
+        }
+        ++submittedFrames;
+        return submittedFrames >= kMinSubmittedFrames && (nowMs - firstSubmitMs) >= kMinElapsedMs;
+    }
+};
 
 } // namespace tv

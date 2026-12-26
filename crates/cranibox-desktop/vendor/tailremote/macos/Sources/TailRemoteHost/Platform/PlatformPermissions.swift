@@ -11,6 +11,7 @@ enum PlatformPermissions {
     private static let controlPromptedKey = "TailRemote.controlPermissionPrompted"
 
     @HostActor static func request(_ name: String) -> Bool {
+        defer { PlatformStatusCache.shared.invalidate() }
         switch name {
         case "screen":
             if CGPreflightScreenCaptureAccess() { return true }

@@ -73,6 +73,8 @@ enum class Key {
     UpdateDownloading,
     UpdateVerifying,
     UpdateInstalling,
+    UpdateNowBtn,
+    UpdateLaterBtn,
 
     // Virtual Display UI
     VddAddMenu,
@@ -105,6 +107,8 @@ enum class Key {
     // Tailscale HTTPS guide
     TailscaleHttpsRequired,
     TailscaleOpenConsole,
+    TailscaleGetTailscale,
+    TailscaleNotInstalled,
 
     // AI troubleshooting
     AiCopyBtn,

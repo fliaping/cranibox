@@ -52,10 +52,14 @@ struct PlatformDisplayMode {
         ]
     }
 
-    func matches(_ mode: CGDisplayMode) -> Bool {
+    func matches(_ mode: PlatformDisplayMode) -> Bool {
         width == mode.width && height == mode.height &&
         pixelWidth == mode.pixelWidth && pixelHeight == mode.pixelHeight &&
         abs(mode.refreshRate - refreshRate) < 0.01
+    }
+
+    func matches(_ mode: CGDisplayMode) -> Bool {
+        matches(PlatformDisplayMode(mode))
     }
 
     func restored(from modes: [CGDisplayMode]) -> CGDisplayMode? {

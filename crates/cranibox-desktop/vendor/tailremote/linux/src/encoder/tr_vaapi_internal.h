@@ -15,6 +15,10 @@ typedef struct {
     uint32_t    stride;
     uint32_t    drm_format;
     uint64_t    drm_modifier;
+    uint32_t    num_planes;
+    int         plane_fds[TR_FRAME_MAX_PLANES];
+    uint32_t    plane_offsets[TR_FRAME_MAX_PLANES];
+    uint32_t    plane_strides[TR_FRAME_MAX_PLANES];
     VASurfaceID surface;
     uint64_t    last_used;
 } va_dmabuf_cache_entry_t;
@@ -63,6 +67,19 @@ typedef struct {
     PFN_vaPutImage               vaPutImage;
 } vaapi_libs_t;
 
+typedef struct {
+    uint8_t  log2_min_luma_cb_size_minus3;
+    uint8_t  log2_diff_max_min_luma_cb_size;
+    uint8_t  log2_min_luma_tb_size_minus2;
+    uint8_t  log2_diff_max_min_luma_tb_size;
+    uint8_t  max_transform_hierarchy_depth_inter;
+    uint8_t  max_transform_hierarchy_depth_intra;
+    uint8_t  diff_cu_qp_delta_depth;
+    uint8_t  ctu_log2;
+    uint32_t ctu_size;
+    uint32_t min_cb_size;
+} tr_vaapi_hevc_geom_t;
+
 typedef struct tr_vaapi_ctx {
     pthread_mutex_t lock;
     vaapi_libs_t    libs;
@@ -92,7 +109,17 @@ typedef struct tr_vaapi_ctx {
     bool         has_upload_image;
     bool         derive_image_disabled;
 
+    VASurfaceID  shm_rgb_surface;
+    VAImage      shm_rgb_image;
+    bool         has_shm_rgb_image;
+    uint32_t     shm_rgb_w;
+    uint32_t     shm_rgb_h;
+    uint32_t     shm_rgb_fourcc;
+    bool         shm_derive_disabled;
+    bool         shm_vpp_disabled;
+
     tr_codec_t   codec;
+    bool         hdr;
     uint32_t     width;
     uint32_t     height;
     uint32_t     enc_w;
@@ -106,6 +133,9 @@ typedef struct tr_vaapi_ctx {
     bool         bitrate_dirty;
     uint8_t      h264_profile_idc;
     uint8_t      level_idc;
+    tr_vaapi_hevc_geom_t hevc_geom;
+    bool         hevc_amp_enabled;
+    bool         is_intel_ihd;
     char         backend_tag[24];
 
     uint32_t     frame_num;
@@ -127,7 +157,8 @@ typedef struct tr_vaapi_ctx {
 
 bool tr_vaapi_load_libs(vaapi_libs_t *l);
 void tr_vaapi_unload_libs(vaapi_libs_t *l);
-bool tr_vaapi_open_display(const vaapi_libs_t *l, tr_codec_t codec, uint8_t h264_profile_idc,
+bool tr_vaapi_open_display(const vaapi_libs_t *l, tr_codec_t codec, uint8_t h264_profile_idc, bool hdr,
+                           int preferred_render_idx,
                            int *out_fd, VADisplay *out_dpy,
                            VAProfile *out_profile, VAEntrypoint *out_ep,
                            uint32_t *out_rc, uint32_t *out_packed);
@@ -135,6 +166,11 @@ bool tr_vaapi_open_display(const vaapi_libs_t *l, tr_codec_t codec, uint8_t h264
 int tr_vaapi_upload_shm_to_nv12(tr_vaapi_ctx_t *enc, const tr_frame_t *frame);
 int tr_vaapi_import_dmabuf_via_vpp(tr_vaapi_ctx_t *enc, const tr_frame_t *frame);
 void tr_vaapi_dmabuf_cache_clear(tr_vaapi_ctx_t *enc);
+void tr_vaapi_shm_vpp_clear(tr_vaapi_ctx_t *enc);
+
+void tr_vaapi_hevc_select_geom(uint32_t block_sizes_attr, VAEntrypoint entrypoint,
+                               const char *vendor, tr_vaapi_hevc_geom_t *out);
+bool tr_vaapi_hevc_select_amp(uint32_t features_attr);
 
 int tr_vaapi_build_h264_buffers(tr_vaapi_ctx_t *enc, bool is_idr,
                                 VABufferID *bufs, int *nbufs, int max_bufs);
@@ -147,6 +183,6 @@ size_t tr_vaapi_pack_h264_slice_hdr(const tr_vaapi_ctx_t *enc, bool is_idr,
                                     uint8_t *out, size_t out_cap, uint32_t *out_bits);
 size_t tr_vaapi_pack_hevc_vps(const tr_vaapi_ctx_t *enc, uint8_t *out, size_t out_cap);
 size_t tr_vaapi_pack_hevc_sps(const tr_vaapi_ctx_t *enc, uint8_t *out, size_t out_cap);
-size_t tr_vaapi_pack_hevc_pps(uint8_t *out, size_t out_cap);
+size_t tr_vaapi_pack_hevc_pps(const tr_vaapi_ctx_t *enc, uint8_t *out, size_t out_cap);
 size_t tr_vaapi_pack_hevc_slice_hdr(const tr_vaapi_ctx_t *enc, bool is_idr,
                                     uint8_t *out, size_t out_cap, uint32_t *out_bits);

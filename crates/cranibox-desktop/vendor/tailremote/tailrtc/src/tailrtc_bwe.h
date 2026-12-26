@@ -22,8 +22,8 @@ typedef struct tailrtc_bwe_sent_pkt_s {
     uint16_t twcc_seq;
     uint16_t size_bytes;
     uint8_t valid;
-    uint8_t is_rtx;
     uint8_t reported;
+    uint32_t loss_win_id;
     int64_t send_time_us;
 } tailrtc_bwe_sent_pkt_t;
 
@@ -88,6 +88,7 @@ typedef struct tailrtc_bwe_s {
     int rate_state; /* 0 = INCREASE, 1 = HOLD, 2 = DECREASE */
     int64_t last_rate_update_us;
     int64_t last_overuse_us;
+    int64_t transient_overuse_since_us;
     int64_t last_decrease_us;
     int64_t fb_max_send_us;
     int has_fb_max_send;
@@ -95,6 +96,20 @@ typedef struct tailrtc_bwe_s {
     int was_idle_alr;
     int64_t idle_exit_us;
     int64_t burst_ramp_until_us;
+    int64_t roam_pause_until_us;
+    int64_t last_pkt_recv_us;
+    int64_t last_pkt_send_us;
+    int64_t last_send_us;
+    int64_t sender_idle_gap_us;
+    uint16_t last_pkt_seq;
+    int64_t overuse_ep_start_us;
+    int64_t overuse_ep_owd_us;
+    int64_t overuse_ep_min_owd_us;
+    int64_t overuse_ep_max_owd_us;
+    int64_t last_fb_min_owd_us;
+    double overuse_ep_sent_bps;
+    uint32_t last_delay_max_bps;
+    int64_t last_delay_max_us;
 
     /* Acknowledged bitrate estimator (350 ms sliding window + 120 ms fast window) */
     tailrtc_bwe_ack_sample_t ack_ring[TAILRTC_BWE_ACK_WINDOW];
@@ -105,12 +120,28 @@ typedef struct tailrtc_bwe_s {
 
     /* Relative one-way queuing delay tracker (2-bucket windowed min-OWD) */
     int has_owd;
+    int64_t last_owd_us;
     int64_t owd_win_cur_us;
     int64_t owd_win_prev_us;
     int64_t owd_win_start_us;
     int64_t owd_anchor_us;
+    double owd_anchor_sent_bps;
+    double owd_anchor_acked_bps;
     int64_t last_owd_change_us;
+    int64_t owd_floor_cur_us;
+    int64_t owd_floor_prev_us;
+    int64_t owd_floor_start_us;
+    double owd_floor_ref_sent_bps;
+    int64_t owd_step_jump_us;
+    int owd_floor_flat_epochs;
+    int owd_base_dropped;
+    int64_t owd_drop_us;
     int64_t qdelay_high_since_us;
+    int64_t qdelay_elev_since_us;
+    int64_t rev_shift_since_us;
+    int64_t rev_shift_owd_us;
+    double rev_shift_rtt_ms;
+    double last_min_q_ms;
     double qdelay_ms;
 
     /* Sent bitrate estimator (350 ms sliding window, 20 ms buckets) */
@@ -121,6 +152,7 @@ typedef struct tailrtc_bwe_s {
     double sent_bps;
 
     /* Loss-based controller */
+    uint32_t loss_win_id;
     uint32_t loss_win_recv;
     uint32_t loss_win_lost;
     int64_t loss_win_start_us;

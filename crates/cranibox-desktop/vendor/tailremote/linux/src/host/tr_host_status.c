@@ -1,5 +1,8 @@
 #include "tr_host_internal.h"
+#include "capture/drm/tr_capture_hdr_display.h"
+#include "capture/tr_portal_session.h"
 #include "tr_settings.h"
+#include "panel/tr_panel_state.h"
 #include "wol/tr_wol.h"
 
 #include <fcntl.h>
@@ -11,35 +14,45 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-void tr_host_write_display_json(tr_jb_t *jb, const tr_display_t *d) {
+static void write_update_json(tr_jb_t *jb, const tr_update_info_t *upd, const char *error, bool launching) {
     tr_jb_obj_begin(jb);
-    tr_jb_kv_str(jb, "id", d->id);
-    tr_jb_kv_str(jb, "name", d->name[0] ? d->name : d->id);
-    float scale = (d->scale > 0.1f) ? d->scale : 1.0f;
-    int32_t logical_w = (int32_t)lroundf((float)d->width / scale);
-    int32_t logical_h = (int32_t)lroundf((float)d->height / scale);
-    tr_jb_kv_int(jb, "width", logical_w > 0 ? logical_w : d->width);
-    tr_jb_kv_int(jb, "height", logical_h > 0 ? logical_h : d->height);
-    tr_jb_kv_int(jb, "pixelWidth", d->width);
-    tr_jb_kv_int(jb, "pixelHeight", d->height);
-    tr_jb_kv_int(jb, "refreshRate", d->refresh_hz > 0 ? d->refresh_hz : 60);
-    tr_jb_kv_bool(jb, "primary", d->primary);
-    tr_jb_kv_bool(jb, "isVirtual", d->headless);
-    if (!d->headless) {
-        tr_jb_kv_arr_begin(jb, "modes");
-        tr_jb_arr_end(jb);
+    tr_jb_kv_str(jb, "current", TAILREMOTE_VERSION);
+    tr_jb_kv_str(jb, "state", error && error[0] ? "error" :
+                   upd && upd->available && upd->latest[0] ? "available" : "idle");
+    tr_jb_kv_bool(jb, "launching", launching);
+    if (error && error[0]) tr_jb_kv_str(jb, "error", error);
+    if (upd && upd->available && upd->latest[0]) {
+        tr_jb_kv_str(jb, "available", upd->latest);
+        tr_jb_kv_str(jb, "latest", upd->latest);
+        if (upd->notes[0]) tr_jb_kv_str(jb, "notes", upd->notes);
+        if (upd->release_url[0]) tr_jb_kv_str(jb, "releaseUrl", upd->release_url);
+        if (upd->pkg_url[0]) tr_jb_kv_str(jb, "pkgUrl", upd->pkg_url);
+        if (upd->sha256[0]) tr_jb_kv_str(jb, "sha256", upd->sha256);
     }
     tr_jb_obj_end(jb);
 }
 
 static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool is_direct_req, size_t *out_len) {
     tr_display_t displays[TR_MAX_DISPLAYS];
-    int disp_count = tr_capture_list_displays(displays, TR_MAX_DISPLAYS);
+    int disp_count = tr_capture_list_displays_cached(displays, TR_MAX_DISPLAYS);
     if (disp_count < 0) disp_count = 0;
+    tr_capture_backend_t backend = tr_capture_detect_backend();
+    bool display_hdr[TR_MAX_DISPLAYS];
+    for (int i = 0; i < disp_count; ++i)
+        display_hdr[i] = backend == TR_CAPTURE_BACKEND_PORTAL &&
+            tr_capture_display_hdr(&displays[i]) && tr_encoder_supports_hdr10();
 
     bool local = tr_host_is_local_request(host, req, is_direct_req);
     bool hevc = tr_encoder_supports_hevc();
+    bool cap_vdisp = tr_capture_supports_virtual_display();
+    bool cap_modes = cap_vdisp;
+    if (!cap_vdisp && backend == TR_CAPTURE_BACKEND_PORTAL) {
+        tr_portal_vdisp_caps_t pcaps = tr_portal_detect_vdisp_caps();
+        cap_vdisp = pcaps.virtual_displays;
+        cap_modes = pcaps.display_modes;
+    }
 
+    bool launch_at_login = tr_panel_autostart_is_enabled();
     tr_jb_t jb;
     tr_jb_init(&jb, 2048);
     tr_jb_obj_begin(&jb);
@@ -63,7 +76,7 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
 
     tr_jb_kv_arr_begin(&jb, "displays");
     for (int i = 0; i < disp_count; ++i) {
-        tr_host_write_display_json(&jb, &displays[i]);
+        tr_host_write_display_json(&jb, &displays[i], display_hdr[i], backend);
     }
     tr_jb_arr_end(&jb);
 
@@ -73,11 +86,13 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     }
     tr_jb_kv_uint(&jb, "connections", active_count);
     tr_jb_kv_str(&jb, "networkError", host->ts.error);
-    tr_jb_kv_bool(&jb, "launchAtLogin", false);
-    tr_jb_kv_bool(&jb, "remoteUnlock", false);
-    tr_jb_kv_bool(&jb, "displayModes", true);
-    tr_jb_kv_bool(&jb, "virtualDisplays", true);
-    tr_jb_kv_bool(&jb, "virtualDisplayDriverInstalled", true);
+    tr_jb_kv_bool(&jb, "launchAtLogin", launch_at_login);
+    tr_jb_kv_bool(&jb, "remoteUnlock", host->can_unlock);
+    tr_jb_kv_bool(&jb, "canUnlock", host->can_unlock);
+    tr_jb_kv_bool(&jb, "sessionLocked", host->session_locked);
+    tr_jb_kv_bool(&jb, "displayModes", cap_modes);
+    tr_jb_kv_bool(&jb, "virtualDisplays", cap_vdisp);
+    tr_jb_kv_bool(&jb, "virtualDisplayDriverInstalled", cap_vdisp);
 
     tr_jb_kv_arr_begin(&jb, "sessions");
     for (int i = 0; i < TR_MAX_SESSIONS; ++i) {
@@ -87,17 +102,24 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
         memset(&rstats, 0, sizeof(rstats));
         if (s->rtc) tailrtc_get_stats(s->rtc, &rstats);
 
+        pthread_mutex_lock(&s->media_mu);
+        uint32_t frame_w = s->frame_width;
+        uint32_t frame_h = s->frame_height;
+        char backend[sizeof(s->backend)];
+        memcpy(backend, s->backend, sizeof(backend));
+        pthread_mutex_unlock(&s->media_mu);
+
         tr_jb_obj_begin(&jb);
         tr_jb_kv_str(&jb, "id", s->id);
         if (s->owner[0]) tr_jb_kv_str(&jb, "clientIp", s->owner);
         tr_jb_kv_bool(&jb, "direct", s->direct);
         tr_jb_kv_str(&jb, "connectionState", rstats.connected ? "connected" : "connecting");
         tr_jb_kv_str(&jb, "iceState", rstats.ice_connected ? "connected" : "checking");
-        tr_jb_kv_uint(&jb, "width", s->frame_width);
-        tr_jb_kv_uint(&jb, "height", s->frame_height);
+        tr_jb_kv_uint(&jb, "width", frame_w);
+        tr_jb_kv_uint(&jb, "height", frame_h);
         tr_jb_kv_int(&jb, "fps", s->fps);
         tr_jb_kv_uint(&jb, "framesEncoded", atomic_load(&s->frames_encoded));
-        if (s->backend[0]) tr_jb_kv_str(&jb, "encoder", s->backend);
+        if (backend[0]) tr_jb_kv_str(&jb, "encoder", backend);
         tr_jb_kv_str(&jb, "capture", atomic_load(&s->capture_dmabuf) ? "dmabuf" : "shm");
         if (!s->direct) {
             char npath[96] = {0};
@@ -109,14 +131,15 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     }
     tr_jb_arr_end(&jb);
 
-    if (host->last_session_error[0]) {
+    if (host->session_locked) {
+        tr_jb_kv_str(&jb, "lastSessionErrorCode", "session-locked");
+        tr_jb_kv_str(&jb, "lastSessionError", "The host is locked. Unlock it on the host, then reconnect.");
+    } else if (host->last_session_error[0]) {
         tr_jb_kv_str(&jb, "lastSessionError", host->last_session_error);
     }
 
-    tr_jb_kv_obj_begin(&jb, "update");
-    tr_jb_kv_str(&jb, "current", TAILREMOTE_VERSION);
-    tr_jb_kv_str(&jb, "state", "idle");
-    tr_jb_obj_end(&jb);
+    tr_jb_key(&jb, "update");
+    write_update_json(&jb, &host->update, host->update_error, host->update_launching);
 
     if (local && !host->cfg.direct_mode) {
         bool dn_enabled = (host->direct_http != NULL);
@@ -144,7 +167,8 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
         if (host->omarchy.surface[0]) tr_jb_kv_str(&jb, "surface", host->omarchy.surface);
         tr_jb_obj_end(&jb);
     }
-    tr_ts_status_t ts_snap = host->ts;
+    tr_ts_status_t ts_snap = {0};
+    (void)tr_ts_status_copy(&ts_snap, &host->ts);
     pthread_mutex_unlock(&host->mu);
 
     tr_lan_iface_t lans[16];
@@ -161,15 +185,16 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     tr_jb_arr_end(&jb);
 
     if (!is_direct_req && lan_n > 0) {
-        tr_wol_cached_peer_t cached[TR_WOL_MAX_CACHED_PEERS];
-        size_t cached_n = tr_wol_cache_load(cached, TR_WOL_MAX_CACHED_PEERS);
+        tr_wol_cached_peer_t *cached = NULL;
+        size_t cached_n = tr_wol_cache_load_alloc(&cached);
         typedef struct {
             const tr_wol_cached_peer_t *entry;
             const tr_lan_iface_t *iface;
             const tr_lan_iface_t *local_lan;
             const char *last_seen;
         } wakeable_row_t;
-        wakeable_row_t rows[TR_WOL_MAX_CACHED_PEERS];
+        wakeable_row_t *rows = calloc(cached_n, sizeof(*rows));
+        if (!rows) { tr_wol_cache_free(cached, cached_n); free(cached); cached = NULL; cached_n = 0; }
         size_t row_n = 0;
 
         for (size_t i = 0; i < cached_n; ++i) {
@@ -237,14 +262,32 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
             }
             tr_jb_arr_end(&jb);
         }
+        free(rows);
+        tr_wol_cache_free(cached, cached_n);
+        free(cached);
     }
 
     tr_jb_obj_end(&jb);
+    tr_ts_status_free(&ts_snap);
     return tr_jb_take(&jb, out_len);
+}
+
+static void request_update_refresh(tr_host_t *host) {
+    pthread_mutex_lock(&host->mu);
+    uint64_t now = tr_host_now_ms();
+    bool stale = !host->update_checked_ms || now - host->update_checked_ms >= 300000ULL;
+    if (stale) host->update_refresh_requested = true;
+    pthread_mutex_unlock(&host->mu);
+    if (stale) {
+        pthread_mutex_lock(&host->reaper_mu);
+        pthread_cond_signal(&host->reaper_cv);
+        pthread_mutex_unlock(&host->reaper_mu);
+    }
 }
 
 void tr_host_handle_status(tr_host_t *host, tailhttp_conn_t *conn,
                            const tailhttp_req_t *req, bool is_direct_req) {
+    request_update_refresh(host);
     tr_host_reap_stale_sessions(host);
     size_t jlen = 0;
     char *json = build_status_json(host, req, is_direct_req, &jlen);
@@ -252,13 +295,83 @@ void tr_host_handle_status(tr_host_t *host, tailhttp_conn_t *conn,
     free(json);
 }
 
+#define TR_UPDATE_LAUNCH_COOLDOWN_MS 15000ULL
+
+void tr_host_handle_update_install(tr_host_t *host, tailhttp_conn_t *conn) {
+    tr_update_info_t upd;
+    bool already_launched = false;
+    bool launching = false;
+    bool supported = (tr_update_platform_key() != NULL);
+
+    pthread_mutex_lock(&host->mu);
+    uint64_t now = tr_host_now_ms();
+    upd = host->update;
+    if (upd.available && upd.latest[0] && supported) {
+        if (host->update_launching ||
+            (host->update_launch_ms > 0 &&
+             (now < host->update_launch_ms ||
+              now - host->update_launch_ms < TR_UPDATE_LAUNCH_COOLDOWN_MS))) {
+            already_launched = true;
+        } else {
+            host->update_launching = true;
+            host->update_install_requested = true;
+            host->update_error[0] = '\0';
+        }
+    }
+    launching = host->update_launching;
+    pthread_mutex_unlock(&host->mu);
+
+    if (!upd.available || !upd.latest[0]) {
+        tailhttp_send_error(conn, 409, "No update available.", NULL, false);
+        return;
+    }
+    if (!supported) {
+        tailhttp_send_error(
+            conn, 409,
+            "Automatic updates are not available on this system. Download the latest release from GitHub.",
+            NULL, false);
+        return;
+    }
+
+    if (!already_launched) {
+        pthread_mutex_lock(&host->reaper_mu);
+        pthread_cond_signal(&host->reaper_cv);
+        pthread_mutex_unlock(&host->reaper_mu);
+    }
+
+    tr_jb_t jb;
+    tr_jb_init(&jb, 512);
+    tr_jb_obj_begin(&jb);
+    tr_jb_kv_bool(&jb, "ok", true);
+    tr_jb_kv_bool(&jb, "queued", !already_launched);
+    tr_jb_kv_bool(&jb, "launched", false);
+    tr_jb_key(&jb, "update");
+    write_update_json(&jb, &upd, NULL, launching);
+    tr_jb_obj_end(&jb);
+    size_t jlen = 0;
+    char *json = tr_jb_take(&jb, &jlen);
+    if (!json) {
+        tailhttp_send_error(conn, 500, "Out of memory", NULL, false);
+        return;
+    }
+    tailhttp_send_json(conn, 200, json, jlen, NULL);
+    free(json);
+}
+
 void tr_host_handle_index_html(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req,
                                bool is_direct_req, bool inline_status, const char *extra_headers) {
+    request_update_refresh(host);
+    static const char kFrameHeaders[] =
+        "X-Frame-Options: DENY\r\n"
+        "Content-Security-Policy: frame-ancestors 'none'\r\n";
+    char hdr_buf[512];
+    const char *base_hdrs = extra_headers ? extra_headers : "Cache-Control: no-store\r\n";
+    snprintf(hdr_buf, sizeof(hdr_buf), "%s%s", base_hdrs, kFrameHeaders);
+
     char idx_path[PATH_MAX];
     snprintf(idx_path, sizeof(idx_path), "%s/index.html", host->web_dir);
     if (!inline_status || strcmp(req->method, "GET") != 0) {
-        if (tailhttp_send_file(conn, idx_path, "text/html; charset=utf-8",
-                              extra_headers ? extra_headers : "Cache-Control: no-store\r\n") != 0) {
+        if (tailhttp_send_file(conn, idx_path, "text/html; charset=utf-8", hdr_buf) != 0) {
             tailhttp_send_error(conn, 404, "Web UI index.html not found", NULL, false);
         }
         return;
@@ -292,8 +405,7 @@ void tr_host_handle_index_html(tr_host_t *host, tailhttp_conn_t *conn, const tai
 
     char *script_pos = strstr(html, "<script");
     if (!script_pos) {
-        tailhttp_send_bytes(conn, 200, "text/html; charset=utf-8", html, (size_t)r,
-                           extra_headers ? extra_headers : "Cache-Control: no-store\r\n");
+        tailhttp_send_bytes(conn, 200, "text/html; charset=utf-8", html, (size_t)r, hdr_buf);
         free(html);
         return;
     }
@@ -305,8 +417,7 @@ void tr_host_handle_index_html(tr_host_t *host, tailhttp_conn_t *conn, const tai
     free(status_json);
 
     if (!safe_json) {
-        tailhttp_send_bytes(conn, 200, "text/html; charset=utf-8", html, (size_t)r,
-                           extra_headers ? extra_headers : "Cache-Control: no-store\r\n");
+        tailhttp_send_bytes(conn, 200, "text/html; charset=utf-8", html, (size_t)r, hdr_buf);
         free(html);
         return;
     }
@@ -325,12 +436,10 @@ void tr_host_handle_index_html(tr_host_t *host, tailhttp_conn_t *conn, const tai
         memcpy(w, suffix, strlen(suffix)); w += strlen(suffix);
         memcpy(w, script_pos, tail_len); w += tail_len;
         *w = '\0';
-        tailhttp_send_bytes(conn, 200, "text/html; charset=utf-8", out, total,
-                           extra_headers ? extra_headers : "Cache-Control: no-store\r\n");
+        tailhttp_send_bytes(conn, 200, "text/html; charset=utf-8", out, total, hdr_buf);
         free(out);
     } else {
-        tailhttp_send_bytes(conn, 200, "text/html; charset=utf-8", html, (size_t)r,
-                           extra_headers ? extra_headers : "Cache-Control: no-store\r\n");
+        tailhttp_send_bytes(conn, 200, "text/html; charset=utf-8", html, (size_t)r, hdr_buf);
     }
     free(safe_json);
     free(html);
@@ -417,13 +526,13 @@ void tr_host_handle_wake(tr_host_t *host, tailhttp_conn_t *conn,
     memset(&wr, 0, sizeof(wr));
 
     if (peer_query[0]) {
-        tr_wol_cached_peer_t cached_list[TR_WOL_MAX_CACHED_PEERS];
-        size_t cached_n = tr_wol_cache_load(cached_list, TR_WOL_MAX_CACHED_PEERS);
+        tr_wol_cached_peer_t *cached_list = NULL;
+        size_t cached_n = tr_wol_cache_load_alloc(&cached_list);
         tr_wol_cached_peer_t found;
         bool has_cached = tr_wol_cache_find_query(cached_list, cached_n, peer_query, &found);
-        tr_lan_iface_t target_ifaces[TR_WOL_MAX_PEER_LANS];
+        tr_lan_iface_t *target_ifaces = has_cached ? found.lans : NULL;
         size_t target_n = has_cached
-                              ? tr_wol_resolve_interfaces(peer_query, &found, target_ifaces, TR_WOL_MAX_PEER_LANS)
+                              ? tr_wol_resolve_interfaces(peer_query, &found, target_ifaces, found.lan_count)
                               : 0;
 
         if (target_n > 0) {
@@ -437,26 +546,27 @@ void tr_host_handle_wake(tr_host_t *host, tailhttp_conn_t *conn,
                 }
             }
             int64_t wake_deadline_ms = (int64_t)tr_host_now_ms() + TR_WOL_WAKE_DEADLINE_MS;
-            tr_wol_online_peer_t online_peers[TR_WOL_MAX_CACHED_PEERS];
+            tr_wol_online_peer_t *online_peers = NULL;
             size_t online_n = 0;
             if (needs_relay) {
-                tr_ts_status_t fresh_ts;
+                tr_ts_status_t fresh_ts = {0};
                 if (tr_tailscale_query(&fresh_ts, https_port) == 0) {
                     pthread_mutex_lock(&host->mu);
-                    host->ts = fresh_ts;
+                    (void)tr_ts_status_copy(&host->ts, &fresh_ts);
                     pthread_mutex_unlock(&host->mu);
                 } else {
                     pthread_mutex_lock(&host->mu);
-                    fresh_ts = host->ts;
+                    (void)tr_ts_status_copy(&fresh_ts, &host->ts);
                     pthread_mutex_unlock(&host->mu);
                 }
-                const char *ids[TR_TS_MAX_PEERS];
-                const char *names[TR_TS_MAX_PEERS];
-                const char *dns_list[TR_TS_MAX_PEERS];
+                const char **ids = calloc(fresh_ts.peer_count * 3, sizeof(*ids));
+                const char **names = ids ? ids + fresh_ts.peer_count : NULL;
+                const char **dns_list = names ? names + fresh_ts.peer_count : NULL;
+                online_peers = calloc(fresh_ts.peer_count, sizeof(*online_peers));
                 size_t cand_n = 0;
-                for (size_t i = 0; i < fresh_ts.peer_count && cand_n < TR_TS_MAX_PEERS; ++i) {
+                for (size_t i = 0; ids && online_peers && i < fresh_ts.peer_count; ++i) {
                     const tr_ts_peer_t *tp = &fresh_ts.peers[i];
-                    if (!tp->online || !tp->dns[0]) continue;
+                    if (tp->mullvad_exit_node || !tp->online || !tp->dns[0]) continue;
                     if (tp->os[0] && (strcasecmp(tp->os, "ios") == 0 || strcasecmp(tp->os, "android") == 0)) {
                         continue;
                     }
@@ -472,12 +582,18 @@ void tr_host_handle_wake(tr_host_t *host, tailhttp_conn_t *conn,
                     }
                     online_n = tr_wol_probe_online_peers_deadline(ids, names, dns_list, cand_n,
                                                                   probe_deadline,
-                                                                  online_peers, TR_WOL_MAX_CACHED_PEERS);
+                                                                  online_peers, fresh_ts.peer_count);
                 }
+                free(ids);
+                tr_ts_status_free(&fresh_ts);
             }
             tr_wol_wake_interfaces_deadline(target_ifaces, target_n, bcast_in[0] ? bcast_in : NULL,
                                             online_peers, online_n, hostname, lans, lan_n,
                                             NULL, NULL, NULL, wake_deadline_ms, &wr);
+            tr_wol_online_free(online_peers, online_n);
+            free(online_peers);
+            tr_wol_cache_free(cached_list, cached_n);
+            free(cached_list);
             if (!wr.ok) {
                 tailhttp_send_error(conn, wr.http_status ? wr.http_status : 500,
                                     wr.error[0] ? wr.error : "Could not send Wake-on-LAN packet.",
@@ -485,6 +601,8 @@ void tr_host_handle_wake(tr_host_t *host, tailhttp_conn_t *conn,
                 return;
             }
         } else {
+            tr_wol_cache_free(cached_list, cached_n);
+            free(cached_list);
             char norm_mac[18];
             if (!tr_wol_normalize_mac(peer_query, norm_mac)) {
                 char emsg[320];

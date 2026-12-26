@@ -5,33 +5,6 @@
 #define RTP_HDR_LEN 12u
 #define NTP_UNIX_EPOCH_DELTA 2208988800ULL
 
-static uint16_t rd_be16(const uint8_t *p)
-{
-    return (uint16_t)(((uint16_t)p[0] << 8) | (uint16_t)p[1]);
-}
-
-static uint32_t rd_be32(const uint8_t *p)
-{
-    return ((uint32_t)p[0] << 24) |
-           ((uint32_t)p[1] << 16) |
-           ((uint32_t)p[2] << 8)  |
-           (uint32_t)p[3];
-}
-
-static void wr_be16(uint8_t *p, uint16_t v)
-{
-    p[0] = (uint8_t)((v >> 8) & 0xFFu);
-    p[1] = (uint8_t)(v & 0xFFu);
-}
-
-static void wr_be32(uint8_t *p, uint32_t v)
-{
-    p[0] = (uint8_t)((v >> 24) & 0xFFu);
-    p[1] = (uint8_t)((v >> 16) & 0xFFu);
-    p[2] = (uint8_t)((v >> 8) & 0xFFu);
-    p[3] = (uint8_t)(v & 0xFFu);
-}
-
 void tailrtc_rtp_sender_init(tailrtc_rtp_sender_t *sender,
                              uint32_t ssrc,
                              uint8_t pt,
@@ -56,28 +29,27 @@ void tailrtc_rtp_sender_set_playout_delay(tailrtc_rtp_sender_t *sender,
     sender->playout_delay_ext_id = (ext_id >= 1u && ext_id <= 14u) ? ext_id : 0u;
 }
 
+void tailrtc_rtp_sender_set_playout_delay_bounds(tailrtc_rtp_sender_t *sender,
+                                                 unsigned min_10ms,
+                                                 unsigned max_10ms)
+{
+    if (!sender) {
+        return;
+    }
+    unsigned packed = ((min_10ms & 0xFFFu) << 12) | (max_10ms & 0xFFFu);
+    atomic_store_explicit(&sender->playout_delay_packed, packed, memory_order_relaxed);
+}
+
 void tailrtc_rtp_sender_update_playout_delay(tailrtc_rtp_sender_t *sender,
                                              double rtt_ms)
 {
     if (!sender || !(rtt_ms > 0.0)) {
         return;
     }
-    unsigned min_10ms;
-    unsigned max_10ms;
-    if (rtt_ms < 3.0) {
-        min_10ms = 0u;
-        max_10ms = 0u;
-    } else if (rtt_ms < 15.0) {
-        min_10ms = 0u;
-        max_10ms = 2u;
-    } else if (rtt_ms >= 20.0) {
-        min_10ms = 0u;
-        max_10ms = 10u;
-    } else {
-        return;
+    unsigned max_10ms = (rtt_ms < 3.0) ? 0u : (rtt_ms < 15.0) ? 2u : (rtt_ms >= 20.0) ? 10u : 0xFFFFu;
+    if (max_10ms <= 0xFFFu) {
+        tailrtc_rtp_sender_set_playout_delay_bounds(sender, 0u, max_10ms);
     }
-    unsigned packed = ((min_10ms & 0xFFFu) << 12) | (max_10ms & 0xFFFu);
-    atomic_store_explicit(&sender->playout_delay_packed, packed, memory_order_relaxed);
 }
 
 void tailrtc_rtp_sender_set_twcc(tailrtc_rtp_sender_t *sender,
@@ -126,8 +98,11 @@ uint8_t tailrtc_rtp_sender_twcc_offset(const tailrtc_rtp_sender_t *sender)
     return (uint8_t)(RTP_HDR_LEN + 4u + (has_pd ? 4u : 0u) + 1u);
 }
 
-static size_t rtp_effective_max_payload(const tailrtc_rtp_sender_t *sender)
+size_t tailrtc_rtp_effective_max_payload(const tailrtc_rtp_sender_t *sender)
 {
+    if (!sender) {
+        return 0u;
+    }
     size_t ext = rtp_ext_len(sender);
     return (size_t)sender->max_payload > ext + 16u
         ? ((size_t)sender->max_payload - ext)
@@ -146,9 +121,9 @@ static size_t write_rtp_header(const tailrtc_rtp_sender_t *sender,
 
     dst[0] = has_ext ? 0x90u : 0x80u; /* V=2, P=0, X=has_ext, CC=0 */
     dst[1] = (uint8_t)((marker ? 0x80u : 0x00u) | (sender->pt & 0x7Fu));
-    wr_be16(dst + 2, seq);
-    wr_be32(dst + 4, ts);
-    wr_be32(dst + 8, sender->ssrc);
+    tailrtc_wr_be16(dst + 2, seq);
+    tailrtc_wr_be32(dst + 4, ts);
+    tailrtc_wr_be32(dst + 8, sender->ssrc);
     if (!has_ext) {
         return RTP_HDR_LEN;
     }
@@ -157,7 +132,7 @@ static size_t write_rtp_header(const tailrtc_rtp_sender_t *sender,
     uint16_t ext_words = (uint16_t)((ext_total - 4u) / 4u);
     dst[12] = 0xBEu;
     dst[13] = 0xDEu;
-    wr_be16(dst + 14, ext_words);
+    tailrtc_wr_be16(dst + 14, ext_words);
 
     size_t pos = 16u;
     if (has_pd) {
@@ -218,7 +193,7 @@ static int emit_stap_a(tailrtc_rtp_sender_t *sender,
                        tailrtc_rtp_commit_buf_t commit_buf,
                        void *ctx)
 {
-    size_t max_pay = rtp_effective_max_payload(sender);
+    size_t max_pay = tailrtc_rtp_effective_max_payload(sender);
     size_t payload_len = 1u + 2u + sps_len + 2u + pps_len;
     if (payload_len > max_pay) {
         int n1 = emit_single_nal(sender, sps, sps_len, rtp_ts, 0, acquire_buf, commit_buf, ctx);
@@ -241,11 +216,11 @@ static int emit_stap_a(tailrtc_rtp_sender_t *sender,
     uint8_t nri = sps_nri > pps_nri ? sps_nri : pps_nri;
     uint8_t *p = buf + hdr_len;
     *p++ = (uint8_t)(nri | 24u);
-    wr_be16(p, (uint16_t)sps_len);
+    tailrtc_wr_be16(p, (uint16_t)sps_len);
     p += 2;
     memcpy(p, sps, sps_len);
     p += sps_len;
-    wr_be16(p, (uint16_t)pps_len);
+    tailrtc_wr_be16(p, (uint16_t)pps_len);
     p += 2;
     memcpy(p, pps, pps_len);
 
@@ -258,60 +233,7 @@ static int emit_stap_a(tailrtc_rtp_sender_t *sender,
     return 1;
 }
 
-static int emit_fu_a(tailrtc_rtp_sender_t *sender,
-                     const uint8_t *nal,
-                     size_t nal_len,
-                     uint32_t rtp_ts,
-                     int is_last_nal,
-                     tailrtc_rtp_acquire_buf_t acquire_buf,
-                     tailrtc_rtp_commit_buf_t commit_buf,
-                     void *ctx)
-{
-    uint8_t nal_hdr = nal[0];
-    uint8_t fu_indicator = (uint8_t)((nal_hdr & 0xE0u) | 28u); /* F | NRI | Type=28 (FU-A) */
-    uint8_t nal_type = (uint8_t)(nal_hdr & 0x1Fu);
-
-    size_t hdr_len = tailrtc_rtp_sender_header_len(sender);
-    size_t max_frag = rtp_effective_max_payload(sender) - 2u;
-    size_t offset = 1u; /* skip original 1-byte NAL header */
-    int pkts = 0;
-
-    while (offset < nal_len) {
-        size_t rem = nal_len - offset;
-        size_t chunk = rem > max_frag ? max_frag : rem;
-        int is_first = (offset == 1u);
-        int is_end = (offset + chunk == nal_len);
-        int marker = (is_last_nal && is_end) ? 1 : 0;
-
-        size_t cap = 0;
-        uint8_t *buf = acquire_buf(ctx, &cap);
-        if (!buf || cap < hdr_len + 2u + chunk) {
-            return -1;
-        }
-        write_rtp_header(sender, buf, marker, sender->seq++, rtp_ts);
-
-        uint8_t fu_hdr = nal_type;
-        if (is_first) fu_hdr |= 0x80u; /* S bit */
-        if (is_end)   fu_hdr |= 0x40u; /* E bit */
-
-        buf[hdr_len + 0] = fu_indicator;
-        buf[hdr_len + 1] = fu_hdr;
-        memcpy(buf + hdr_len + 2u, nal + offset, chunk);
-
-        size_t payload_len = 2u + chunk;
-        if (commit_buf(ctx, hdr_len + payload_len) != 0) {
-            return -1;
-        }
-        sender->packets_sent++;
-        sender->octets_sent += (uint32_t)payload_len;
-        sender->last_rtp_ts = rtp_ts;
-        offset += chunk;
-        pkts++;
-    }
-    return pkts;
-}
-
-/* ---- RFC 7798 HEVC (H.265) AP (Type=48) & FU (Type=49) ---- */
+/* ---- RFC 7798 HEVC (H.265) AP (Type=48) ---- */
 static int emit_hevc_ap(tailrtc_rtp_sender_t *sender,
                         const uint8_t *vps,
                         size_t vps_len,
@@ -324,7 +246,7 @@ static int emit_hevc_ap(tailrtc_rtp_sender_t *sender,
                         tailrtc_rtp_commit_buf_t commit_buf,
                         void *ctx)
 {
-    size_t max_pay = rtp_effective_max_payload(sender);
+    size_t max_pay = tailrtc_rtp_effective_max_payload(sender);
     size_t payload_len = 2u + (2u + vps_len) + (2u + sps_len) + (2u + pps_len);
     if (payload_len > max_pay || vps_len < 2u || sps_len < 2u || pps_len < 2u) {
         int n1 = emit_single_nal(sender, vps, vps_len, rtp_ts, 0, acquire_buf, commit_buf, ctx);
@@ -356,17 +278,17 @@ static int emit_hevc_ap(tailrtc_rtp_sender_t *sender,
     *p++ = (uint8_t)(f_bit | (48u << 1)); /* Type=48 (AP), LayerId=0 */
     *p++ = min_tid;
 
-    wr_be16(p, (uint16_t)vps_len);
+    tailrtc_wr_be16(p, (uint16_t)vps_len);
     p += 2;
     memcpy(p, vps, vps_len);
     p += vps_len;
 
-    wr_be16(p, (uint16_t)sps_len);
+    tailrtc_wr_be16(p, (uint16_t)sps_len);
     p += 2;
     memcpy(p, sps, sps_len);
     p += sps_len;
 
-    wr_be16(p, (uint16_t)pps_len);
+    tailrtc_wr_be16(p, (uint16_t)pps_len);
     p += 2;
     memcpy(p, pps, pps_len);
 
@@ -379,37 +301,54 @@ static int emit_hevc_ap(tailrtc_rtp_sender_t *sender,
     return 1;
 }
 
-static int emit_hevc_fu(tailrtc_rtp_sender_t *sender,
-                        const uint8_t *nal,
-                        size_t nal_len,
-                        uint32_t rtp_ts,
-                        int is_last_nal,
-                        tailrtc_rtp_acquire_buf_t acquire_buf,
-                        tailrtc_rtp_commit_buf_t commit_buf,
-                        void *ctx)
+static int emit_fu_fragments(tailrtc_rtp_sender_t *sender,
+                             const uint8_t *nal,
+                             size_t nal_len,
+                             uint32_t rtp_ts,
+                             int is_last_nal,
+                             int is_h265,
+                             tailrtc_rtp_acquire_buf_t acquire_buf,
+                             tailrtc_rtp_commit_buf_t commit_buf,
+                             void *ctx)
 {
-    if (nal_len <= 2u) {
-        return emit_single_nal(sender, nal, nal_len, rtp_ts, is_last_nal, acquire_buf, commit_buf, ctx);
-    }
-    uint8_t fu_payload_hdr0 = (uint8_t)((nal[0] & 0x81u) | (49u << 1)); /* F | Type=49 | LayerId_hi */
-    uint8_t fu_payload_hdr1 = nal[1];                                   /* LayerId_lo | TID */
-    uint8_t fu_type = (uint8_t)((nal[0] >> 1) & 0x3Fu);
+    uint8_t fu_prefix[2];
+    size_t fu_prefix_len;
+    size_t nal_hdr_len;
+    uint8_t fu_type;
 
+    if (is_h265) {
+        if (nal_len <= 2u) {
+            return emit_single_nal(sender, nal, nal_len, rtp_ts, is_last_nal,
+                                   acquire_buf, commit_buf, ctx);
+        }
+        fu_prefix[0] = (uint8_t)((nal[0] & 0x81u) | (49u << 1)); /* F | Type=49 | LayerId_hi */
+        fu_prefix[1] = nal[1];                                   /* LayerId_lo | TID */
+        fu_prefix_len = 2u;
+        nal_hdr_len = 2u;
+        fu_type = (uint8_t)((nal[0] >> 1) & 0x3Fu);
+    } else {
+        fu_prefix[0] = (uint8_t)((nal[0] & 0xE0u) | 28u); /* F | NRI | Type=28 (FU-A) */
+        fu_prefix_len = 1u;
+        nal_hdr_len = 1u;
+        fu_type = (uint8_t)(nal[0] & 0x1Fu);
+    }
+
+    size_t fu_hdr_len = fu_prefix_len + 1u;
     size_t hdr_len = tailrtc_rtp_sender_header_len(sender);
-    size_t max_frag = rtp_effective_max_payload(sender) - 3u;
-    size_t offset = 2u; /* skip original 2-byte HEVC NAL header */
+    size_t max_frag = tailrtc_rtp_effective_max_payload(sender) - fu_hdr_len;
+    size_t offset = nal_hdr_len;
     int pkts = 0;
 
     while (offset < nal_len) {
         size_t rem = nal_len - offset;
         size_t chunk = rem > max_frag ? max_frag : rem;
-        int is_first = (offset == 2u);
+        int is_first = (offset == nal_hdr_len);
         int is_end = (offset + chunk == nal_len);
         int marker = (is_last_nal && is_end) ? 1 : 0;
 
         size_t cap = 0;
         uint8_t *buf = acquire_buf(ctx, &cap);
-        if (!buf || cap < hdr_len + 3u + chunk) {
+        if (!buf || cap < hdr_len + fu_hdr_len + chunk) {
             return -1;
         }
         write_rtp_header(sender, buf, marker, sender->seq++, rtp_ts);
@@ -418,12 +357,11 @@ static int emit_hevc_fu(tailrtc_rtp_sender_t *sender,
         if (is_first) fu_hdr |= 0x80u; /* S bit */
         if (is_end)   fu_hdr |= 0x40u; /* E bit */
 
-        buf[hdr_len + 0] = fu_payload_hdr0;
-        buf[hdr_len + 1] = fu_payload_hdr1;
-        buf[hdr_len + 2] = fu_hdr;
-        memcpy(buf + hdr_len + 3u, nal + offset, chunk);
+        memcpy(buf + hdr_len, fu_prefix, fu_prefix_len);
+        buf[hdr_len + fu_prefix_len] = fu_hdr;
+        memcpy(buf + hdr_len + fu_hdr_len, nal + offset, chunk);
 
-        size_t payload_len = 3u + chunk;
+        size_t payload_len = fu_hdr_len + chunk;
         if (commit_buf(ctx, hdr_len + payload_len) != 0) {
             return -1;
         }
@@ -436,32 +374,25 @@ static int emit_hevc_fu(tailrtc_rtp_sender_t *sender,
     return pkts;
 }
 
-typedef struct nal_slice_s {
-    const uint8_t *ptr;
-    size_t len;
-} nal_slice_t;
-
-typedef struct nal_cursor_s {
-    const uint8_t *buf;
-    size_t len;
-    size_t off;
-    int is_avcc;
-} nal_cursor_t;
-
-static int next_nal(nal_cursor_t *cur, nal_slice_t *out)
+int tailrtc_nal_next(tailrtc_nal_cursor_t *cur, const uint8_t **out_ptr, size_t *out_len)
 {
+    if (!cur || !out_len) {
+        return 0;
+    }
     if (cur->is_avcc) {
         if (cur->off + 4u > cur->len) {
             return 0;
         }
-        uint32_t nlen = rd_be32(cur->buf + cur->off);
+        uint32_t nlen = tailrtc_rd_be32(cur->buf + cur->off);
         cur->off += 4u;
         if (nlen == 0u || (size_t)nlen > cur->len - cur->off) {
             cur->off = cur->len;
             return 0;
         }
-        out->ptr = cur->buf + cur->off;
-        out->len = (size_t)nlen;
+        if (out_ptr) {
+            *out_ptr = cur->buf + cur->off;
+        }
+        *out_len = (size_t)nlen;
         cur->off += (size_t)nlen;
         return 1;
     }
@@ -493,14 +424,52 @@ static int next_nal(nal_cursor_t *cur, nal_slice_t *out)
         size_t nal_end = (j + 3u <= len) ? j : len;
         cur->off = nal_end;
         if (nal_end > nal_start) {
-            out->ptr = buf + nal_start;
-            out->len = nal_end - nal_start;
+            if (out_ptr) {
+                *out_ptr = buf + nal_start;
+            }
+            *out_len = nal_end - nal_start;
             return 1;
         }
         i = nal_end;
     }
     cur->off = len;
     return 0;
+}
+
+static int packetize_nal_stream(tailrtc_rtp_sender_t *sender,
+                                tailrtc_nal_cursor_t *cursor,
+                                const uint8_t *cur_ptr,
+                                size_t cur_len,
+                                uint32_t rtp_ts,
+                                int is_h265,
+                                tailrtc_rtp_acquire_buf_t acquire_buf,
+                                tailrtc_rtp_commit_buf_t commit_buf,
+                                void *ctx)
+{
+    size_t max_pay = tailrtc_rtp_effective_max_payload(sender);
+    int total_pkts = 0;
+    for (;;) {
+        const uint8_t *next_ptr = NULL;
+        size_t next_len = 0;
+        int has_next = tailrtc_nal_next(cursor, &next_ptr, &next_len);
+        int is_last = !has_next;
+        int n;
+        if (cur_len <= max_pay) {
+            n = emit_single_nal(sender, cur_ptr, cur_len, rtp_ts, is_last,
+                                acquire_buf, commit_buf, ctx);
+        } else {
+            n = emit_fu_fragments(sender, cur_ptr, cur_len, rtp_ts, is_last, is_h265,
+                                  acquire_buf, commit_buf, ctx);
+        }
+        if (n < 0) return -1;
+        total_pkts += n;
+        if (!has_next) {
+            break;
+        }
+        cur_ptr = next_ptr;
+        cur_len = next_len;
+    }
+    return total_pkts;
 }
 
 int tailrtc_h264_packetize_frame(tailrtc_rtp_sender_t *sender,
@@ -521,19 +490,14 @@ int tailrtc_h264_packetize_frame(tailrtc_rtp_sender_t *sender,
         return -1;
     }
 
-    nal_cursor_t cursor;
-    cursor.buf = frame;
-    cursor.len = frame_len;
-    cursor.off = 0;
-    cursor.is_avcc = is_avcc ? 1 : 0;
-
-    nal_slice_t cur_nal;
-    if (!next_nal(&cursor, &cur_nal)) {
+    tailrtc_nal_cursor_t cursor = { frame, frame_len, 0, is_avcc ? 1 : 0 };
+    const uint8_t *cur_ptr = NULL;
+    size_t cur_len = 0;
+    if (!tailrtc_nal_next(&cursor, &cur_ptr, &cur_len)) {
         return 0;
     }
 
     int total_pkts = 0;
-
     if (is_keyframe && sps && sps_len > 0 && pps && pps_len > 0) {
         int n = emit_stap_a(sender, sps, sps_len, pps, pps_len, rtp_ts,
                             acquire_buf, commit_buf, ctx);
@@ -541,28 +505,9 @@ int tailrtc_h264_packetize_frame(tailrtc_rtp_sender_t *sender,
         total_pkts += n;
     }
 
-    size_t max_pay = rtp_effective_max_payload(sender);
-    for (;;) {
-        nal_slice_t next;
-        int has_next = next_nal(&cursor, &next);
-        int is_last = !has_next;
-        int n;
-        if (cur_nal.len <= max_pay) {
-            n = emit_single_nal(sender, cur_nal.ptr, cur_nal.len, rtp_ts, is_last,
-                                acquire_buf, commit_buf, ctx);
-        } else {
-            n = emit_fu_a(sender, cur_nal.ptr, cur_nal.len, rtp_ts, is_last,
-                          acquire_buf, commit_buf, ctx);
-        }
-        if (n < 0) return -1;
-        total_pkts += n;
-        if (!has_next) {
-            break;
-        }
-        cur_nal = next;
-    }
-
-    return total_pkts;
+    int n = packetize_nal_stream(sender, &cursor, cur_ptr, cur_len, rtp_ts, 0,
+                                 acquire_buf, commit_buf, ctx);
+    return (n < 0) ? -1 : (total_pkts + n);
 }
 
 int tailrtc_h265_packetize_frame(tailrtc_rtp_sender_t *sender,
@@ -585,19 +530,14 @@ int tailrtc_h265_packetize_frame(tailrtc_rtp_sender_t *sender,
         return -1;
     }
 
-    nal_cursor_t cursor;
-    cursor.buf = frame;
-    cursor.len = frame_len;
-    cursor.off = 0;
-    cursor.is_avcc = is_avcc ? 1 : 0;
-
-    nal_slice_t cur_nal;
-    if (!next_nal(&cursor, &cur_nal)) {
+    tailrtc_nal_cursor_t cursor = { frame, frame_len, 0, is_avcc ? 1 : 0 };
+    const uint8_t *cur_ptr = NULL;
+    size_t cur_len = 0;
+    if (!tailrtc_nal_next(&cursor, &cur_ptr, &cur_len)) {
         return 0;
     }
 
     int total_pkts = 0;
-
     if (is_keyframe && vps && vps_len > 0 && sps && sps_len > 0 && pps && pps_len > 0) {
         int n = emit_hevc_ap(sender, vps, vps_len, sps, sps_len, pps, pps_len, rtp_ts,
                              acquire_buf, commit_buf, ctx);
@@ -605,28 +545,9 @@ int tailrtc_h265_packetize_frame(tailrtc_rtp_sender_t *sender,
         total_pkts += n;
     }
 
-    size_t max_pay = rtp_effective_max_payload(sender);
-    for (;;) {
-        nal_slice_t next;
-        int has_next = next_nal(&cursor, &next);
-        int is_last = !has_next;
-        int n;
-        if (cur_nal.len <= max_pay) {
-            n = emit_single_nal(sender, cur_nal.ptr, cur_nal.len, rtp_ts, is_last,
-                                acquire_buf, commit_buf, ctx);
-        } else {
-            n = emit_hevc_fu(sender, cur_nal.ptr, cur_nal.len, rtp_ts, is_last,
-                             acquire_buf, commit_buf, ctx);
-        }
-        if (n < 0) return -1;
-        total_pkts += n;
-        if (!has_next) {
-            break;
-        }
-        cur_nal = next;
-    }
-
-    return total_pkts;
+    int n = packetize_nal_stream(sender, &cursor, cur_ptr, cur_len, rtp_ts, 1,
+                                 acquire_buf, commit_buf, ctx);
+    return (n < 0) ? -1 : (total_pkts + n);
 }
 
 int tailrtc_rtp_build_rtx_packet(const uint8_t *orig_pkt,
@@ -644,15 +565,15 @@ int tailrtc_rtp_build_rtx_packet(const uint8_t *orig_pkt,
         orig_hdr_len + 2u + orig_payload_len > out_cap) {
         return -1;
     }
-    uint16_t orig_seq = rd_be16(orig_pkt + 2);
+    uint16_t orig_seq = tailrtc_rd_be16(orig_pkt + 2);
     memcpy(out_buf, orig_pkt, orig_hdr_len);
     out_buf[1] = (uint8_t)((orig_pkt[1] & 0x80u) | (rtx_pt & 0x7Fu));
-    wr_be16(out_buf + 2, rtx_seq);
-    wr_be32(out_buf + 8, rtx_ssrc);
+    tailrtc_wr_be16(out_buf + 2, rtx_seq);
+    tailrtc_wr_be32(out_buf + 8, rtx_ssrc);
     if (twcc_offset >= RTP_HDR_LEN + 4u && (size_t)twcc_offset + 2u <= orig_hdr_len) {
-        wr_be16(out_buf + twcc_offset, twcc_seq);
+        tailrtc_wr_be16(out_buf + twcc_offset, twcc_seq);
     }
-    wr_be16(out_buf + orig_hdr_len, orig_seq);
+    tailrtc_wr_be16(out_buf + orig_hdr_len, orig_seq);
     if (orig_payload_len > 0) {
         memcpy(out_buf + orig_hdr_len + 2u, orig_pkt + orig_hdr_len, orig_payload_len);
     }
@@ -674,19 +595,21 @@ int tailrtc_rtcp_build_sr_clock(const tailrtc_rtp_sender_t *sender,
     uint32_t ntp_msw = (uint32_t)sec;
     uint32_t ntp_lsw = (uint32_t)((usec << 32) / 1000000ULL);
     uint32_t sr_rtp_ts = sender->last_rtp_ts;
-    if (sender->last_rtp_mono_ms > 0 && now_ms_mono > sender->last_rtp_mono_ms) {
+    if (sender->clock_mono_ms > 0 && now_ms_mono >= sender->clock_mono_ms) {
+        sr_rtp_ts = sender->clock_rtp_ts + (uint32_t)(((now_ms_mono - sender->clock_mono_ms) * (uint64_t)clock_rate_hz) / 1000ULL);
+    } else if (sender->last_rtp_mono_ms > 0 && now_ms_mono > sender->last_rtp_mono_ms) {
         sr_rtp_ts += (uint32_t)(((now_ms_mono - sender->last_rtp_mono_ms) * (uint64_t)clock_rate_hz) / 1000ULL);
     }
 
     out_buf[0] = 0x80u; /* V=2, P=0, RC=0 */
     out_buf[1] = 200u;  /* PT=SR */
-    wr_be16(out_buf + 2, 6u); /* length in 32-bit words minus 1 (28/4 - 1 = 6) */
-    wr_be32(out_buf + 4, sender->ssrc);
-    wr_be32(out_buf + 8, ntp_msw);
-    wr_be32(out_buf + 12, ntp_lsw);
-    wr_be32(out_buf + 16, sr_rtp_ts);
-    wr_be32(out_buf + 20, sender->packets_sent);
-    wr_be32(out_buf + 24, sender->octets_sent);
+    tailrtc_wr_be16(out_buf + 2, 6u); /* length in 32-bit words minus 1 (28/4 - 1 = 6) */
+    tailrtc_wr_be32(out_buf + 4, sender->ssrc);
+    tailrtc_wr_be32(out_buf + 8, ntp_msw);
+    tailrtc_wr_be32(out_buf + 12, ntp_lsw);
+    tailrtc_wr_be32(out_buf + 16, sr_rtp_ts);
+    tailrtc_wr_be32(out_buf + 20, sender->packets_sent);
+    tailrtc_wr_be32(out_buf + 24, sender->octets_sent);
     return 28;
 }
 
@@ -719,7 +642,7 @@ void tailrtc_rtcp_parse_compound(const uint8_t *pkt,
         uint8_t v = (uint8_t)(pkt[off] >> 6);
         uint8_t fmt_rc = (uint8_t)(pkt[off] & 0x1Fu);
         uint8_t pt = pkt[off + 1];
-        uint16_t words = rd_be16(pkt + off + 2);
+        uint16_t words = tailrtc_rd_be16(pkt + off + 2);
         size_t pkt_bytes = ((size_t)words + 1u) * 4u;
         if (v != 2u || pkt_bytes > len - off) {
             break;
@@ -730,10 +653,10 @@ void tailrtc_rtcp_parse_compound(const uint8_t *pkt,
             out_events->got_rr = 1;
             size_t rb_off = off + 8u;
             for (uint8_t i = 0; i < fmt_rc && rb_off + 24u <= off + pkt_bytes; i++, rb_off += 24u) {
-                uint32_t rb_ssrc = rd_be32(pkt + rb_off);
+                uint32_t rb_ssrc = tailrtc_rd_be32(pkt + rb_off);
                 if (rb_ssrc == local_ssrc) {
-                    uint32_t lsr = rd_be32(pkt + rb_off + 16u);
-                    uint32_t dlsr = rd_be32(pkt + rb_off + 20u);
+                    uint32_t lsr = tailrtc_rd_be32(pkt + rb_off + 16u);
+                    uint32_t dlsr = tailrtc_rd_be32(pkt + rb_off + 20u);
                     if (lsr != 0u) {
                         uint64_t sec = (now_us_unix / 1000000ULL) + NTP_UNIX_EPOCH_DELTA;
                         uint64_t usec = now_us_unix % 1000000ULL;
@@ -749,12 +672,12 @@ void tailrtc_rtcp_parse_compound(const uint8_t *pkt,
         } else if (pt == 205u && pkt_bytes >= 12u) {
             /* Transport-Layer Feedback: FMT=1 (Generic NACK), FMT=15 (TWCC) */
             if (fmt_rc == 1u && pkt_bytes >= 16u) {
-                uint32_t media_ssrc = rd_be32(pkt + off + 8u);
+                uint32_t media_ssrc = tailrtc_rd_be32(pkt + off + 8u);
                 if (media_ssrc == local_ssrc) {
                     out_events->got_nack = 1;
                     for (size_t fci = off + 12u; fci + 4u <= off + pkt_bytes; fci += 4u) {
-                        uint16_t pid = rd_be16(pkt + fci);
-                        uint16_t blp = rd_be16(pkt + fci + 2u);
+                        uint16_t pid = tailrtc_rd_be16(pkt + fci);
+                        uint16_t blp = tailrtc_rd_be16(pkt + fci + 2u);
                         if (out_events->nack_seq_count < TAILRTC_MAX_NACK_SEQS) {
                             out_events->nack_seqs[out_events->nack_seq_count++] = pid;
                         }
@@ -774,13 +697,13 @@ void tailrtc_rtcp_parse_compound(const uint8_t *pkt,
         } else if (pt == 206u && pkt_bytes >= 12u) {
             /* Payload-Specific Feedback: FMT=1 (PLI), FMT=4 (FIR) */
             if (fmt_rc == 1u) {
-                uint32_t media_ssrc = rd_be32(pkt + off + 8u);
+                uint32_t media_ssrc = tailrtc_rd_be32(pkt + off + 8u);
                 if (media_ssrc == local_ssrc) {
                     out_events->got_pli = 1;
                 }
             } else if (fmt_rc == 4u && pkt_bytes >= 20u) {
                 for (size_t fci = off + 12u; fci + 8u <= off + pkt_bytes; fci += 8u) {
-                    uint32_t fci_ssrc = rd_be32(pkt + fci);
+                    uint32_t fci_ssrc = tailrtc_rd_be32(pkt + fci);
                     if (fci_ssrc == local_ssrc) {
                         uint8_t fir_seq = pkt[fci + 4u];
                         if (!fir_state || !fir_state->has_seq || fir_seq != fir_state->last_seq) {

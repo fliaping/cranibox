@@ -12,10 +12,6 @@ TailRemote links against the following third-party open-source library:
 
 - **Virtual Display Driver** (Windows, MIT, https://github.com/VirtualDrivers/Virtual-Display-Driver): optionally downloaded and installed on demand when the user enables virtual displays.
 
-### Test & Benchmark Dependencies (Not Bundled in Releases)
-
-- **WebRTC (`stasel/WebRTC` & `RTCAudioDeviceSupport`)** (macOS tests only, BSD-3-Clause, https://github.com/stasel/WebRTC): used solely by `MediaTransportTests` as a reference receiver (see [macos/Sources/RTCAudioDeviceSupport/LICENSE](macos/Sources/RTCAudioDeviceSupport/LICENSE)).
-
 ---
 
 ### Opus / RFC 6716 BSD-3-Clause License Notice

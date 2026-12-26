@@ -122,3 +122,69 @@ impl Drop for EmbeddedHost {
         }
     }
 }
+
+#[cfg(all(test, has_tailremote_native))]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    use std::time::Duration;
+
+    fn http_get(addr: SocketAddr, path: &str) -> String {
+        let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let req = format!(
+            "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(req.as_bytes()).unwrap();
+        let mut resp = String::new();
+        stream.read_to_string(&mut resp).unwrap();
+        resp
+    }
+
+    #[test]
+    fn embedded_host_never_flags_loopback_proxy_as_same_device_and_serves_i18n() {
+        let dir = std::env::temp_dir().join(format!(
+            "cranibox-tailremote-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let host = EmbeddedHost::start(0, &dir).expect("start embedded TailRemote host");
+        let addr = host.addr();
+
+        // 1. /api/status must accept Host: localhost and report sameDevice=false
+        let status_resp = http_get(addr, "/api/status");
+        assert!(
+            status_resp.starts_with("HTTP/1.1 200"),
+            "unexpected /api/status response: {status_resp}"
+        );
+        let (_, body) = status_resp.split_once("\r\n\r\n").unwrap();
+        let status: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(
+            status.get("sameDevice").and_then(|v| v.as_bool()),
+            Some(false),
+            "proxied loopback connection must never report sameDevice=true: {status}"
+        );
+
+        // 2. / must inline status with sameDevice=false and use relative asset paths
+        let index_resp = http_get(addr, "/");
+        assert!(index_resp.starts_with("HTTP/1.1 200"));
+        assert!(index_resp.contains("src=\"app.js\""));
+        assert!(index_resp.contains("\"sameDevice\":false"));
+
+        // 3. /i18n/zh-Hans.json must be served locally without external CDN access
+        let i18n_resp = http_get(addr, "/i18n/zh-Hans.json");
+        assert!(
+            i18n_resp.starts_with("HTTP/1.1 200"),
+            "unexpected /i18n/zh-Hans.json response: {i18n_resp}"
+        );
+        let (_, i18n_body) = i18n_resp.split_once("\r\n\r\n").unwrap();
+        let i18n: serde_json::Value = serde_json::from_str(i18n_body).unwrap();
+        assert!(i18n.get("conn.connecting").is_some());
+
+        drop(host);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

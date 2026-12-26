@@ -23,6 +23,9 @@
 #define SCTP_DATA_FLAG_B 0x02u
 #define SCTP_DATA_FLAG_U 0x04u
 
+/* ABORT chunk flags (RFC 9260 section 3.3.7) */
+#define SCTP_ABORT_FLAG_T 0x01u
+
 /* WebRTC DataChannel PPIDs (RFC 8831) */
 #define SCTP_PPID_DCEP         50u
 #define SCTP_PPID_STRING       51u
@@ -51,6 +54,7 @@
 
 typedef enum {
     SCTP_STATE_CLOSED = 0,
+    SCTP_STATE_LISTEN,
     SCTP_STATE_COOKIE_WAIT,
     SCTP_STATE_COOKIE_ECHOED,
     SCTP_STATE_ESTABLISHED
@@ -129,6 +133,7 @@ struct tailrtc_sctp_s {
     _Atomic int established_atomic;
     _Atomic int dc_open_atomic;
     _Atomic uint16_t dc_stream_id_atomic;
+    uint64_t interactive_streams;
 
     /* Outbound in-flight chunk ring (I/O-thread-only) */
     sctp_tx_chunk_t tx_chunks[SCTP_TX_WINDOW];
@@ -155,18 +160,8 @@ struct tailrtc_sctp_s {
     uint8_t rx_msg_buf[TAILRTC_SCTP_MAX_MSG_SIZE];
 };
 
-static inline uint16_t sctp_rd_be16(const uint8_t *p)
-{
-    return (uint16_t)(((uint16_t)p[0] << 8) | (uint16_t)p[1]);
-}
-
-static inline uint32_t sctp_rd_be32(const uint8_t *p)
-{
-    return ((uint32_t)p[0] << 24) |
-           ((uint32_t)p[1] << 16) |
-           ((uint32_t)p[2] << 8)  |
-           (uint32_t)p[3];
-}
+static inline uint16_t sctp_rd_be16(const uint8_t *p) { return tailrtc_rd_be16(p); }
+static inline uint32_t sctp_rd_be32(const uint8_t *p) { return tailrtc_rd_be32(p); }
 
 static inline uint32_t sctp_rd_le32(const uint8_t *p)
 {
@@ -176,19 +171,8 @@ static inline uint32_t sctp_rd_le32(const uint8_t *p)
            ((uint32_t)p[3] << 24);
 }
 
-static inline void sctp_wr_be16(uint8_t *p, uint16_t v)
-{
-    p[0] = (uint8_t)((v >> 8) & 0xFFu);
-    p[1] = (uint8_t)(v & 0xFFu);
-}
-
-static inline void sctp_wr_be32(uint8_t *p, uint32_t v)
-{
-    p[0] = (uint8_t)((v >> 24) & 0xFFu);
-    p[1] = (uint8_t)((v >> 16) & 0xFFu);
-    p[2] = (uint8_t)((v >> 8) & 0xFFu);
-    p[3] = (uint8_t)(v & 0xFFu);
-}
+static inline void sctp_wr_be16(uint8_t *p, uint16_t v) { tailrtc_wr_be16(p, v); }
+static inline void sctp_wr_be32(uint8_t *p, uint32_t v) { tailrtc_wr_be32(p, v); }
 
 static inline void sctp_wr_le32(uint8_t *p, uint32_t v)
 {

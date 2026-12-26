@@ -85,8 +85,11 @@ bool openGetRequest(const std::wstring& url,
         error = "Request init failed";
         return false;
     }
-    DWORD redirects = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
-    WinHttpSetOption(reqOut.get(), WINHTTP_OPTION_REDIRECT_POLICY, &redirects, sizeof(redirects));
+    DWORD redirects = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
+    if (!WinHttpSetOption(reqOut.get(), WINHTTP_OPTION_REDIRECT_POLICY, &redirects, sizeof(redirects))) {
+        error = "Request config failed";
+        return false;
+    }
 
     if (!WinHttpSendRequest(reqOut.get(),
                             extraHeaders ? extraHeaders : WINHTTP_NO_ADDITIONAL_HEADERS,
@@ -108,6 +111,178 @@ bool openGetRequest(const std::wstring& url,
 
 } // namespace
 
+Connection::Connection(Connection&& other) noexcept
+    : ownedSession_(other.ownedSession_), conn_(other.conn_), lastError_(other.lastError_) {
+    other.ownedSession_ = nullptr;
+    other.conn_ = nullptr;
+    other.lastError_ = 0;
+}
+
+Connection& Connection::operator=(Connection&& other) noexcept {
+    if (this != &other) {
+        if (conn_) WinHttpCloseHandle(conn_);
+        if (ownedSession_) WinHttpCloseHandle(ownedSession_);
+        ownedSession_ = other.ownedSession_;
+        conn_ = other.conn_;
+        lastError_ = other.lastError_;
+        other.ownedSession_ = nullptr;
+        other.conn_ = nullptr;
+        other.lastError_ = 0;
+    }
+    return *this;
+}
+
+Connection::~Connection() {
+    if (conn_) WinHttpCloseHandle(conn_);
+    if (ownedSession_) WinHttpCloseHandle(ownedSession_);
+}
+
+ClientResponse Connection::send(const RequestOptions& opts) const {
+    ClientResponse res;
+    if (!conn_) {
+        res.winHttpError = lastError_;
+        return res;
+    }
+    DWORD flags = opts.secure ? WINHTTP_FLAG_SECURE : 0;
+    HttpHandle req(WinHttpOpenRequest(conn_, opts.method, opts.path, nullptr,
+                                      WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags),
+                   WinHttpCloseHandle);
+    if (!req) {
+        res.winHttpError = GetLastError();
+        return res;
+    }
+    DWORD redirects = opts.followRedirects ? WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP
+                                           : WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+    if (!WinHttpSetOption(req.get(), WINHTTP_OPTION_REDIRECT_POLICY, &redirects, sizeof(redirects))) {
+        res.winHttpError = GetLastError();
+        return res;
+    }
+    const DWORD bodyLen = static_cast<DWORD>(opts.body.size());
+    void* bodyPtr = bodyLen > 0 ? const_cast<char*>(opts.body.data()) : WINHTTP_NO_REQUEST_DATA;
+    const wchar_t* hdrs = (opts.headers && opts.headers[0]) ? opts.headers : WINHTTP_NO_ADDITIONAL_HEADERS;
+    const DWORD hdrLen = (opts.headers && opts.headers[0]) ? DWORD(-1) : 0;
+    if (!WinHttpSendRequest(req.get(), hdrs, hdrLen, bodyPtr, bodyLen, bodyLen, 0) ||
+        !WinHttpReceiveResponse(req.get(), nullptr)) {
+        res.winHttpError = GetLastError();
+        return res;
+    }
+    DWORD status = 0, sz = sizeof(status);
+    if (!WinHttpQueryHeaders(req.get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                             WINHTTP_HEADER_NAME_BY_INDEX, &status, &sz, WINHTTP_NO_HEADER_INDEX)) {
+        res.winHttpError = GetLastError();
+        return res;
+    }
+    res.status = status;
+    if (opts.responseHeaderName && opts.responseHeaderName[0]) {
+        wchar_t hdrBuf[256]{};
+        DWORD hdrBytes = sizeof(hdrBuf);
+        if (WinHttpQueryHeaders(req.get(), WINHTTP_QUERY_CUSTOM, opts.responseHeaderName,
+                                hdrBuf, &hdrBytes, WINHTTP_NO_HEADER_INDEX)) {
+            res.responseHeader = hdrBuf;
+        }
+    }
+    char buf[8192];
+    DWORD count = 0;
+    for (;;) {
+        if (opts.shouldCancel && opts.shouldCancel()) {
+            return res;
+        }
+        if (!WinHttpReadData(req.get(), buf, sizeof(buf), &count)) {
+            res.winHttpError = GetLastError();
+            return res;
+        }
+        if (count == 0) break;
+        if (res.body.size() + count > opts.maxBytes) {
+            res.truncated = true;
+            res.transportOk = true;
+            return res;
+        }
+        res.body.append(buf, count);
+    }
+    res.transportOk = true;
+    return res;
+}
+
+Session::Session(bool noProxy,
+                 int resolveTimeoutMs,
+                 int connectTimeoutMs,
+                 int sendTimeoutMs,
+                 int recvTimeoutMs,
+                 const wchar_t* userAgent) {
+    if (noProxy) {
+        session_ = WinHttpOpen(userAgent, WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0);
+    } else {
+        auto h = openSession(userAgent);
+        session_ = h.release();
+    }
+    if (session_) {
+        WinHttpSetTimeouts(session_, resolveTimeoutMs, connectTimeoutMs, sendTimeoutMs, recvTimeoutMs);
+    }
+}
+
+Session::Session(Session&& other) noexcept : session_(other.session_) {
+    other.session_ = nullptr;
+}
+
+Session& Session::operator=(Session&& other) noexcept {
+    if (this != &other) {
+        if (session_) WinHttpCloseHandle(session_);
+        session_ = other.session_;
+        other.session_ = nullptr;
+    }
+    return *this;
+}
+
+Session::~Session() {
+    if (session_) WinHttpCloseHandle(session_);
+}
+
+Connection Session::connect(const wchar_t* host, uint16_t port) const {
+    Connection c;
+    if (!session_) return c;
+    c.conn_ = WinHttpConnect(session_, host, port, 0);
+    if (!c.conn_) c.lastError_ = GetLastError();
+    return c;
+}
+
+Connection connectDirect(const wchar_t* host,
+                         uint16_t port,
+                         int resolveTimeoutMs,
+                         int connectTimeoutMs,
+                         int sendTimeoutMs,
+                         int recvTimeoutMs,
+                         const wchar_t* userAgent) {
+    Connection c;
+    HINTERNET s = WinHttpOpen(userAgent, WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0);
+    if (!s) {
+        c.lastError_ = GetLastError();
+        return c;
+    }
+    WinHttpSetTimeouts(s, resolveTimeoutMs, connectTimeoutMs, sendTimeoutMs, recvTimeoutMs);
+    HINTERNET conn = WinHttpConnect(s, host, port, 0);
+    if (!conn) {
+        c.lastError_ = GetLastError();
+        WinHttpCloseHandle(s);
+        return c;
+    }
+    c.ownedSession_ = s;
+    c.conn_ = conn;
+    return c;
+}
+
+ClientResponse requestDirect(const wchar_t* host,
+                       uint16_t port,
+                       const RequestOptions& opts,
+                       int resolveTimeoutMs,
+                       int connectTimeoutMs,
+                       int sendTimeoutMs,
+                       int recvTimeoutMs,
+                       const wchar_t* userAgent) {
+    auto conn = connectDirect(host, port, resolveTimeoutMs, connectTimeoutMs,
+                              sendTimeoutMs, recvTimeoutMs, userAgent);
+    return conn.send(opts);
+}
+
 bool getString(const std::wstring& url,
                std::string& body,
                std::string& error,
@@ -125,8 +300,13 @@ bool getString(const std::wstring& url,
     }
     body.clear();
     char buf[8192];
-    DWORD read = 0;
-    while (WinHttpReadData(req.get(), buf, sizeof(buf), &read) && read > 0) {
+    for (;;) {
+        DWORD read = 0;
+        if (!WinHttpReadData(req.get(), buf, sizeof(buf), &read)) {
+            error = "Download interrupted";
+            return false;
+        }
+        if (read == 0) break;
         if (body.size() + read > maxBytes) {
             error = "Response exceeds size limit";
             return false;

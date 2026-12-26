@@ -619,6 +619,10 @@ int tailrtc_dtls_tick(tailrtc_dtls_t *dtls, tailrtc_srtp_keys_t *out_keys)
     if (DTLSv1_get_timeout(dtls->ssl, &tv) == 1 && tv.tv_sec == 0 && tv.tv_usec == 0) {
         int hrc = DTLSv1_handle_timeout(dtls->ssl);
         if (hrc < 0) {
+            int err = SSL_get_error(dtls->ssl, hrc);
+            if (err == SSL_ERROR_WANT_READ || err == SSL_ERROR_WANT_WRITE) {
+                return 0;
+            }
             dtls->failed = 1;
             return -2;
         }

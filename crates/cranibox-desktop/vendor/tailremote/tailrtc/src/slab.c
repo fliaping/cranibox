@@ -72,3 +72,10 @@ void tailrtc_slab_release_read(tailrtc_slab_t *slab, uint32_t idx)
 {
     atomic_store_explicit(&slab->tail, idx + 1u, memory_order_release);
 }
+
+uint32_t tailrtc_slab_used(const tailrtc_slab_t *slab)
+{
+    uint32_t head = atomic_load_explicit(&slab->head, memory_order_acquire);
+    uint32_t tail = atomic_load_explicit(&slab->tail, memory_order_acquire);
+    return head - tail;
+}
