@@ -470,6 +470,11 @@ async fn guarded(
         query.get("session").cloned().unwrap_or_default()
     } else if let Some(key) = lease_key.clone() {
         key
+    } else if caps[0] == Capability::Desktop
+        && (path.ends_with("/desktop/page") || path.ends_with("/desktop/udp"))
+    {
+        // One desktop viewer opens parallel HTTP page connections plus a WebRTC UDP bridge.
+        format!("desktop-page:{}", app.node)
     } else {
         let nonce = query
             .get("access_session")

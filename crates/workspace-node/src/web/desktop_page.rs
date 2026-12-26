@@ -134,7 +134,7 @@ impl Page {
     }
 
     pub fn protocol(&self) -> &'static str {
-        "web"
+        "tailremote"
     }
 
     pub fn active(&self) -> bool {

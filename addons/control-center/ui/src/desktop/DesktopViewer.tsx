@@ -4,9 +4,9 @@ import { request } from '../workspace';
 import type { DesktopTarget } from './transport';
 import { RequesterStatus } from '../access/Access';
 
-type Page = { url: string; protocol: 'selkies' | 'vnc' };
-/** The shared desktop's own web interface: Selkies as served by the target, or noVNC
- * for VNC. The node forwards it on a separate origin, so it never sees this console. */
+type Page = { url: string; protocol: 'tailremote' | 'selkies' | string };
+/** The shared desktop's own web interface: TailRemote or Selkies as served by the target.
+ * The node forwards it on a separate origin, so it never sees this console. */
 export function DesktopViewer({ target, language = 'en', openExternal }: { target: DesktopTarget; language?: string; openExternal?: (url: string) => Promise<unknown> }) {
   const t = (cn: string, en: string) => language.startsWith('zh') ? cn : en;
   const shell = useRef<HTMLDivElement>(null);
@@ -52,7 +52,7 @@ export function DesktopViewer({ target, language = 'en', openExternal }: { targe
   }
   const status = phase === 'connected' ? t('已连接', 'Connected') : phase === 'connecting' ? t('正在连接…', 'Connecting…') : phase === 'browser' ? t('已在浏览器中打开', 'Opened in browser') : t('已断开', 'Disconnected');
   return <div className="vnc-viewer" ref={shell}>
-    <div className="vnc-toolbar"><div className="vnc-title"><p role="status"><span className={'vnc-dot ' + phase} />{status}</p>{page && <small className="vnc-protocol">{page.protocol === 'selkies' ? 'Selkies' : 'noVNC'}</small>}</div><div className="direct-actions">
+    <div className="vnc-toolbar"><div className="vnc-title"><p role="status"><span className={'vnc-dot ' + phase} />{status}</p>{page && <small className="vnc-protocol">{page.protocol === 'selkies' ? 'Selkies' : 'TailRemote'}</small>}</div><div className="direct-actions">
       <button disabled={phase !== 'connected'} aria-label={t('全屏桌面', 'Fullscreen desktop')} title={t('全屏', 'Fullscreen')} onClick={() => void fullscreen()}><Maximize size={16} aria-hidden="true" /></button>
       <button disabled={busy || phase === 'connecting'} onClick={() => void openInBrowser()}><ExternalLink size={16} aria-hidden="true" />{t('在浏览器打开', 'Open in browser')}</button>
       {phase === 'connected' || phase === 'connecting' ? <button disabled={busy} onClick={disconnect}><Unplug size={16} aria-hidden="true" />{t('断开', 'Disconnect')}</button> : <button disabled={busy} onClick={() => setAttempt(value => value + 1)}><RefreshCw size={16} aria-hidden="true" />{phase === 'browser' ? t('在此显示', 'Show here') : t('重新连接', 'Reconnect')}</button>}
@@ -61,6 +61,6 @@ export function DesktopViewer({ target, language = 'en', openExternal }: { targe
     <RequesterStatus target={target.node} />
     {page ? <iframe className="vnc-screen vnc-frame" src={page.url} title={t('远程桌面画面', 'Remote desktop display')} allow="fullscreen; clipboard-read; clipboard-write; autoplay; microphone; camera; gamepad; keyboard-map" />
       : <div className="vnc-placeholder"><Monitor size={36} aria-hidden="true" /><p>{phase === 'connecting' ? t('正在建立桌面连接', 'Opening desktop connection') : phase === 'browser' ? t('桌面已在浏览器中打开。需要时可在此重新显示。', 'The desktop is open in your browser. Show it here again any time.') : t('桌面仍在目标设备运行', 'The desktop keeps running on the target')}</p></div>}
-    <p className="vnc-footnote cx-sr">{t('显示的是目标桌面服务自己的界面（Selkies 或 noVNC），经授权通道原样转发。关闭查看器不会注销目标桌面。', 'This is the desktop server’s own interface (Selkies or noVNC), forwarded unchanged through the authorized connection. Closing the viewer keeps the target desktop running.')}</p>
+    <p className="vnc-footnote cx-sr">{t('显示的是目标桌面服务自己的界面（TailRemote 或 Selkies），经端到端加密通道原样转发。关闭查看器不会注销目标桌面。', 'This is the desktop server’s own interface (TailRemote or Selkies), forwarded over the end-to-end encrypted tunnel. Closing the viewer keeps the target desktop running.')}</p>
   </div>;
 }

@@ -101,7 +101,7 @@ impl Stream {
         F: FnOnce(mpsc::Receiver<Vec<u8>>, mpsc::Sender<Event>) -> T + Send + 'static,
         T: Future<Output = Result<()>> + Send + 'static,
     {
-        let (input, incoming) = mpsc::channel(32);
+        let (input, incoming) = mpsc::channel(capacity);
         let (outgoing, output) = mpsc::channel(capacity);
         // Keep one bounded slot for the terminal error. A slow viewer must not
         // turn a provider failure into a seemingly clean disconnect, or delay
@@ -227,7 +227,7 @@ impl Stream {
             }
         })?;
         let mut socket = crate::peers::e2e::socket::SecureSocket::new(socket, cipher);
-        Ok(Self::spawn(move |mut incoming, outgoing| async move {
+        Ok(Self::spawn_with_capacity(256, move |mut incoming, outgoing| async move {
             let mut ping = tokio::time::interval(Duration::from_secs(15));
             let mut seen = Instant::now();
             let result = async {

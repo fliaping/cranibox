@@ -999,10 +999,11 @@ impl Store {
         let session = self.transaction(now(), |state| {
             let decision = Self::decision(state, node, capability, key, once)
                 .context("access changed before session start")?;
-            if state
-                .approvals
-                .get(&decision.basis)
-                .is_some_and(|a| a.scope == ApprovalScope::Session)
+            if capability != Capability::Desktop
+                && state
+                    .approvals
+                    .get(&decision.basis)
+                    .is_some_and(|a| a.scope == ApprovalScope::Session)
             {
                 ensure!(
                     !state.sessions.values().any(|s| s.basis == decision.basis),
@@ -1060,12 +1061,20 @@ impl Store {
         {
             job.expires_at = Some(job.expires_at.map_or(at + 600, |e| e.min(at + 600)));
         }
-        if let Some(a) = state
-            .approvals
-            .get_mut(&session.basis)
-            .filter(|a| a.scope == ApprovalScope::Session)
+        let still_active = state
+            .sessions
+            .values()
+            .any(|s| s.id != session.id && s.basis == session.basis);
+        if !still_active
+            && let Some(a) = state
+                .approvals
+                .get_mut(&session.basis)
+                .filter(|a| a.scope == ApprovalScope::Session)
         {
-            if session.capability == Capability::Terminals {
+            if matches!(
+                session.capability,
+                Capability::Terminals | Capability::Desktop
+            ) {
                 a.expires_at = Some(at + 60);
             } else {
                 state.approvals.remove(&session.basis);

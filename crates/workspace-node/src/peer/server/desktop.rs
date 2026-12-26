@@ -183,6 +183,7 @@ async fn relay(
         crate::access::Capability::Desktop,
         &access_key,
     )?;
+    let is_udp = matches!(mode, RelayMode::Udp(_));
     let opened = match mode {
         RelayMode::Page => page(&app, Some(caller), true).await,
         RelayMode::Ws => open(&app, Some(caller), true).await,
@@ -202,7 +203,14 @@ async fn relay(
                         _ => break,
                     },
                     message = socket.recv() => match message {
-                        Some(Ok(Message::Binary(bytes))) => { anyhow::ensure!(access_session.valid(), "access revoked"); desktop.send(bytes.to_vec())?; },
+                        Some(Ok(Message::Binary(bytes))) => {
+                            anyhow::ensure!(access_session.valid(), "access revoked");
+                            if let Err(err) = desktop.send(bytes.to_vec()) {
+                                if !is_udp || desktop.output.is_closed() {
+                                    return Err(err);
+                                }
+                            }
+                        }
                         Some(Ok(Message::Ping(data))) => { tokio::time::timeout(Duration::from_secs(5), socket.send(Message::Pong(data))).await??; }
                         Some(Ok(Message::Pong(_))) => {},
                         _ => break,

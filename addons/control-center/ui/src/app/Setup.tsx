@@ -69,12 +69,13 @@ function rows(data: Capabilities | null, shell: ShellStatus | null, act: (item: 
   const desktop = item("desktop");
   if (desktop) result.push({
     id: "desktop", icon: Monitor, title: t("远程桌面", "Remote desktop"),
-    detail: t("在你的其他设备上查看和操作这块屏幕。", "View and control this screen from your other devices."),
+    detail: t("通过内嵌 TailRemote（WebRTC 硬件加速）在你的其他设备上低延迟查看和操作这块屏幕。", "View and control this screen from your other devices via embedded TailRemote (hardware WebRTC)."),
     state: desktop.sharing.enabled && desktop.provider.running ? "ready" : desktop.provider.installed ? "todo" : "manual",
-    note: !desktop.provider.running ? (data?.platform === "macos" ? t("需要在「系统设置 → 通用 → 共享」中打开「屏幕共享」。", "Turn on Screen Sharing in System Settings → General → Sharing.") : localizeMessage(desktop.error, t) || undefined) : undefined,
+    note: !desktop.provider.running ? (desktop.provider.kind === "tailremote" ? (data?.platform === "macos" ? t("点击开启将启动内嵌 TailRemote；macOS 需为 Cranibox 开启「屏幕录制」与「辅助功能」。", "Turning this on starts embedded TailRemote; on macOS, allow Screen Recording and Accessibility for Cranibox.") : undefined) : localizeMessage(desktop.error, t) || undefined) : undefined,
     fix: async () => {
-      if (!desktop.provider.running && has(desktop, "open_settings")) { await act(desktop, "open_settings"); return; }
-      if (!desktop.sharing.enabled && has(desktop, "enable")) await act(desktop, "enable");
+      if (!desktop.provider.running && has(desktop, "start")) { await act(desktop, "start"); return; }
+      if (!desktop.sharing.enabled && has(desktop, "enable")) { await act(desktop, "enable"); return; }
+      if (!desktop.provider.running && has(desktop, "open_settings")) await act(desktop, "open_settings");
     },
   });
   const browser = item("browser");

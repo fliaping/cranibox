@@ -620,7 +620,7 @@ async fn handle(ExtractState(state): ExtractState<State>, request: Request) -> R
     if path == "/api/desktop/page" {
         return match desktop_page(&state, &headers, body).await {
             Ok(value) => Json(value).into_response(),
-            Err(e) => error(StatusCode::BAD_REQUEST, format!("{e:#}")),
+            Err(e) => super::remote_error(StatusCode::BAD_REQUEST, e),
         };
     }
     match state.services.api(&session, &path, body).await {
