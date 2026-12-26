@@ -41,7 +41,7 @@
   "conn.addVirtual": "添加虚拟显示器",
   "conn.sameDevice": "这是本机桌面，请在 TailRemote 菜单中选择其他设备。",
   "conn.displayGone": "该显示器已断开连接。",
-  "conn.needScreenPerm": "请在主机上开启「屏幕录制」权限以查看桌面。",
+  "conn.needScreenPerm": "被控端尚未开启「屏幕录制」权限。请在对方设备的 Cranibox「设置 → 能力与权限 → 远程桌面」中点击「去开启」，在系统设置中打开 Cranibox 并重启 Cranibox，然后点击下方「重新连接」。",
   "conn.noDisplay": "该设备未连接任何显示器。",
   "conn.noWebRTC": "此浏览器无法显示远程桌面。请尝试其他浏览器。",
   "conn.activeOtherTab": "此显示器已在另一个标签页中打开。",

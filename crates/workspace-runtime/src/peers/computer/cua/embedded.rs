@@ -200,9 +200,19 @@ pub async fn permissions(program: &Path) -> Option<(Option<bool>, Option<bool>)>
         Some(tcc::grants())
     }
 }
+/// Live macOS TCC status `(screen_recording, accessibility)` for the current process.
+/// Works even when `cua-driver` is not installed (e.g. for embedded TailRemote desktop).
+pub fn current_permissions() -> (Option<bool>, Option<bool>) {
+    tcc::grants()
+}
+/// Ask macOS for Screen Recording and/or Accessibility grants on behalf of this app.
+/// `which` may be `Some("screen_recording")`, `Some("accessibility")`, or `None` for both.
+pub fn request_permission(which: Option<&str>) {
+    tcc::request(which);
+}
 /// Ask macOS for both grants on behalf of this app.
 pub fn request_permissions() {
-    tcc::request();
+    tcc::request(None);
 }
 
 #[cfg(target_os = "macos")]
@@ -244,25 +254,31 @@ mod tcc {
             )
         }
     }
-    pub fn request() {
+    pub fn request(which: Option<&str>) {
         // SAFETY: a one-entry CFDictionary of CF constants, released after use. Both
         // calls only raise the system prompt (or open the matching settings pane).
         unsafe {
-            let keys = [kAXTrustedCheckOptionPrompt];
-            let values = [kCFBooleanTrue];
-            let options = CFDictionaryCreate(
-                std::ptr::null(),
-                keys.as_ptr(),
-                values.as_ptr(),
-                1,
-                &raw const kCFTypeDictionaryKeyCallBacks,
-                &raw const kCFTypeDictionaryValueCallBacks,
-            );
-            if !options.is_null() {
-                AXIsProcessTrustedWithOptions(options);
-                CFRelease(options);
+            let ask_accessibility = matches!(which, None | Some("accessibility"));
+            let ask_screen = matches!(which, None | Some("screen_recording"));
+            if ask_accessibility {
+                let keys = [kAXTrustedCheckOptionPrompt];
+                let values = [kCFBooleanTrue];
+                let options = CFDictionaryCreate(
+                    std::ptr::null(),
+                    keys.as_ptr(),
+                    values.as_ptr(),
+                    1,
+                    &raw const kCFTypeDictionaryKeyCallBacks,
+                    &raw const kCFTypeDictionaryValueCallBacks,
+                );
+                if !options.is_null() {
+                    AXIsProcessTrustedWithOptions(options);
+                    CFRelease(options);
+                }
             }
-            CGRequestScreenCaptureAccess();
+            if ask_screen {
+                CGRequestScreenCaptureAccess();
+            }
         }
     }
 }
@@ -271,5 +287,5 @@ mod tcc {
     pub fn grants() -> (Option<bool>, Option<bool>) {
         (None, None)
     }
-    pub fn request() {}
+    pub fn request(_which: Option<&str>) {}
 }

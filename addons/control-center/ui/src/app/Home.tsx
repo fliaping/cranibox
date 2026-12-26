@@ -1,6 +1,8 @@
-import { Bell, ChevronRight, Globe, Lock, Monitor, Plus, SlidersHorizontal, SquareTerminal } from "lucide-react";
+import { Bell, ChevronRight, ExternalLink, Globe, Lock, Monitor, Plus, ShieldAlert, SlidersHorizontal, SquareTerminal } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import type { Device, Relation } from "../personal/api";
+import type { Capabilities, Capability, Device, Relation } from "../personal/api";
+import { RestartAppButton } from "./Capabilities";
 import { DeviceGraph } from "./DeviceGraph";
 import { RenameDevice } from "./RenameDevice";
 import { relationLabel, relationOf, relationTones } from "./relations";
@@ -21,6 +23,82 @@ export function since(seconds: number | null | undefined, t: Translate) {
   if (age < 86400) return t(Math.round(age / 3600) + " 小时前", Math.round(age / 3600) + " h ago");
   return new Date(seconds * 1000).toLocaleDateString();
 }
+
+/** Proactive macOS permission alert on the home screen so missing Screen Recording / Accessibility is immediately actionable. */
+function MacPermissionBanner() {
+  const { t, api } = useApp();
+  const [desktop, setDesktop] = useState<Capability | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const caps = await api.call<Capabilities>("GET", "/capabilities");
+      if (caps.platform !== "macos") { setDesktop(null); return; }
+      const target = caps.items.find(i => i.id === "desktop" && i.permissions.length > 0)
+        || caps.items.find(i => i.id === "computer" && i.permissions.length > 0)
+        || null;
+      setDesktop(target);
+    } catch { /* Older nodes or transient error. */ }
+  }, [api]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const missingScreen = desktop?.permissions.some(p => p.id === "screen_recording" && p.state === "denied") ?? false;
+  const missingAccess = desktop?.permissions.some(p => p.id === "accessibility" && p.state === "denied") ?? false;
+  const needsAttention = Boolean(desktop && (missingScreen || missingAccess));
+
+  useEffect(() => {
+    const onFocus = () => { if (!document.hidden) void load(); };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    const timer = needsAttention ? setInterval(() => { if (!document.hidden) void load(); }, 4000) : null;
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+      if (timer) clearInterval(timer);
+    };
+  }, [load, needsAttention]);
+
+  if (!desktop || !needsAttention) return null;
+
+  async function grant(permission: string) {
+    if (!desktop) return;
+    setBusy(true);
+    try {
+      const action = desktop.actions.includes("request_permissions") ? "request_permissions" : "open_settings";
+      await api.call("POST", "/capabilities/" + encodeURIComponent(desktop.id) + "/" + action, { permission });
+    } catch { /* Handled on capabilities page. */ }
+    finally { setBusy(false); void load(); }
+  }
+
+  const title = missingScreen && missingAccess
+    ? t("本机缺少「屏幕录制」和「辅助功能」权限", "This Mac is missing Screen Recording & Accessibility permissions")
+    : missingScreen
+      ? t("本机缺少「屏幕录制」权限，其他设备暂时无法查看这块桌面", "Screen Recording is off — other devices cannot view this Mac yet")
+      : t("本机缺少「辅助功能」权限，远程连接暂无法控制鼠标和键盘", "Accessibility is off — remote sessions are view-only");
+  const hint = missingScreen
+    ? t("在系统设置中为 Cranibox 打开开关后，需点击「重启 Cranibox」才能生效（升级重装后若仍无效，可在权限设置中重置授权记录）。", "Turn on Cranibox in System Settings, then click Restart Cranibox to apply (if it persists after an upgrade, reset permission records in Settings).")
+    : t("在系统设置中为 Cranibox 打开「辅助功能」开关即可立即生效，无需重启。", "Turn on Cranibox under Accessibility in System Settings — it takes effect immediately.");
+
+  return <section className="cx-perm-banner" role="alert" aria-label={title}>
+    <ShieldAlert size={20} aria-hidden="true" />
+    <div className="cx-grow">
+      <strong>{title}</strong>
+      <small>{hint}</small>
+    </div>
+    <div className="cx-actions">
+      {missingScreen && <button className="cx-btn small primary" disabled={busy} onClick={() => void grant("screen_recording")}>
+        <ExternalLink size={13} aria-hidden="true" />{t("开启屏幕录制", "Enable Screen Recording")}
+      </button>}
+      {missingAccess && <button className={"cx-btn small" + (!missingScreen ? " primary" : "")} disabled={busy} onClick={() => void grant("accessibility")}>
+        <ExternalLink size={13} aria-hidden="true" />{t("开启辅助功能", "Enable Accessibility")}
+      </button>}
+      {missingScreen && <RestartAppButton disabled={busy} />}
+      <Link className="cx-btn small" to="/app/this">{t("权限向导", "Permissions")}</Link>
+    </div>
+  </section>;
+}
+
 /** One device per row: what it is, how it is reached, and the three things people open on it. */
 function DeviceRow({ device }: { device: Device }) {
   const { t, deviceName } = useApp();
@@ -47,7 +125,7 @@ function DeviceRow({ device }: { device: Device }) {
     </div>
     {reachable && <div className="cx-quick">
       {terminals && <button className="cx-btn small" onClick={() => openTerminal({ node: terminalNode(device), create: true })}><SquareTerminal size={15} aria-hidden="true" />{t("终端", "Terminal")}</button>}
-      {local ? <Link className="cx-btn small" to="/app/this"><SlidersHorizontal size={15} aria-hidden="true" />{t("共享设置", "Sharing")}</Link> : <>
+      {local ? <Link className="cx-btn small" to="/app/this"><SlidersHorizontal size={15} aria-hidden="true" />{t("共享与权限", "Sharing & permissions")}</Link> : <>
         {desktop && <button className="cx-btn small" onClick={() => navigate(devicePath(device, "desktop"), { state: { connect: true } })}><Monitor size={15} aria-hidden="true" />{t("桌面", "Desktop")}</button>}
         {browser && <button className="cx-btn small" onClick={() => navigate(devicePath(device, "browser"))}><Globe size={15} aria-hidden="true" />{t("浏览器", "Browser")}</button>}
         {!terminals && !desktop && !browser && <Link className="cx-device-none" to={devicePath(device, "access")}>{t("它还没有向你开放功能", "Nothing shared with you yet")}</Link>}
@@ -82,6 +160,7 @@ export function Devices() {
         {offline > 0 && <span>{t(offline + " 台离线", offline + " offline")}</span>}
       </p></div>
       <div className="cx-actions"><button className="cx-btn primary" onClick={() => setPairing(true)}><Plus size={16} aria-hidden="true" />{t("添加设备", "Add device")}</button></div></div>
+    <MacPermissionBanner />
     {first && <Link className="cx-approval-strip" to="/app/inbox">
       <Bell size={18} aria-hidden="true" />
       <span className="cx-grow"><strong>{t(approvals.length + " 件事等你确认", approvals.length + (approvals.length === 1 ? " request needs" : " requests need") + " your decision")}</strong>

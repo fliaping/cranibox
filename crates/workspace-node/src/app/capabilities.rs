@@ -30,8 +30,10 @@ use tokio::{process::Command, sync::Mutex, task::JoinHandle};
 
 const PLAN_TTL: Duration = Duration::from_secs(600);
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(900);
-const PRIVACY_SETTINGS: &str =
+const PRIVACY_SCREEN_CAPTURE: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
+const PRIVACY_ACCESSIBILITY: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
 
 /// What the capability layer needs from the running node.
 #[async_trait::async_trait]
@@ -377,14 +379,30 @@ impl Service {
                 cua::driver().stop().await;
             }
             (CapabilityId::Computer, RequestPermissions) => {
-                request_permissions(&driver()?).await.map_err(failed)?;
+                let which = body.get("permission").and_then(Value::as_str);
+                request_permissions(Some(&driver()?), which)
+                    .await
+                    .map_err(failed)?;
             }
             (CapabilityId::Computer, ResetPermissions) => {
-                reset_permissions().await.map_err(failed)?;
-                request_permissions(&driver()?).await.map_err(failed)?;
+                let which = body.get("permission").and_then(Value::as_str);
+                reset_permissions(which).await.map_err(failed)?;
+                request_permissions(Some(&driver()?), which)
+                    .await
+                    .map_err(failed)?;
+            }
+            (CapabilityId::Desktop, RequestPermissions) => {
+                let which = body.get("permission").and_then(Value::as_str);
+                request_permissions(None, which).await.map_err(failed)?;
+            }
+            (CapabilityId::Desktop, ResetPermissions) => {
+                let which = body.get("permission").and_then(Value::as_str);
+                reset_permissions(which).await.map_err(failed)?;
+                request_permissions(None, which).await.map_err(failed)?;
             }
             (CapabilityId::Computer, OpenSettings) | (CapabilityId::Desktop, OpenSettings) => {
-                open(PRIVACY_SETTINGS).await.map_err(failed)?
+                let which = body.get("permission").and_then(Value::as_str);
+                open(privacy_settings_url(which)).await.map_err(failed)?
             }
             (CapabilityId::Desktop, Start) => {
                 let status = host
@@ -566,6 +584,19 @@ impl Service {
             self.detected_desktop(host).await
         };
         let installed = status["installed"] == true || external.is_some();
+        let permissions = if provider == desktop_service::Provider::Tailremote
+            && cfg!(target_os = "macos")
+        {
+            macos_permissions(cua::embedded::current_permissions())
+        } else {
+            vec![]
+        };
+        let screen_denied = permissions
+            .iter()
+            .any(|p| p.id == PermissionId::ScreenRecording && p.state == PermissionState::Denied);
+        let accessibility_denied = permissions
+            .iter()
+            .any(|p| p.id == PermissionId::Accessibility && p.state == PermissionState::Denied);
         let mut actions = vec![];
         if provider == desktop_service::Provider::Tailremote {
             if managed_running || sharing.enabled {
@@ -576,7 +607,10 @@ impl Service {
                 actions.push(Enable);
             }
             if cfg!(target_os = "macos") {
-                actions.push(OpenSettings);
+                actions.extend([RequestPermissions, OpenSettings]);
+                if cua::embedded::active() {
+                    actions.push(ResetPermissions);
+                }
             }
         } else {
             if sharing.enabled {
@@ -586,6 +620,15 @@ impl Service {
             }
         }
         actions.push(Refresh);
+        let perm_error = if screen_denied && accessibility_denied {
+            Some("Grant Screen Recording and Accessibility to Cranibox in System Settings, then restart Cranibox to apply the permissions.".into())
+        } else if screen_denied {
+            Some("Grant Screen Recording to Cranibox in System Settings, then restart Cranibox to apply the permission.".into())
+        } else if accessibility_denied {
+            Some("Grant Accessibility to Cranibox in System Settings to allow remote mouse and keyboard control.".into())
+        } else {
+            None
+        };
         CapabilityItem {
             id: CapabilityId::Desktop,
             provider: CapabilityProvider {
@@ -613,10 +656,13 @@ impl Service {
                         }
                     }),
             },
-            permissions: vec![],
+            permissions,
             sharing,
             actions,
-            error: status["error"].as_str().map(str::to_owned),
+            error: status["error"]
+                .as_str()
+                .map(str::to_owned)
+                .or(perm_error),
         }
     }
     async fn computer(&self, config: &Config) -> CapabilityItem {
@@ -911,6 +957,38 @@ fn terminal(config: &Config) -> CapabilityItem {
         error: None,
     }
 }
+fn macos_permissions(grants: (Option<bool>, Option<bool>)) -> Vec<CapabilityPermission> {
+    let state = |granted: Option<bool>| match granted {
+        Some(true) => PermissionState::Granted,
+        Some(false) => PermissionState::Denied,
+        None => PermissionState::Unknown,
+    };
+    let (screen, accessibility) = grants;
+    vec![
+        CapabilityPermission {
+            id: PermissionId::ScreenRecording,
+            state: state(screen),
+        },
+        CapabilityPermission {
+            id: PermissionId::Accessibility,
+            state: state(accessibility),
+        },
+    ]
+}
+fn privacy_settings_url(which: Option<&str>) -> &'static str {
+    match which {
+        Some("accessibility") => PRIVACY_ACCESSIBILITY,
+        Some("screen_recording") => PRIVACY_SCREEN_CAPTURE,
+        _ => {
+            let (screen, accessibility) = cua::embedded::current_permissions();
+            if screen == Some(true) && accessibility == Some(false) {
+                PRIVACY_ACCESSIBILITY
+            } else {
+                PRIVACY_SCREEN_CAPTURE
+            }
+        }
+    }
+}
 fn not_required() -> Vec<CapabilityPermission> {
     [PermissionId::ScreenRecording, PermissionId::Accessibility]
         .map(|id| CapabilityPermission {
@@ -921,22 +999,52 @@ fn not_required() -> Vec<CapabilityPermission> {
 }
 /// Inside the app, its own bundle process asks: macOS adds the app to the Screen
 /// Recording list reliably for the bundle itself, less so for its runtime child.
-async fn request_permissions(driver: &Path) -> Result<()> {
-    if cua::embedded::active()
+/// If macOS does not grant the permission immediately (common after the first
+/// prompt or after a reinstall), also open the matching System Settings pane so
+/// clicking "Grant access" always gives immediate visual feedback.
+async fn request_permissions(driver: Option<&Path>, which: Option<&str>) -> Result<()> {
+    let mut asked_via_shell = false;
+    if cfg!(target_os = "macos")
         && let Some(shell) = crate::web::http_shell::HttpShell::from_env()?
-        && shell.call("request_permissions", json!({})).await.is_ok()
+        && shell
+            .call("request_permissions", json!({ "permission": which }))
+            .await
+            .is_ok()
     {
-        return Ok(());
+        asked_via_shell = true;
     }
-    cua::request_permissions(driver).await
+    if !asked_via_shell {
+        if let Some(driver) = driver {
+            cua::request_permissions(driver).await?;
+        } else {
+            cua::embedded::request_permission(which);
+        }
+    }
+    if cfg!(target_os = "macos") {
+        let (screen, accessibility) = cua::embedded::current_permissions();
+        let still_missing = match which {
+            Some("screen_recording") => screen != Some(true),
+            Some("accessibility") => accessibility != Some(true),
+            _ => screen != Some(true) || accessibility != Some(true),
+        };
+        if still_missing {
+            let _ = open(privacy_settings_url(which)).await;
+        }
+    }
+    Ok(())
 }
-/// Forget this app's two TCC records; only its own bundle identifier is touched.
-async fn reset_permissions() -> Result<()> {
+/// Forget this app's TCC records; only its own bundle identifier is touched.
+async fn reset_permissions(which: Option<&str>) -> Result<()> {
     ensure!(
         cua::embedded::active(),
         "Only the Cranibox app on macOS can reset its permissions."
     );
-    for service in ["ScreenCapture", "Accessibility"] {
+    let services: &[&str] = match which {
+        Some("screen_recording") => &["ScreenCapture"],
+        Some("accessibility") => &["Accessibility"],
+        _ => &["ScreenCapture", "Accessibility"],
+    };
+    for service in services {
         let status = Command::new("/usr/bin/tccutil")
             .args(["reset", service, cua::embedded::HOST_BUNDLE_ID])
             .stdin(Stdio::null())
@@ -1076,6 +1184,27 @@ mod tests {
                     .unwrap()
                     .contains(&json!("refresh"))
             );
+            if cfg!(target_os = "macos") && item["id"] == "desktop" {
+                let perm_ids: Vec<_> = item["permissions"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| p["id"].as_str().unwrap())
+                    .collect();
+                assert_eq!(perm_ids, ["screen_recording", "accessibility"]);
+                assert!(
+                    item["actions"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!("request_permissions"))
+                );
+                assert!(
+                    item["actions"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!("open_settings"))
+                );
+            }
         }
         let browser = &value["items"][3];
         assert_eq!(browser["provider"]["installed"], false);

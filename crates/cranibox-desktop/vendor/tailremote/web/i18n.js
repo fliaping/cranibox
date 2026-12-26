@@ -60,7 +60,7 @@ const EN_DICT = {
   "conn.addVirtual": "Add virtual display",
   "conn.sameDevice": "This is your own desktop. Choose another desktop from the TailRemote menu.",
   "conn.displayGone": "This display is no longer connected.",
-  "conn.needScreenPerm": "Enable Screen Recording on the host to view its desktop.",
+  "conn.needScreenPerm": "Screen Recording is not enabled on the host. On that Mac, open Cranibox → Settings → Capabilities → Remote desktop, grant Screen Recording, restart Cranibox, then click Reconnect.",
   "conn.noDisplay": "No display connected on this device.",
   "conn.activeOtherTab": "This display is active in another tab.",
   "conn.noWebRTC": "This browser cannot show the remote desktop. Try another browser.",

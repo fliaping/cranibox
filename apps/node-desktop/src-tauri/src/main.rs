@@ -403,7 +403,8 @@ impl Shell for NativeShell {
             // The bundle process raises the macOS prompts so they name this app.
             "request_permissions" => {
                 anyhow::ensure!(cfg!(target_os = "macos"), "unsupported on this platform");
-                agent_workspace_runtime::peers::computer::cua::embedded::request_permissions();
+                let which = body["permission"].as_str();
+                agent_workspace_runtime::peers::computer::cua::embedded::request_permission(which);
                 Ok(json!({}))
             }
             "command_line" => cranibox_node_desktop::command_line::status(),
