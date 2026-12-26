@@ -22,19 +22,17 @@ async fn handle(
     Path(params): Path<HashMap<String, String>>,
     request: Request,
 ) -> Response {
-    let service = match llm::authorize(
-        &app,
-        &caller,
-        params.get("node").map_or("", String::as_str),
-        encrypted.is_some(),
-        true,
-    )
-    .await
-    {
+    let path = params.get("rest").map_or("", String::as_str);
+    let node = params.get("node").map_or("", String::as_str);
+    let authorized = if path == "roster" {
+        llm::authorize_owner_channel(&app, &caller, node, encrypted.is_some()).await
+    } else {
+        llm::authorize(&app, &caller, node, encrypted.is_some(), true).await
+    };
+    let service = match authorized {
         Ok(s) => s,
         Err(e) => return e.into_response(),
     };
-    let path = params.get("rest").map_or("", String::as_str);
     if request.method() == axum::http::Method::GET && path == "roster" {
         return Json(json!(service.roster.current())).into_response();
     }
