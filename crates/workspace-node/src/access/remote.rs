@@ -23,9 +23,10 @@ use cranibox_contracts::access::{
 use rand::RngCore;
 use sha2::{Digest, Sha256};
 
-/// How the approving person proved it is the owner: the identity's recovery code or
-/// recovery passphrase, both turned into the same recovery key.
-pub const AUTH_METHODS: [&str; 2] = ["recovery_code", "recovery_passphrase"];
+/// How the approving person proved it is the owner: either directly via a verified
+/// owner device key in the signed roster (`owner_device`), or via the identity's
+/// recovery code / passphrase.
+pub const AUTH_METHODS: [&str; 3] = ["owner_device", "recovery_code", "recovery_passphrase"];
 /// Wrong signatures one approving device may send before remote approval locks for it.
 pub const ATTEMPTS: u32 = 5;
 /// Wrong signatures from all devices together before remote approval locks for all.
@@ -145,12 +146,19 @@ impl Store {
             .then(|| RosterStore::load(path).ok())
             .flatten()
     }
-    /// The pinned recovery public key: the verifier of remote approvals.
+    /// The pinned recovery public key: the verifier of recovery-key remote approvals.
     pub fn recovery_verifier(&self) -> Option<String> {
         let roster = self.roster()?;
         let pinned = roster.identity()?;
         let cert = roster.current()?.owner_cert?;
         (cert.recovery_pub == pinned).then_some(pinned)
+    }
+    /// The Ed25519 signing public key of an owner device pinned in the signed roster.
+    pub fn member_verifier(&self, node: &str) -> Option<String> {
+        self.roster()?
+            .current()?
+            .member(node)
+            .map(|m| m.signing_key.clone())
     }
     /// The lock on remote approval from `approver` (or from all devices), if any.
     pub fn remote_locked(&self, approver: &str) -> Option<u64> {
@@ -342,7 +350,11 @@ impl Store {
         if !AUTH_METHODS.contains(&a.auth.as_str()) {
             return Err(Invalid("unknown_auth"));
         }
-        let verifier = self.recovery_verifier().ok_or(Refusal::NoRecovery)?;
+        let verifier = if a.auth == "owner_device" {
+            self.member_verifier(caller).ok_or(Refusal::NotOwner)?
+        } else {
+            self.recovery_verifier().ok_or(Refusal::NoRecovery)?
+        };
         // Locked: refuse before looking at the signature, so a lock also stops a right guess.
         if let Some(until) = self
             .transaction(at, |state| {

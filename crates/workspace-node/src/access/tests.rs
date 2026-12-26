@@ -478,9 +478,7 @@ fn migration_preserves_direct_decisions_and_roster_members() {
             paired.capabilities[&capability],
             if matches!(
                 capability,
-                Capability::Terminals
-                    | Capability::Desktop
-                    | Capability::Computer
+                Capability::Computer
                     | Capability::Update
                     | Capability::Llm
                     | Capability::Vault
@@ -550,7 +548,9 @@ fn own_devices_that_join_later_start_reviewed_and_saved_modes_stay() {
             .capabilities
             .clone()
     };
-    assert_eq!(modes(&first_id)[&Capability::Terminals], Mode::Ask);
+    assert_eq!(modes(&first_id)[&Capability::Terminals], Mode::Allow);
+    assert_eq!(modes(&first_id)[&Capability::Desktop], Mode::Allow);
+    assert_eq!(modes(&first_id)[&Capability::Computer], Mode::Ask);
     assert_eq!(modes(&first_id)[&Capability::Messages], Mode::Allow);
     assert_eq!(modes(&first_id)[&Capability::Exec], Mode::Allow);
     // Accounts sync from the start without a prompt; calling a model through this
@@ -625,8 +625,10 @@ fn own_devices_that_join_later_start_reviewed_and_saved_modes_stay() {
         store.authorize(&first_id, Capability::Llm, "use"),
         Err(Denied::ApprovalRequired { .. })
     ));
+    assert!(store.authorize(&first_id, Capability::Terminals, "one").is_ok());
+    assert!(store.authorize(&first_id, Capability::Desktop, "one").is_ok());
     assert!(matches!(
-        store.authorize(&first_id, Capability::Terminals, "one"),
+        store.authorize(&first_id, Capability::Computer, "one"),
         Err(Denied::ApprovalRequired { .. })
     ));
     // A choice the owner saved survives later roster changes.
@@ -639,6 +641,10 @@ fn own_devices_that_join_later_start_reviewed_and_saved_modes_stay() {
     assert_eq!(modes(&first_id)[&Capability::Terminals], Mode::Off);
     assert_eq!(
         modes(&second.public().node_id)[&Capability::Desktop],
+        Mode::Allow
+    );
+    assert_eq!(
+        modes(&second.public().node_id)[&Capability::Computer],
         Mode::Ask
     );
     // A device outside the owner's identity still starts with messages only.

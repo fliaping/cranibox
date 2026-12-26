@@ -58,6 +58,9 @@ struct State {
     /// Wrong remote approval signatures per approving device (and `*` for all of them).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     lockouts: BTreeMap<String, remote::Lockout>,
+    /// One-time migration flag: owner peers default to Allow for human interactive desktop & terminals.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    human_access_v2: bool,
 }
 // A job's approval also covers observing/cancelling that job, never starting another one.
 #[derive(Serialize, Deserialize)]
@@ -146,8 +149,12 @@ pub fn unattended(operation: Option<&Operation>) -> bool {
 fn owner_mode(capability: Capability) -> Mode {
     use Capability::*;
     match capability {
-        Messages | Activity | Exec | Projects | Browser | Spaces => Mode::Allow,
-        Terminals | Desktop | Computer | Update | Llm | Vault => Mode::Ask,
+        // One-time pairing grants direct human access (desktop, terminals, browser, routine exec).
+        // Dangerous operations (confirm=true) still always ask; autonomous GUI control (Computer) asks.
+        Messages | Activity | Exec | Projects | Browser | Spaces | Terminals | Desktop => {
+            Mode::Allow
+        }
+        Computer | Update | Llm | Vault => Mode::Ask,
     }
 }
 /// What an owner device that joins later starts with: the same, and its accounts sync
@@ -223,7 +230,10 @@ impl Store {
         } else {
             None
         };
-        let mut state = State::default();
+        let mut state = State {
+            human_access_v2: true,
+            ..State::default()
+        };
         let mut nodes: std::collections::BTreeSet<_> = config.grants.keys().cloned().collect();
         if let Some(roster) = roster.as_ref().and_then(|r| r.current()) {
             nodes.extend(
@@ -342,6 +352,36 @@ impl Store {
                         .collect(),
                 );
             }
+            // One-time seamless upgrade for existing owner devices still on old defaults
+            // where human interactive Desktop/Terminals were Ask: upgrade Ask -> Allow
+            // while keeping explicit Off and Agent Computer Use (Ask) intact.
+            if !state.human_access_v2 {
+                for member in &current.members {
+                    let node = &member.node_id;
+                    if *node == config.node_id {
+                        continue;
+                    }
+                    if let Some(modes) = state.policy.peers.get_mut(node) {
+                        for cap in [Capability::Desktop, Capability::Terminals] {
+                            if modes.get(&cap) == Some(&Mode::Ask) {
+                                modes.insert(cap, Mode::Allow);
+                                self.event(
+                                    EventKind::PolicyChanged,
+                                    Some(node),
+                                    Some(cap),
+                                    None,
+                                    None,
+                                    "\"allow\"",
+                                    at,
+                                )?;
+                            }
+                        }
+                    }
+                }
+                state.human_access_v2 = true;
+            }
+        } else if !state.human_access_v2 {
+            state.human_access_v2 = true;
         }
         Ok(())
     }

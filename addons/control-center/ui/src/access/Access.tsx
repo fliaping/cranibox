@@ -46,7 +46,7 @@ const levels = ['messages', 'ask', 'auto', 'trusted'] as const;
 /** Capabilities a reviewer cannot judge: an interactive stream, or ones that always ask. */
 /** Sharing models and accounts is its own decision: a level neither turns it on nor off. */
 const shared: Capability[] = ['llm', 'vault'];
-const personOnly: Capability[] = ['terminals', 'desktop', 'computer', 'update', 'llm', 'vault'];
+const personOnly: Capability[] = ['computer', 'update', 'llm', 'vault'];
 function levelModes(level: typeof levels[number], own: boolean): Modes {
   return Object.fromEntries(capabilities.map(cap => [cap, cap === 'messages' ? 'allow' : level === 'messages' || ownerOnly.includes(cap) && !own ? 'off'
     : level === 'ask' || level === 'auto' && personOnly.includes(cap) ? 'ask' : 'allow'])) as Modes;
@@ -57,8 +57,8 @@ function levelOf(modes: Modes, own: boolean): Level {
 function levelText(level: Level, t: (zh: string, en: string) => string): [string, string] {
   return level === 'messages' ? [t('仅消息', 'Messages only'), t('只能给这台设备发消息和任务。', 'It can only send this device messages and tasks.')]
     : level === 'ask' ? [t('每次询问', 'Ask every time'), t('每个请求都由你在这台设备上批准。', 'You approve every request on this device.')]
-    : level === 'auto' ? [t('自动审核（推荐）', 'Automatic review (recommended)'), t('命令、文件、浏览器等操作由自动审核判断：没有风险的直接放行，有风险的才询问你。打开交互终端或屏幕无法被审核，仍会询问。', 'Commands, files, browser and similar operations are reviewed automatically: harmless ones run, risky ones ask you. Opening an interactive terminal or the screen cannot be reviewed, so it still asks.')]
-    : level === 'trusted' ? [t('完全信任', 'Full trust'), t('终端和屏幕也不再询问。危险命令和更新仍会逐次确认。', 'Terminal and screen no longer ask either. Dangerous commands and updates still confirm each time.')]
+    : level === 'auto' ? [t('人直连 · Agent 审批（推荐）', 'Direct for you · Agent asks (recommended)'), t('已配对设备的远程桌面、终端、浏览器与常规操作直接可用（无需重复回宿主机确认）；Agent 操控屏幕（Computer Use）、危险命令和远程更新仍需审批，且可在任意己方设备上批准。', 'Remote desktop, terminal, browser and routine commands work directly once paired. Agent screen control (Computer Use), dangerous commands and updates still require approval from any of your devices.')]
+    : level === 'trusted' ? [t('完全信任', 'Full trust'), t('包括 Computer Use 在内也不再询问。危险命令和更新仍会逐次确认。', 'Computer Use no longer asks either. Dangerous commands and updates still confirm each time.')]
     : [t('自定义', 'Custom'), t('已逐项设置。', 'Set item by item.')];
 }
 /** What one device may do here, as a single level. `compact` is the one-line form for lists. */

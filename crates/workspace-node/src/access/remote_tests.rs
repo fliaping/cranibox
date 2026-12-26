@@ -420,3 +420,66 @@ fn a_local_decision_needs_no_code() {
         )
         .unwrap();
 }
+
+#[test]
+fn owner_device_can_approve_remotely_without_recovery_code() {
+    let (root, store) = fixture();
+    let models = root.path().join("models");
+    std::fs::create_dir_all(&models).unwrap();
+    let path = models.join("roster.json");
+    let owner = OwnerKey::load_or_create(&models.join("owner.key")).unwrap();
+    RosterStore::pin(&path, &owner.public()).unwrap();
+    let roster = RosterStore::load(path).unwrap();
+    let own = Config::read(&store.peers).unwrap().node_id;
+    // No recovery cert at all: owner_device signing must still work between roster members.
+    roster
+        .issue(
+            &owner,
+            vec![member(&own, 1), member(APPROVER, 2), member(NODE, 3)],
+        )
+        .unwrap();
+    assert!(store.recovery_verifier().is_none());
+
+    let at = now();
+    let pending = waiting(&store, Capability::Computer, at);
+
+    // Wrong signing key is refused.
+    let wrong_key = SigningKey::from_bytes(&[99; 32]);
+    let forged = sign(
+        &wrong_key,
+        APPROVER,
+        &own,
+        &pending,
+        ApprovalDecision::Approve,
+        Some(DurationScope::Session),
+        "owner_device",
+        at,
+    )
+    .unwrap();
+    assert_eq!(
+        store.decide_remote_at(APPROVER, &forged, at).unwrap_err().code(),
+        "wrong_code"
+    );
+
+    // Approver's own roster-pinned Ed25519 key succeeds without recovery code.
+    let approver_key = SigningKey::from_bytes(&[2; 32]);
+    let valid = sign(
+        &approver_key,
+        APPROVER,
+        &own,
+        &pending,
+        ApprovalDecision::Approve,
+        Some(DurationScope::Session),
+        "owner_device",
+        at,
+    )
+    .unwrap();
+    let decided = store.decide_remote_at(APPROVER, &valid, at).unwrap();
+    assert_eq!(decided.state, RequestState::Approved);
+
+    // Replay is still blocked.
+    assert_eq!(
+        store.decide_remote_at(APPROVER, &valid, at + 1).unwrap_err().code(),
+        "replayed"
+    );
+}

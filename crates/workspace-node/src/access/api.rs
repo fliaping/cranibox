@@ -230,12 +230,15 @@ fn approver_view(store: &Store) -> Value {
         .roster()
         .and_then(|r| r.current())
         .and_then(|r| r.owner_cert);
+    let owner_device = !store.owner_devices().is_empty();
     json!({
-        // Remote approval needs the identity's recovery code or passphrase.
+        // Verified owner devices in the signed roster can approve directly in one click;
+        // recovery code / passphrase signing remains supported as an optional method.
+        "direct_approve": owner_device,
         "recovery": store.recovery_verifier().is_some(),
         "recovery_kind": cert.map(|c| if c.recovery_salt.is_some() { "passphrase" } else { "code" }),
         "remote_enabled": store.remote_enabled(),
-        "owner_device": !store.owner_devices().is_empty(),
+        "owner_device": owner_device,
         "attempts": remote::ATTEMPTS,
     })
 }
@@ -316,10 +319,12 @@ pub(super) async fn remote_decide(
     store: &Store,
     body: Value,
 ) -> Result<Value, AppError> {
-    #[derive(Deserialize)]
+    #[derive(Deserialize, Default)]
     #[serde(deny_unknown_fields)]
     struct Auth {
-        /// The recovery code or passphrase, typed just now. Used here only, never sent.
+        /// Optional recovery code or passphrase. When omitted or empty, signs directly
+        /// with this verified owner device's Ed25519 identity key.
+        #[serde(default)]
         code: String,
     }
     #[derive(Deserialize)]
@@ -331,6 +336,7 @@ pub(super) async fn remote_decide(
         decision: ApprovalDecision,
         #[serde(default)]
         scope: Option<DurationScope>,
+        #[serde(default)]
         auth: Auth,
     }
     let input: Decide = serde_json::from_value(body).map_err(invalid)?;
@@ -345,23 +351,29 @@ pub(super) async fn remote_decide(
     if input.decision == ApprovalDecision::Approve && input.scope.is_none() {
         return Err(invalid("approval scope required"));
     }
-    // 1. Only an identity with a recovery key can approve remotely.
-    let Some(cert) = store.recovery_verifier().and(
-        store
-            .roster()
-            .and_then(|r| r.current())
-            .and_then(|r| r.owner_cert),
-    ) else {
-        return Err(error(
-            409,
-            "no_recovery",
-            "create a recovery code first, under Identity",
-        ));
-    };
-    let auth = if cert.recovery_salt.is_some() {
-        "recovery_passphrase"
+    // 1. Choose signing method: direct owner-device key by default, or recovery key when code is provided.
+    let use_recovery = !input.auth.code.trim().is_empty();
+    let cert = if use_recovery {
+        let Some(cert) = store.recovery_verifier().and(
+            store
+                .roster()
+                .and_then(|r| r.current())
+                .and_then(|r| r.owner_cert),
+        ) else {
+            return Err(error(
+                409,
+                "no_recovery",
+                "create a recovery code first, under Identity",
+            ));
+        };
+        Some(cert)
     } else {
-        "recovery_code"
+        None
+    };
+    let auth = match &cert {
+        Some(c) if c.recovery_salt.is_some() => "recovery_passphrase",
+        Some(_) => "recovery_code",
+        None => "owner_device",
     };
     // 2. Fetch the request again and check it is exactly what the person saw.
     let fleet = agent_workspace_runtime::client::Fleet::new(peers.to_owned());
@@ -424,16 +436,22 @@ pub(super) async fn remote_decide(
             "this operation can only be allowed once",
         ));
     }
-    // 3. Turn the code into the recovery key in memory, sign, and drop the key. The
-    //    target checks the signature against the recovery public key it holds.
+    // 3. Sign with this verified owner device's Ed25519 key (default one-click), or
+    //    derive the recovery signing key in memory when a recovery code was provided.
     let approver = Config::read(peers).map_err(invalid)?.node_id;
     let target = input.node.clone();
     let decision = (input.decision, input.scope);
     let code = zeroize::Zeroizing::new(input.auth.code);
+    let id_path = agent_workspace_runtime::peers::identity::path_for(peers);
     let assertion = tokio::task::spawn_blocking(move || {
-        let recovery = crate::models::recovery_signing_key(code.trim(), Some(&cert))?;
+        let signing_key = if let Some(cert) = cert {
+            crate::models::recovery_signing_key(code.trim(), Some(&cert))?
+        } else {
+            let identity = agent_workspace_runtime::peers::identity::Identity::load(&id_path)?;
+            ed25519_dalek::SigningKey::from_bytes(&identity.signing_seed())
+        };
         remote::sign(
-            &recovery,
+            &signing_key,
             &approver,
             &target,
             &pending,
