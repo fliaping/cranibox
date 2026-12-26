@@ -3,6 +3,8 @@
 //! window shows the same loopback web interface that the CLI node serves.
 mod approvals;
 mod managed;
+#[cfg(any(windows, test))]
+mod console_handoff;
 
 use cranibox_node::{
     settings,
@@ -507,6 +509,10 @@ fn main() -> anyhow::Result<()> {
             let exit = MenuItem::with_id(app, "quit", "退出并结束本机 Shell / Quit", true, None::<&str>)?;
             let decisions = Submenu::with_id(app, "decisions", "处理审批 / Decide requests", false)?;
             let menu = Menu::with_items(app, &[&status_item, &held_item, &decisions, &open, &pause_screen, &exit])?;
+            #[cfg(windows)]
+            let console_item = MenuItem::with_id(app, "console-handoff", "断开 RDP 并保留桌面… / Return to console…", console_handoff::available(), None::<&str>)?;
+            #[cfg(windows)]
+            menu.insert(&console_item, 5)?;
             // macOS menu bars take a monochrome template that follows light and dark
             // mode; other trays show the colored app icon.
             let tray_icon: &[u8] = if cfg!(target_os = "macos") {
@@ -521,6 +527,8 @@ fn main() -> anyhow::Result<()> {
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show(app),
+                    #[cfg(windows)]
+                    "console-handoff" => console_handoff::confirm(),
                     "held" => approvals::inbox(app),
                     "pause-screen" => {
                         let state = app.state::<Arc<AppState>>().inner().clone();
@@ -717,6 +725,8 @@ fn main() -> anyhow::Result<()> {
                         // Linux tray hosts ignore tooltips; show the count next to the icon.
                         let _ = tray.set_title(cranibox_node_desktop::notify::title(held));
                     }
+                    #[cfg(windows)]
+                    let _ = console_item.set_enabled(console_handoff::available());
                     let _ = status_item.set_text(status);
                     let _ = held_menu.set_text(cranibox_node_desktop::notify::menu_label(held));
                     tokio::select! {
