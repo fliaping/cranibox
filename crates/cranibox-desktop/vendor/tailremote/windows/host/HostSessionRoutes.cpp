@@ -1,5 +1,6 @@
 #include "transfer/DropTargetProbe.h"
 #include "HostInternal.h"
+#include "media/DesktopSync.h"
 #include "I18n.h"
 #include "Service.h"
 #include "WinFs.h"
@@ -137,6 +138,11 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
     srv.Post("/api/offer", [&, isDirect, ownerOf](const Req& r, Res& res){
         if (!test) state.updaterMgr.checkIfStale(resolvedLanguage(), skippedUpdateVersion());
         if (!isDirect && !test && local(r)) return replyError(res, "Open TailRemote from another tailnet device", 403);
+        if (isCurrentProcessSessionDisconnected()) {
+            auto doc = MutJsonDoc::object();
+            doc.root().set("code", "session-disconnected").set("error", "No active Windows desktop session.");
+            return reply(res, doc, 409);
+        }
         if (!test) wakeDisplay();
         auto offerDoc = parseBody(r.body);
         if (!offerDoc) return replyError(res, "Invalid JSON body", 400);

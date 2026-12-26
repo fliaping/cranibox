@@ -551,11 +551,19 @@ static void send_virtual_display_response(tailhttp_conn_t *conn, const char *out
 }
 
 static void apply_virtual_display_request(tr_host_t *host, tailhttp_conn_t *conn,
-                                          int pw, int ph, float scale, int refresh,
+                                          int pw, int ph, float scale, int refresh, bool if_empty,
                                           int err_status, const char *err_msg) {
     char out_name[64] = {0};
     bool created = false;
     pthread_mutex_lock(&host->vdisp_mu);
+    if (if_empty) {
+        tr_display_t displays[TR_MAX_DISPLAYS];
+        if (tr_capture_list_displays(displays, TR_MAX_DISPLAYS) != 0) {
+            pthread_mutex_unlock(&host->vdisp_mu);
+            tailhttp_send_error(conn, 409, "Display configuration changed.", NULL, false);
+            return;
+        }
+    }
     if (tr_capture_ensure_headless(pw, ph, refresh, scale, out_name, sizeof(out_name), &created) != 0) {
         pthread_mutex_unlock(&host->vdisp_mu);
         tailhttp_send_error(conn, err_status, err_msg, NULL, false);
@@ -609,6 +617,7 @@ void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailh
         int w = (int)tr_jv_i64(tr_jv_get(body, "width"), 1920);
         int h = (int)tr_jv_i64(tr_jv_get(body, "height"), 1080);
         bool hidpi = tr_jv_bool(tr_jv_get(body, "hiDPI"), false);
+        bool if_empty = tr_jv_bool(tr_jv_get(body, "ifEmpty"), false);
         int refresh = virtual_refresh_rate(body);
         tr_json_free(body);
 
@@ -620,7 +629,7 @@ void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailh
         float scale = 1.0f;
         compute_virtual_pixels(w, h, hidpi, &pw, &ph, &scale);
 
-        apply_virtual_display_request(host, conn, pw, ph, scale, refresh,
+        apply_virtual_display_request(host, conn, pw, ph, scale, refresh, if_empty,
                                       500, "Could not create headless virtual display.");
         return;
     }
@@ -689,7 +698,7 @@ void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailh
             float scale = 1.0f;
             compute_virtual_pixels(w, h, hidpi, &pw, &ph, &scale);
 
-            apply_virtual_display_request(host, conn, pw, ph, scale, refresh,
+            apply_virtual_display_request(host, conn, pw, ph, scale, refresh, false,
                                           422, "Could not apply display mode.");
             return;
         }

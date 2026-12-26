@@ -67,6 +67,10 @@ const EN_DICT = {
   "conn.sameDevice": "This is your own desktop. Choose another desktop from the TailRemote menu.",
   "conn.displayGone": "This display is no longer connected.",
   "conn.needScreenPerm": "Screen Recording is not enabled on the host. On that Mac, open Cranibox → Settings → Capabilities → Remote desktop, grant Screen Recording, restart Cranibox, then click Reconnect.",
+  "conn.creatingDisplay": "Creating a virtual display…",
+  "conn.driverMissing": "Install Virtual Display Driver (MttVDD) on the Windows host, then reconnect.",
+  "conn.driverDisabled": "Enable Virtual Display Driver in Windows Device Manager, then reconnect.",
+  "conn.waylandRequired": "No output available. This Wayland session does not support virtual displays.",
   "conn.noDisplay": "No display connected on this device.",
   "conn.activeOtherTab": "This display is active in another tab.",
   "conn.noWebRTC": "This browser cannot show the remote desktop. Try another browser.",
@@ -79,6 +83,8 @@ const EN_DICT = {
   "unlock.limited": "Too many attempts. Try again in a minute.",
   "unlock.failed": "Could not unlock. Try again.",
   "unlock.unavailable": "Unlock this desktop on the host.",
+  "conn.sessionDisconnected": "Windows has no active desktop. Sign in at the VM console or reconnect the RDP session.",
+  "conn.windowsLocked": "Windows is locked. Unlock it to resume sharing.",
   "conn.sessionLocked": "The host is locked. Unlock it on the host, then reconnect.",
   "conn.reverseControl": "{name} is controlling this device. Switching will disconnect its remote desktop sessions with this device.",
   "conn.kept": "Existing connection kept.",
@@ -449,9 +455,8 @@ export function localizeError(raw, code, status) {
     return t('unlock.' + (key === 'password' ? 'password' : ['incorrect', 'limited', 'unavailable'].includes(key) ? key : 'failed'));
   }
   if (code === 'no-physical-monitor') return t('mode.noPhysicalMonitor');
-  if (code === 'vdd-not-installed') {
-    return "Virtual display isn't installed yet. Add it in TailRemote on Windows.";
-  }
+  if (code === 'vdd-not-installed') return t('conn.driverMissing');
+  if (code === 'vdd-disabled') return t('conn.driverDisabled');
   if (code === 'reverse-control') {
     return 'Another device is already controlling this host.';
   }

@@ -22,6 +22,34 @@ unsafe extern "C" {
     fn tailrtc_is_active_local_port(port: u16) -> c_int;
 }
 
+/// Let Tokio serve the node while the macOS CLI handles display changes.
+#[cfg(target_os = "macos")]
+pub async fn with_display_events(
+    service: impl Future<Output = Result<()>> + Send + 'static,
+) -> Result<()> {
+    #[cfg(has_tailremote_native)]
+    {
+        unsafe extern "C" {
+            fn tr_embedded_prepare_events() -> bool;
+            fn tr_embedded_next_event();
+        }
+        // The native guard also excludes callers already running a GUI loop.
+        if matches!(
+            tokio::runtime::Handle::current().runtime_flavor(),
+            tokio::runtime::RuntimeFlavor::MultiThread
+        ) && unsafe { tr_embedded_prepare_events() }
+        {
+            let task = tokio::spawn(service);
+            while !task.is_finished() {
+                // No await here: AppKit must stay on the original main thread.
+                unsafe { tr_embedded_next_event() };
+            }
+            return task.await?;
+        }
+    }
+    service.await
+}
+
 pub fn compiled_in() -> bool {
     cfg!(has_tailremote_native)
 }
@@ -135,9 +163,7 @@ mod tests {
         stream
             .set_read_timeout(Some(Duration::from_secs(3)))
             .unwrap();
-        let req = format!(
-            "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
-        );
+        let req = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
         stream.write_all(req.as_bytes()).unwrap();
         let mut resp = String::new();
         stream.read_to_string(&mut resp).unwrap();
@@ -146,10 +172,8 @@ mod tests {
 
     #[test]
     fn embedded_host_never_flags_loopback_proxy_as_same_device_and_serves_i18n() {
-        let dir = std::env::temp_dir().join(format!(
-            "cranibox-tailremote-test-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("cranibox-tailremote-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let host = EmbeddedHost::start(0, &dir).expect("start embedded TailRemote host");
         let addr = host.addr();

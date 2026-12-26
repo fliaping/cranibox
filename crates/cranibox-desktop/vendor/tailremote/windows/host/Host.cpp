@@ -84,6 +84,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     }
     HostState state(options ? options->transferDirectory : std::wstring{});
     state.test = test;
+    state.embedded = test && options && options->embedded;
     state.physicalModes = !test || testOutput;
     state.port = options ? options->port : (test ? 17582 : 17581);
     state.localHost = "127.0.0.1:" + std::to_string(state.port);

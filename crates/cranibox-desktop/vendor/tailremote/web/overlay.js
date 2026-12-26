@@ -130,6 +130,9 @@ export function shouldProbeHostCaptureCause(aiDiag) {
 }
 
 export function resolveHostCaptureCause(status) {
+  if (status?.sessionDisconnected) {
+    return { code: 'session-disconnected', message: t('conn.sessionDisconnected'), rawError: '' };
+  }
   if (status?.lastSessionErrorCode === 'session-locked') {
     return {
       code: 'session-locked',

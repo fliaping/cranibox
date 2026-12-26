@@ -137,6 +137,19 @@ inline bool syncThreadInputDesktop() {
     return syncThreadInputDesktopDetailed().changed;
 }
 
+// A disconnected RDP session can still enumerate the placeholder monitor
+// WinDisc. Its GDI DC is invalid even if the user has not signed out.
+inline bool isCurrentProcessSessionDisconnected() {
+    LPWSTR buffer = nullptr;
+    DWORD bytes = 0;
+    if (!WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION,
+            WTSConnectState, &buffer, &bytes) || !buffer) return false;
+    const bool disconnected = bytes >= sizeof(WTS_CONNECTSTATE_CLASS) &&
+        *reinterpret_cast<const WTS_CONNECTSTATE_CLASS*>(buffer) == WTSDisconnected;
+    WTSFreeMemory(buffer);
+    return disconnected;
+}
+
 // Returns true only when Windows explicitly reports the host process's session is locked.
 inline bool isCurrentProcessSessionLocked() {
     WTSINFOEXW* info = nullptr;

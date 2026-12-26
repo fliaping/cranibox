@@ -1,5 +1,5 @@
 import { api, resolveUrl } from './api.js';
-import { displayModeControls, getDisplayModeVersion, resolveOfferMaxSize, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
+import { createVirtualDisplay, virtualDisplayBlocker, displayModeControls, getDisplayModeVersion, resolveOfferMaxSize, windowsDisplayModes } from './display-mode.js';
 import { localizeError, onLanguageChange, t } from './i18n.js';
 import { el, formatNetworkPath, renderStreamPanel, segmentedField } from './panel-stream.js';
 
@@ -247,7 +247,7 @@ export function installPanels({
                 if (fallback) await selectDisplay(fallback, true);
                 else {
                   history.replaceState(null, '', resolveUrl('/'));
-                  await load();
+                  await load({ autoCreate: false });
                 }
               }
             } catch (error) {
@@ -277,28 +277,24 @@ export function installPanels({
         add.disabled = creatingVirtualDisplay;
         add.onclick = async () => {
           if (creatingVirtualDisplay) return;
+          const blocker = virtualDisplayBlocker(hostData);
+          if (blocker) { showDisplayError(t(blocker)); return; }
           clearDisplayError();
           creatingVirtualDisplay = true;
           add.disabled = true;
           const creationGeneration = beginSelection();
           closePanel();
-          const driverHintTimer =
-            hostData.platform === 'windows' && showToast
-              ? setTimeout(() => {
-                  if (isSelectionCurrent(creationGeneration)) showToast(t('panel.addingVirtualDriver'), 8000);
-                }, 1000)
-              : null;
           try {
-            const created = await api('/api/displays', 'POST', viewerMatchTarget(hostData.platform, { virtual: true }));
+            const created = await createVirtualDisplay(hostData);
             if (!isSelectionCurrent(creationGeneration)) return;
-            await selectDisplay(created, true, creationGeneration);
+            setHost({ ...hostData, displays: [...hostData.displays, created] });
+            await selectDisplay(created, true, creationGeneration, false);
           } catch (error) {
             if (!isSelectionCurrent(creationGeneration)) return;
             if (showToast) showToast(error.message, 5000);
             else showDisplayError(error.message);
           } finally {
             creatingVirtualDisplay = false;
-            if (driverHintTimer) clearTimeout(driverHintTimer);
             const activeAdd = content.querySelector('.addVirtualRow');
             if (activeAdd) activeAdd.disabled = false;
           }
@@ -312,7 +308,7 @@ export function installPanels({
     renderDisplayList(hostSnapshot);
 
     const showModes =
-      hostSnapshot.displayModes !== false &&
+      (getDisplay()?.isVirtual ? hostSnapshot.virtualDisplayModes ?? hostSnapshot.displayModes : hostSnapshot.displayModes) !== false &&
       (hostSnapshot.platform !== 'linux' || Boolean(getDisplay()?.isVirtual));
     let modeHost = null;
     const geometryChanged = (a, b) =>

@@ -254,6 +254,7 @@ std::vector<Display> displays(std::string* err) {
             Display item{};
             item.monitor = mon;
             item.name = mi.szDevice;
+            if (_wcsicmp(mi.szDevice, L"WinDisc") == 0) return TRUE;
             item.bounds = mi.rcMonitor;
             item.primary = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0;
             UINT dpiX = 96, dpiY = 96;

@@ -92,14 +92,41 @@ export function normalizeWindowsVirtualTarget({ width, height, hiDPI }) {
 }
 
 export function viewerMatchTarget(platform, { hiDPI, virtual = false } = {}) {
-  const { width, height } = viewerScreenSize();
+  let { width, height } = viewerScreenSize();
+  // A detached CraniBox viewer may occupy only part of a Retina screen.
+  if (virtual && typeof window !== 'undefined' && window.innerWidth > 0 && window.innerHeight > 0) {
+    width = Math.round(window.innerWidth);
+    height = Math.round(window.innerHeight);
+  }
   const dpr = Math.max(1, (typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1);
   if (platform === 'windows') {
     const target = { width: Math.round(width * dpr), height: Math.round(height * dpr), hiDPI: false };
     return virtual ? normalizeWindowsVirtualTarget(target) : target;
   }
   const target = { width, height, hiDPI: hiDPI ?? dpr >= 1.5 };
-  return virtual ? normalizeMacVirtualTarget(target) : target;
+  if (!virtual) return target;
+  const factor = Math.min(1, (target.hiDPI ? 4096 : 8192) / Math.max(width, height));
+  return normalizeMacVirtualTarget({ ...target, width: Math.round(width * factor), height: Math.round(height * factor) });
+}
+
+export function virtualDisplayBlocker(host) {
+  if (host.virtualDisplays === false) return host.platform === 'linux' ? 'conn.waylandRequired' : 'conn.noDisplay';
+  if (host.platform === 'windows') {
+    if (host.virtualDisplayDriverDisabled) return 'conn.driverDisabled';
+    if (host.virtualDisplayDriverInstalled === false) return 'conn.driverMissing';
+  }
+  return null;
+}
+
+// Only one creation per viewer. The host rechecks ifEmpty under its display
+// mutation lock so a concurrent viewer cannot replace the first one's mode.
+let pendingVirtual;
+export function createVirtualDisplay(host, ifEmpty = false) {
+  if (pendingVirtual) return pendingVirtual;
+  const target = viewerMatchTarget(host.platform, { virtual: true });
+  pendingVirtual = api('/api/displays', 'POST', { ...target, ifEmpty })
+    .finally(() => { pendingVirtual = null; });
+  return pendingVirtual;
 }
 
 export function resolveOfferMaxSize(touchViewer, display = null, dataSaver = false) {

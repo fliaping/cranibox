@@ -49,6 +49,7 @@ void* tr_embedded_start(uint16_t port, const char* web_dir, char* err_buf, size_
 
     h->worker = std::thread([h, port, webWide = std::move(webWide)]() {
         tv::HostTestOptions opts;
+        opts.embedded = true;
         opts.port = static_cast<int>(port);
         opts.webDirOverride = webWide;
         opts.listening = [h](int bound) {

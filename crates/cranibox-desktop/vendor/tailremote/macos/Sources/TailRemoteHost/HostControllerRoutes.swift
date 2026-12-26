@@ -68,6 +68,7 @@ extension HostController {
             "launchAtLogin": system.launchAtLogin,
             "connections": media.sessionCount, "sessions": sessions,
             "displays": displays.list(),
+            "virtualDisplays": true,
             "codecs": media.supportedCodecs, "localSettings": req.local,
             "update": AppUpdater.shared.remoteStatusPayload(),
             "direct": directStatusPayload(includeToken: req.local),
@@ -379,6 +380,9 @@ extension HostController {
         }
         _ = try PlatformDisplays.validatedVirtualLogicalSize(width: width, height: height, hiDPI: hiDPI)
         try await runDisplayMutation {
+            if JSONObject.bool(v, "ifEmpty") == true && !displays.list().isEmpty {
+                throw PlatformError("A display is already available.", status: 409)
+            }
             try await displays.setVirtual(width: width, height: height, hiDPI: hiDPI, refreshRate: refreshRate)
         }
         displayError = nil

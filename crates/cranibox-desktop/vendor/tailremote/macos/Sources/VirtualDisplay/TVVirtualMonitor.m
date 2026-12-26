@@ -1,4 +1,29 @@
 #import "TVVirtualMonitor.h"
+#import <AppKit/AppKit.h>
+
+// The CLI runs separately from Tauri. CFRunLoop alone does not dequeue the
+// WindowServer events that refresh CoreGraphics display modes.
+bool tr_embedded_prepare_events(void) {
+    if (![NSThread isMainThread] || NSApp) return false;
+    CFDictionaryRef session = CGSessionCopyCurrentDictionary();
+    if (!session) return false;
+    CFRelease(session);
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+        [NSApp finishLaunching];
+    }
+    return true;
+}
+
+void tr_embedded_next_event(void) {
+    @autoreleasepool {
+        NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
+            untilDate:[NSDate dateWithTimeIntervalSinceNow:0.25]
+            inMode:NSDefaultRunLoopMode dequeue:YES];
+        if (event) [NSApp sendEvent:event];
+    }
+}
 
 // CoreGraphics exports these Objective-C classes without public SDK headers.
 // Keep the private interface local to the virtual-monitor feature.
@@ -34,7 +59,8 @@
         descriptor.name = name;
         descriptor.vendorID = 0x5456;
         descriptor.productID = 1;
-        descriptor.serialNum = 1;
+        // Keep a stable identity distinct from standalone TailRemote.
+        descriptor.serialNum = 0x4342;
         descriptor.maxPixelsWide = 8192;
         descriptor.maxPixelsHigh = 8192;
         descriptor.sizeInMillimeters = CGSizeMake(520, 325);

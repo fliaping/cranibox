@@ -3,5 +3,12 @@ fn main() {
         println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
     }
     #[cfg(feature = "desktop")]
-    tauri_build::build();
+    {
+        // The managed node runs without a GUI event loop. Set DPI awareness at
+        // process creation so monitor bounds, GDI capture and input agree.
+        let windows = tauri_build::WindowsAttributes::new()
+            .app_manifest(include_str!("windows/cranibox.manifest"));
+        tauri_build::try_build(tauri_build::Attributes::new().windows_attributes(windows))
+            .expect("build desktop resources");
+    }
 }

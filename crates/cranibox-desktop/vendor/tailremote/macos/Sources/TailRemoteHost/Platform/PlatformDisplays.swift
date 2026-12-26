@@ -96,7 +96,7 @@ final class PlatformDisplays {
 
     init(settingsURL: URL? = nil) {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        file = settingsURL ?? support.appending(path: "TailRemote/settings.json")
+        file = settingsURL ?? support.appending(path: "cranibox/tailremote-displays.json")
     }
 
     @inline(never)
@@ -211,7 +211,7 @@ final class PlatformDisplays {
             if let m = CGDisplayCopyDisplayMode(pid) { savedModes[pid] = m }
         }
         let origin = monitor.map { CGDisplayBounds($0.displayID).origin } ?? CGPoint(x: rightEdge, y: 0)
-        guard let display = monitor ?? TVVirtualMonitor(name: "TailRemote Display") else {
+        guard let display = monitor ?? TVVirtualMonitor(name: "CraniBox Display") else {
             throw PlatformError("macOS could not activate the requested virtual display mode.")
         }
         let appliedRefreshRate = try Self.configureVirtualMonitor(

@@ -31,6 +31,7 @@ struct AuthFailures {
 struct HostState {
     bool test = false;
     bool physicalModes = false;
+    bool embedded = false;
     int port = 0;
     std::string localHost;
     std::string localKey;

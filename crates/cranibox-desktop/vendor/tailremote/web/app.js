@@ -1,6 +1,6 @@
 import { api, BASE_PATH, readStorage, resolveUrl, writeStorage } from './api.js';
 import { setAudioOffer } from './codec.js';
-import { resolveOfferMaxSize, sameOfferMaxSize, viewerMatchTarget } from './display-mode.js';
+import { createVirtualDisplay, virtualDisplayBlocker, resolveOfferMaxSize, sameOfferMaxSize, viewerMatchTarget } from './display-mode.js';
 import { installDisplaySwitcher } from './display-switcher.js';
 import { initLanguage, onLanguageChange, t } from './i18n.js';
 import { createZoom, createDesktopView } from './zoom.js';
@@ -92,7 +92,11 @@ async function startViewer() {
     input?.releaseAll?.();
   };
   const getCurrent = () => session?.current;
-  const beginSelection = () => ++selectionGeneration;
+  let retryDesktop;
+  const beginSelection = () => {
+    clearTimeout(retryDesktop);
+    return ++selectionGeneration;
+  };
   const getSelectionGeneration = () => selectionGeneration;
   const isSelectionCurrent = (generation) => generation === selectionGeneration;
 
@@ -302,7 +306,19 @@ async function startViewer() {
   }
   refreshPin();
 
-  async function load() {
+  function waitForWindowsDesktop(status, generation) {
+    if (status.platform !== 'windows') return false;
+    const disconnected = status.sessionDisconnected ||
+      (status.displays?.length === 1 && status.displays[0].id === 'WinDisc');
+    if (!disconnected && !status.sessionLocked) return false;
+    overlay.showConnection(t(disconnected ? 'conn.sessionDisconnected' : 'conn.windowsLocked'), true);
+    retryDesktop = setTimeout(() => {
+      if (isSelectionCurrent(generation)) load();
+    }, 4000);
+    return true;
+  }
+
+  async function load({ autoCreate = true } = {}) {
     const generation = beginSelection();
     panels?.closePanel();
     session.stopSession();
@@ -320,6 +336,7 @@ async function startViewer() {
       }
       overlay.receiveHostUpdate(host.update);
       if (overlay.hostUpdating) return;
+      if (waitForWindowsDesktop(host, generation)) return;
       if (host.sessionLocked) { overlay.showLocked(); return; }
       if (host.sameDevice) {
         overlay.showConnection(t('conn.sameDevice'), true);
@@ -341,8 +358,13 @@ async function startViewer() {
       if (!host.screenRecording && host.platform === 'macos')
         throw new Error(t('conn.needScreenPerm'));
       if (!next) {
-        overlay.showConnection(t('conn.noDisplay'), true);
-        $('addVirtualButton').hidden = host.virtualDisplays === false;
+        const blocker = virtualDisplayBlocker(host);
+        if (!blocker && autoCreate) {
+          await addVirtual(generation, true);
+          return;
+        }
+        overlay.showConnection(t(blocker || 'conn.noDisplay'), true);
+        $('addVirtualButton').hidden = Boolean(blocker);
         return;
       }
       if (fellBackFromRoute) {
@@ -363,7 +385,8 @@ async function startViewer() {
 
   async function selectDisplay(next, push, generation = beginSelection(), matchViewer = true) {
     if (!isSelectionCurrent(generation)) return;
-    if (next.isVirtual && matchViewer && !phoneViewer) {
+    if (next.isVirtual && matchViewer && !phoneViewer && !host.connections &&
+        (host.virtualDisplayModes ?? host.displayModes) !== false) {
       const isWin = host.platform === 'windows';
       const target = viewerMatchTarget(host.platform, { virtual: true });
       const curW = isWin ? (next.pixelWidth || next.width) : next.width;
@@ -469,6 +492,10 @@ async function startViewer() {
         const status = await api('/api/status');
         if (getCurrent() !== activeSession || !isSelectionCurrent(gen)) return;
         host = status;
+        if (status.platform === 'windows' && (status.sessionDisconnected || status.sessionLocked)) {
+          await load();
+          return;
+        }
         const next = display ? status.displays.find((d) => d.id === display.id) : null;
         if (next) {
           await selectDisplay(next, false, beginSelection(), false);
@@ -478,15 +505,9 @@ async function startViewer() {
             history.replaceState(null, '', resolveUrl('/display/' + encodeURIComponent(fallback.id)));
             await selectDisplay(fallback, false, beginSelection(), false);
           } else {
-            panels?.closePanel();
-            session.stopSession();
-            display = null;
-            syncCursorBaked();
-            displaySwitcher?.refresh();
-            prefs = null;
-            session.setSuppressAutoReconnect(true);
-            overlay.showConnection(t('conn.noDisplay'), true);
-            $('addVirtualButton').hidden = status.virtualDisplays === false;
+            // Recover from unplugging the last physical monitor. Respect
+            // explicit removal of the last virtual monitor.
+            await load({ autoCreate: !display?.isVirtual });
           }
         }
       } catch (err) {
@@ -555,22 +576,42 @@ async function startViewer() {
     refreshBadges();
     session.connect();
   };
-  $('addVirtualButton').onclick = async () => {
+  $('addVirtualButton').onclick = () => addVirtual(beginSelection(), false);
+  async function addVirtual(generation, automatic) {
     const button = $('addVirtualButton');
     button.disabled = true;
-    const generation = beginSelection();
+    overlay.showConnection(t('conn.creatingDisplay'));
     try {
-      const created = await api('/api/displays', 'POST', viewerMatchTarget(host?.platform, { virtual: true }));
-      await selectDisplay(created, true, generation);
+      const created = await createVirtualDisplay(host, true);
+      if (!isSelectionCurrent(generation)) return;
+      host.displays = [created];
+      await selectDisplay(created, !automatic, generation, false);
     } catch (error) {
       if (!isSelectionCurrent(generation)) return;
-      if (error.code === 'vdd-not-installed') overlay.showConnection(error.message, true);
+      if (error.status === 409) {
+        // A second viewer may still be waiting for WindowServer to publish.
+        for (let attempt = 0; attempt < 6; attempt++) {
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          if (!isSelectionCurrent(generation)) return;
+          const latest = await api('/api/status').catch(() => null);
+          if (!isSelectionCurrent(generation)) return;
+          if (!latest) break;
+          if (waitForWindowsDesktop(latest, generation)) return;
+          const existing = latest.displays.find((d) => d.primary) || latest.displays[0];
+          if (existing) {
+            host = latest;
+            await selectDisplay(existing, false, generation, false);
+            return;
+          }
+        }
+      }
+      if (error.status === 412) overlay.showConnection(error.message, true);
       else overlay.showConnection(t('conn.failed'), true, { context: 'Add virtual display', error: error.detail || error.message || String(error) });
-      button.hidden = false;
+      button.hidden = error.status === 412;
     } finally {
       button.disabled = false;
     }
-  };
+  }
   toolbar.onpointerenter = () => clearTimeout(hideTimer);
   toolbar.onpointerleave = () => scheduleHide();
   toolbar.addEventListener('keydown', (e) => {

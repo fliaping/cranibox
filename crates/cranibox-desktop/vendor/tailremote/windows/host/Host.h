@@ -5,6 +5,7 @@
 namespace tv {
 // Explicit fixture options are honored only by serve(test=true).
 struct HostTestOptions {
+    bool embedded = false;
     int port = 0;
     std::wstring webDirOverride;
     std::wstring transferDirectory;

@@ -222,6 +222,8 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         const bool hasService = serviceInstalled();
         const auto childExit = hasService ? lastServiceChildExit() : ServiceChildExit{};
         const bool sessionLocked = isCurrentProcessSessionLocked();
+        const bool disconnected = isCurrentProcessSessionDisconnected();
+        if (disconnected) outputs.clear();
         const auto localLans = wol::activeLanInterfaces();
         const auto cachedPeers =
             (!isDirect && !localLans.empty()) ? wol::loadCachedPeers() : decltype(wol::loadCachedPeers()){};
@@ -283,7 +285,9 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
                .set("platform", "windows")
                .set("deviceType", deviceType())
                .set("url", netAuthority.empty() ? std::string() : "https://" + netAuthority)
-               .set("screenRecording", !outputs.empty())
+               .set("sessionDisconnected", disconnected)
+               .set("sessionLocked", sessionLocked)
+               .set("screenRecording", !outputs.empty() && !sessionLocked)
                .set("accessibility", true);
         auto codecs = payload.addArr("codecs");
         if (rtc.hevcSupported()) codecs.push("H265");
@@ -293,7 +297,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         auto screens = payload.addArr("displays");
         for (auto& d : outputs) {
             auto row = screens.pushObj();
-            if (physicalModes) { modes::writeRow(row, d); continue; }
+            if (physicalModes || (state.embedded && vdd::isVirtualOutput(d.name))) { modes::writeRow(row, d); continue; }
             int w = d.bounds.right - d.bounds.left, h = d.bounds.bottom - d.bounds.top;
             row.set("id", d.id).set("name", d.id)
                .set("width", MulDiv(w, 96, d.dpi)).set("height", MulDiv(h, 96, d.dpi))
@@ -306,7 +310,8 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
                .set("launchAtLogin", loginLaunch)
                .set("remoteUnlock", hasService)
                .set("displayModes", physicalModes)
-               .set("virtualDisplays", physicalModes)
+               .set("virtualDisplays", physicalModes || state.embedded)
+               .set("virtualDisplayModes", physicalModes || state.embedded)
                .set("virtualDisplayDriverInstalled", vddState != vdd::DriverState::NotInstalled)
                .set("virtualDisplayDriverDisabled", vddState == vdd::DriverState::Disabled);
         auto sessArr = payload.addArr("sessions");
@@ -501,7 +506,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         reply(res, doc);
     });
     auto displayModeRoute = [&, ownerOf](const Req& r, Res& res) {
-        if (!physicalModes) return replyError(res, "Physical display modes unavailable", 404);
+        if (!physicalModes && !state.embedded) return replyError(res, "Display modes unavailable", 404);
         const std::string reqId = r.segment;
         auto findDisplay = [&](std::vector<Display>& list) {
             if (reqId == "virtual")
@@ -514,6 +519,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
             if (d == list.end()) return replyError(res, "Display unavailable", 404);
             auto doc = MutJsonDoc::array();
             std::string choiceErr;
+            if (!physicalModes && !vdd::isVirtualOutput(d->name)) return replyError(res, "Physical display modes unavailable", 404);
             if (!modes::writeChoices(doc.root(), *d, &choiceErr)) {
                 return replyError(res, choiceErr.empty() ? "Display is no longer available" : choiceErr, 400);
             }
@@ -529,6 +535,9 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         auto d = findDisplay(list);
         if (d == list.end()) return replyError(res, "Display unavailable", 404);
         const bool isVirt = vdd::isVirtualOutput(d->name);
+        if (!physicalModes && !isVirt) return replyError(res, "Physical display modes unavailable", 404);
+        if (state.embedded && (isCurrentProcessSessionDisconnected() || isCurrentProcessSessionLocked()))
+            return replyError(res, "Windows desktop session unavailable", 409);
         bool ok = false;
         if (body.boolean("restore", false)) {
             ok = isVirt ? true : modes::restore(*d);
@@ -568,7 +577,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         if (d == list.end()) {
             {
                 std::lock_guard lock(mutex);
-                restorePending = true;
+                restorePending = physicalModes;
                 idleSince.reset();
             }
             return replyError(res, "Display disconnected", 404);
@@ -582,7 +591,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         auto responseDoc = MutJsonDoc::object();
         {
             std::lock_guard lock(mutex);
-            restorePending = true;
+            restorePending = physicalModes;
             idleSince.reset();
             for (const auto& [key, active] : sessions) {
                 const auto activeDisplayId = active.session->currentDisplayId();
@@ -615,24 +624,37 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         reply(res, responseDoc);
     };
     srv.Post("/api/displays", [&](const Req& r, Res& res) {
-        if (!physicalModes) return replyError(res, "Virtual displays unavailable", 404);
+        if (!physicalModes && !state.embedded) return replyError(res, "Virtual displays unavailable", 404);
         auto bodyDoc = parseBody(r.body);
         if (!bodyDoc) return replyError(res, "Invalid JSON body", 400);
         auto body = bodyDoc.root();
         if (!body.isObject()) return replyError(res, "Expected a virtual display request", 400);
-        auto dim = [&](const char* field, int fallback, int& outVal) -> bool {
+        auto dim = [&](const char* field, int fallback, int minimum, int& outVal) -> bool {
             auto v = body[field];
             if (v.isNull()) { outVal = fallback; return true; }
-            if (!v.isInt() || v.i64() < 640 || v.i64() > 32768) return false;
+            if (!v.isInt() || v.i64() < minimum || v.i64() > 32768) return false;
             outVal = v.i32();
             return true;
         };
         int reqW = 1920, reqH = 1080;
-        if (!dim("width", 1920, reqW) || !dim("height", 1080, reqH))
+        if (!dim("width", 1920, 640, reqW) || !dim("height", 1080, 480, reqH))
             return replyError(res, "Invalid display dimensions", 400);
         bool hiDPI = body.boolean("hiDPI", false);
         std::unique_lock modeLock(state.displayModeMutex);
-        if (!vdd::isDriverInstalled()) {
+        if (state.embedded) {
+            // Loopback gateway traffic must never authorize driver installation.
+            if (isCurrentProcessSessionDisconnected() || isCurrentProcessSessionLocked())
+                return replyError(res, "Windows desktop session unavailable", 409);
+            if (body.boolean("ifEmpty", false) && !available().empty())
+                return replyError(res, "A display is already available.", 409);
+            const auto driver = vdd::queryDriverState();
+            if (driver == vdd::DriverState::NotInstalled || driver == vdd::DriverState::Disabled) {
+                auto doc = MutJsonDoc::object();
+                doc.root().set("error", "Install or enable Virtual Display Driver (MttVDD) on the Windows host.")
+                          .set("code", driver == vdd::DriverState::Disabled ? "vdd-disabled" : "vdd-not-installed");
+                return reply(res, doc, 412);
+            }
+        } else if (!vdd::isDriverInstalled()) {
             if (vdd::isProcessElevated()) {
                 int pxW = vdd::policy::virtualPixelSide(reqW, hiDPI, 640);
                 int pxH = vdd::policy::virtualPixelSide(reqH, hiDPI, 480);
@@ -678,7 +700,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         reply(res, outDoc);
     });
     srv.Delete("/api/displays/{id}", [&](const Req& r, Res& res) {
-        if (!physicalModes) return replyError(res, "Virtual displays unavailable", 404);
+        if (!physicalModes && !state.embedded) return replyError(res, "Virtual displays unavailable", 404);
         const std::string reqId = r.segment;
         std::vector<std::shared_ptr<Session>> ended;
         {

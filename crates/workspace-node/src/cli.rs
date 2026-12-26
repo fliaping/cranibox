@@ -71,13 +71,15 @@ pub async fn run_from(args: Vec<String>) -> anyhow::Result<()> {
         _ => None,
     };
     if let Some((listen, allow_hosts, relay)) = service {
-        let result = Box::pin(crate::web::standalone::run(
+        let service = Box::pin(crate::web::standalone::run(
             peer_path,
             listen,
             allow_hosts,
             relay,
-        ))
-        .await;
+        ));
+        #[cfg(target_os = "macos")]
+        let service = cranibox_desktop::tailremote::with_display_events(service);
+        let result = service.await;
         // An activated update asks the launcher to start the new version.
         if crate::update::restart_requested() {
             std::process::exit(crate::update::launcher::RESTART_EXIT_CODE);

@@ -44,13 +44,14 @@ impl Provider {
             let has_hypr = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")
                 .is_some_and(|v| !v.is_empty())
                 || desktop.contains("hyprland");
-            if has_hypr {
+            let has_sway = std::env::var_os("SWAYSOCK").is_some_and(|s| Path::new(&s).exists());
+            if has_hypr || has_sway {
                 return true;
             }
-            // A KDE session needs the compositor and its user bus. A background
+            // A portal session needs the compositor and its user bus. A background
             // service outside that session can still forward the Selkies desktop.
             return cfg!(has_tailremote_portal)
-                && desktop.split(':').any(|name| matches!(name, "kde" | "plasma"))
+                && desktop.split(':').any(|name| matches!(name, "kde" | "plasma" | "gnome"))
                 && std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v == "wayland")
                 && std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some_and(|v| !v.is_empty())
                 && std::env::var_os("XDG_RUNTIME_DIR").is_some_and(|runtime| {
