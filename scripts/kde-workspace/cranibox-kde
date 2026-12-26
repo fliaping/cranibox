@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Run as the Plasma user inside the KDE agent-workspace container.
+set -eu
+umask 077
+export CRANIBOX_NO_MANAGED=1
+base="$HOME/opt/cranibox-tailremote"
+config="$HOME/.config/cranibox-tailremote/settings.json"
+if [[ ${1:-} == open ]]; then
+    url=$("$base/cranibox" --config "$config" ui-url)
+    exec xdg-open "$url"
+fi
+
+# The user service manager starts before KWin and does not inherit its bus.
+# Import only these session variables, never source the process environment.
+plasma_ready() {
+    local entry
+    plasma=$(pgrep -u "$UID" -xo plasmashell) || return 1
+    unset WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_RUNTIME_DIR
+    while IFS= read -r -d '' entry; do
+        case "$entry" in
+            WAYLAND_DISPLAY=*|XDG_RUNTIME_DIR=*|DBUS_SESSION_BUS_ADDRESS=*|XDG_SESSION_TYPE=*|XDG_CURRENT_DESKTOP=*|DISPLAY=*|XDG_CONFIG_DIRS=*|XDG_MENU_PREFIX=*)
+                export "$entry" ;;
+        esac
+    done <"/proc/$plasma/environ" || return 1
+    [[ ${XDG_SESSION_TYPE:-} == wayland && ${XDG_CURRENT_DESKTOP:-} == *KDE* &&
+       -n ${DBUS_SESSION_BUS_ADDRESS:-} && -n ${XDG_RUNTIME_DIR:-} && -n ${WAYLAND_DISPLAY:-} &&
+       -S $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY && -S $XDG_RUNTIME_DIR/pipewire-0 ]] || return 1
+    busctl --user --timeout=3s get-property org.freedesktop.portal.Desktop \
+        /org/freedesktop/portal/desktop org.freedesktop.portal.ScreenCast AvailableSourceTypes >/dev/null
+}
+
+until plasma_ready; do sleep 3; done
+# Some workspace images force Intel i965 even on an AMD render node.
+# Leave the desktop and Selkies untouched. Let libva select the GPU here.
+if [[ ${LIBVA_DRIVER_NAME:-} == i965 && -L /sys/class/drm/renderD128/device/driver &&
+      $(readlink /sys/class/drm/renderD128/device/driver) == */amdgpu ]]; then
+    unset LIBVA_DRIVER_NAME
+fi
+# Serve only the local control panel. Paired clients use the CraniBox transport.
+"$base/cranibox" --config "$config" serve --listen 127.0.0.1:9081 >/dev/null &
+node=$!
+stop_node() {
+    trap - TERM INT HUP
+    kill -TERM "$node" 2>/dev/null || true
+    wait "$node" || true
+    exit 0
+}
+trap stop_node TERM INT HUP
+# Reacquire the bus and sockets after Plasma is replaced.
+while kill -0 "$node" 2>/dev/null; do
+    kill -0 "$plasma" 2>/dev/null || stop_node
+    sleep 3 & wait $!
+done
+wait "$node"

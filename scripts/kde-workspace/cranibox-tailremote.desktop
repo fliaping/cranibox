@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=CraniBox (TailRemote)
+Comment=Connect this KDE desktop to your other devices
+Exec=/config/opt/cranibox-tailremote/cranibox-kde open
+Icon=/config/opt/cranibox-tailremote/favicon.png
+Terminal=false
+Categories=Network;RemoteAccess;

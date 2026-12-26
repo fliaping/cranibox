@@ -1,5 +1,7 @@
 # 跨设备桌面
 
+KDE Plasma 6 的 Wayland 会话可通过 CraniBox 内置的 TailRemote 接入。已有 Selkies 的 agent-workspace 容器可以保留原入口，按[部署与验证步骤](../scripts/kde-workspace/README.md)安装单独的用户服务。首次连接请在 KDE 中选择要共享的屏幕并确认授权。KWin 6.5 至 6.7 可通过 Portal 创建虚拟屏，当前引擎在 KWin 6.8 起才启用虚拟屏分辨率切换。
+
 查看端不再自建查看器，直接显示桌面服务自己的界面：Selkies 目标显示它自己的网页（含其音频、剪贴板、文件传输等功能），VNC 目标显示随节点打包的原版 noVNC 1.7.0（`addons/novnc`）。Web 的“远程桌面”和桌面客户端的设备“桌面”页共用同一个外框组件（`DesktopViewer`），只提供连接状态、全屏、在浏览器打开和断开/重新连接。托管服务生成的密码保存在目标设备的私有文件中，只在主动请求时返回；VNC 密码由 noVNC 自己询问，不写入节点配置。
 
 ### 桌面页面转发

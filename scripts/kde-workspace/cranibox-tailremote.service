@@ -1,0 +1,10 @@
+[Unit]
+Description=CraniBox desktop for KDE Wayland
+
+[Service]
+ExecStart=/config/opt/cranibox-tailremote/cranibox-kde
+Restart=always
+RestartSec=4
+
+[Install]
+WantedBy=default.target

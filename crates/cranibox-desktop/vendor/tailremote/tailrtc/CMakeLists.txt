@@ -126,6 +126,8 @@ if(UNIX AND NOT APPLE AND NOT TAILRTC_ENABLE_SANITIZERS)
     endif()
     target_compile_options(tailrtc PRIVATE
         $<$<CONFIG:Release>:${TAILRTC_RELEASE_OPT_FLAG} -ffunction-sections -fdata-sections -fvisibility=hidden -fno-exceptions -fno-unwind-tables -fno-asynchronous-unwind-tables -fomit-frame-pointer -fno-ident -fmerge-all-constants>
+        # Keep native objects for Rust lld, which cannot read GCC LTO bytecode.
+        $<$<AND:$<CONFIG:Release>,$<C_COMPILER_ID:GNU>>:-ffat-lto-objects>
         $<$<AND:$<CONFIG:Release>,$<C_COMPILER_ID:GNU>>:-flto=auto>
     )
     target_link_options(tailrtc INTERFACE
