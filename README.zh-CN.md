@@ -80,6 +80,7 @@ Codex 用户把 [`plugins/cranibox/skills/cranibox`](plugins/cranibox/skills/cra
 
 ```bash
 cranibox nodes                                   # 终端里显示表格，否则输出 JSON；脚本请加 --json
+cranibox nodes rename <node> "办公电脑"              # 你起的名称，会同步到你的其他设备
 cranibox exec --node <NodeID> -- uname -a
 cranibox push --node <NodeID> ./build.zip /tmp/build.zip   # 分块传输、SHA-256 校验、原子替换
 cranibox pull --node <NodeID> /var/log/system.log ./system.log
@@ -172,7 +173,7 @@ Cranibox 不是聊天 App。它让你已经在用的 Agent 安全地用上你其
 ## 文档
 
 - 设计：[docs/design](docs/design/README.md) 与[实现核对与缺口](docs/design/IMPLEMENTATION-STATUS.md)
-- 网络与身份：[iroh 组网](docs/iroh-network.md)（[English](docs/iroh-network.en.md)）、[节点身份与端到端加密](docs/node-identity-and-e2e.md)（[English](docs/node-identity-and-e2e.en.md)）、[节点直连](docs/direct-node-peers.md)、[其他组网（EasyTier、Tailscale）](docs/device-networks.md)
+- 网络与身份：[iroh 组网](docs/iroh-network.md)（[English](docs/iroh-network.en.md)）、[节点身份与端到端加密](docs/node-identity-and-e2e.md)（[English](docs/node-identity-and-e2e.en.md)）、[设备名称](docs/device-names.md)、[节点直连](docs/direct-node-peers.md)
 - Agent 协作：[Agent 会话](docs/agent-sessions.md)、[后台执行](docs/agent-executions.md)、[跨设备任务](docs/device-tasks.md)、[协作记录](docs/federated-activity.md)
 - 示例：[在另一台系统上跑测试套件](docs/examples/cross-platform-tests.md)
 

@@ -28,11 +28,13 @@ pub enum Command {
         #[command(subcommand)]
         command: crate::peer::Command,
     },
-    /// List devices accessible to this device's Agent.
+    /// List devices accessible to this device's Agent, or rename one.
     Nodes {
         /// Print JSON (the default when stdout is not a terminal).
         #[arg(long)]
         json: bool,
+        #[command(subcommand)]
+        command: Option<NodesCommand>,
     },
     /// Print a shell completion script to stdout.
     Completions {
@@ -133,17 +135,40 @@ pub enum ServeAction {
     /// Stop the background service.
     Stop,
 }
+
+/// `cranibox nodes` subcommands. With no subcommand, the devices are listed.
+#[derive(clap::Subcommand, Debug)]
+pub enum NodesCommand {
+    /// Give a device a display name. The name syncs to your other devices.
+    Rename {
+        /// Node ID, or the device's current name if that name is unique.
+        node: String,
+        /// New name. An empty name clears it so the device's own name is shown again.
+        name: String,
+    },
+}
+
 /// Agent commands over this device's own peers (paired and same-identity devices).
 pub async fn run_peers(peers: std::path::PathBuf, command: Command) -> Result<()> {
     let fleet = client::Fleet::new(peers.clone());
     match command {
-        Command::Nodes { json } => {
-            let value = fleet.nodes().await?;
+        Command::Nodes {
+            json,
+            command: None,
+        } => {
+            let value = crate::app::known::apply_to_list(&peers, fleet.nodes().await?);
             if json || !std::io::IsTerminal::is_terminal(&std::io::stdout()) {
                 client::print(value);
             } else {
                 print!("{}", format_nodes_table(&value));
             }
+        }
+        Command::Nodes {
+            command: Some(NodesCommand::Rename { node, name }),
+            ..
+        } => {
+            let id = crate::app::known::resolve(&peers, &node)?;
+            client::print(crate::app::known::rename(&peers, &id, &name)?.to_json())
         }
         // Needs the settings path, which only the command line entry point has.
         Command::Update { .. } => {

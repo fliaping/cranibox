@@ -149,12 +149,12 @@ mod tests {
     fn nodes_json_flag_is_opt_in() {
         let default = Args::try_parse_from(["cranibox", "nodes"]).unwrap();
         match default.command {
-            Some(agent::Command::Nodes { json }) => assert!(!json),
+            Some(agent::Command::Nodes { json, .. }) => assert!(!json),
             other => panic!("unexpected command: {other:?}"),
         }
         let flagged = Args::try_parse_from(["cranibox", "nodes", "--json"]).unwrap();
         match flagged.command {
-            Some(agent::Command::Nodes { json }) => assert!(json),
+            Some(agent::Command::Nodes { json, .. }) => assert!(json),
             other => panic!("unexpected command: {other:?}"),
         }
     }
@@ -218,5 +218,29 @@ mod tests {
             } => assert_eq!(token_file, PathBuf::from("peer.token")),
             other => panic!("unexpected command: {other:?}"),
         }
+    }
+
+    #[test]
+    fn nodes_rename_is_a_subcommand_of_nodes() {
+        let args =
+            Args::try_parse_from(["cranibox", "nodes", "rename", "Work Mac", "Studio"]).unwrap();
+        match args.command {
+            Some(agent::Command::Nodes {
+                command: Some(agent::NodesCommand::Rename { node, name }),
+                ..
+            }) => {
+                assert_eq!(node, "Work Mac");
+                assert_eq!(name, "Studio");
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+        let list = Args::try_parse_from(["cranibox", "nodes"]).unwrap();
+        assert!(matches!(
+            list.command,
+            Some(agent::Command::Nodes {
+                json: false,
+                command: None
+            })
+        ));
     }
 }
