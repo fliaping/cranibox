@@ -535,11 +535,18 @@ impl AppApi for Service {
         if let Some(roster) = self.models.roster.current() {
             for member in roster.members {
                 let own = member.node_id == local.id;
+                let live = if !own {
+                    match &iroh {
+                        Some(iroh) => iroh.peer_path(&member.node_id).await,
+                        None => None,
+                    }
+                } else {
+                    None
+                };
                 let mut path = self.models.transport.path(&member.node_id).await;
                 if !own
                     && path.as_ref().is_none_or(|p| p.kind == PathKind::Unknown)
-                    && let Some(iroh) = &iroh
-                    && let Some(live) = iroh.peer_path(&member.node_id).await
+                    && let Some(live) = live.clone()
                 {
                     path = Some(live);
                 }
@@ -589,7 +596,8 @@ impl AppApi for Service {
                     llm: true,
                     vault: true,
                 };
-                let online = own || probed || path.is_some();
+                // Online is what answers now; static routes and remembered paths do not mean reachable.
+                let online = own || probed || live.is_some();
                 devices.push(Device {
                     node_id: member.node_id.clone(),
                     name: if own {
@@ -669,17 +677,19 @@ impl AppApi for Service {
                 llm: p.llm,
                 vault: p.vault,
             };
-            let mut path = match &iroh {
+            let live = match &iroh {
                 Some(iroh) => iroh.peer_path(&node).await,
                 None => None,
             };
+            let probed = self.reachable(&node);
+            // Online is what answers now; a remembered measurement only names the path.
+            let online = probed || live.is_some();
+            let mut path = live;
             if path.as_ref().is_none_or(|p| p.kind == PathKind::Unknown)
                 && let Some(measured) = observed_paths.get(&local.id).and_then(|row| row.get(&node))
             {
                 path = Some(measured.path.clone());
             }
-            let probed = self.reachable(&node);
-            let online = path.is_some() || probed;
             let remembered = known.get(&node).cloned().unwrap_or_default();
             devices.push(Device {
                 name: remembered.display(&node),
