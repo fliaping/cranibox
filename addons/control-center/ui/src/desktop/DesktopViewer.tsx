@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ExternalLink, Maximize, Monitor, RefreshCw, Unplug } from 'lucide-react';
+import { AppWindow, ExternalLink, Maximize, Monitor, RefreshCw, Unplug } from 'lucide-react';
 import { request } from '../workspace';
 import type { DesktopTarget } from './transport';
 import { RequesterStatus } from '../access/Access';
@@ -7,7 +7,7 @@ import { RequesterStatus } from '../access/Access';
 type Page = { url: string; protocol: 'tailremote' | 'selkies' | string };
 /** The shared desktop's own web interface: TailRemote or Selkies as served by the target.
  * The node forwards it on a separate origin, so it never sees this console. */
-export function DesktopViewer({ target, language = 'en', openExternal }: { target: DesktopTarget; language?: string; openExternal?: (url: string) => Promise<unknown> }) {
+export function DesktopViewer({ target, language = 'en', openExternal, onPopOut }: { onPopOut?: () => void; target: DesktopTarget; language?: string; openExternal?: (url: string) => Promise<unknown> }) {
   const t = (cn: string, en: string) => language.startsWith('zh') ? cn : en;
   const shell = useRef<HTMLDivElement>(null);
   const controller = useRef<AbortController | null>(null);
@@ -52,7 +52,8 @@ export function DesktopViewer({ target, language = 'en', openExternal }: { targe
   }
   const status = phase === 'connected' ? t('已连接', 'Connected') : phase === 'connecting' ? t('正在连接…', 'Connecting…') : phase === 'browser' ? t('已在浏览器中打开', 'Opened in browser') : t('已断开', 'Disconnected');
   return <div className="vnc-viewer" ref={shell}>
-    <div className="vnc-toolbar"><div className="vnc-title"><p role="status"><span className={'vnc-dot ' + phase} />{status}</p>{page && <small className="vnc-protocol">{page.protocol === 'selkies' ? 'Selkies' : 'TailRemote'}</small>}</div><div className="direct-actions">
+    <div className="vnc-toolbar"><div className="vnc-title"><p role="status"><span className={'vnc-dot ' + phase} />{status}</p>{page && page.protocol !== 'unknown' && <small className="vnc-protocol">{page.protocol === 'selkies' ? 'Selkies' : 'TailRemote'}</small>}</div><div className="direct-actions">
+      {onPopOut && <button disabled={busy || phase === 'connecting'} onClick={onPopOut}><AppWindow size={16} aria-hidden="true" />{t('新窗口打开', 'Open in new window')}</button>}
       <button disabled={phase !== 'connected'} aria-label={t('全屏桌面', 'Fullscreen desktop')} title={t('全屏', 'Fullscreen')} onClick={() => void fullscreen()}><Maximize size={16} aria-hidden="true" /></button>
       <button disabled={busy || phase === 'connecting'} onClick={() => void openInBrowser()}><ExternalLink size={16} aria-hidden="true" />{t('在浏览器打开', 'Open in browser')}</button>
       {phase === 'connected' || phase === 'connecting' ? <button disabled={busy} onClick={disconnect}><Unplug size={16} aria-hidden="true" />{t('断开', 'Disconnect')}</button> : <button disabled={busy} onClick={() => setAttempt(value => value + 1)}><RefreshCw size={16} aria-hidden="true" />{phase === 'browser' ? t('在此显示', 'Show here') : t('重新连接', 'Reconnect')}</button>}

@@ -23,6 +23,8 @@ pub enum Event {
     Error(String),
 }
 pub struct Stream {
+    /// Informational only. Older peers omit the provider from the upgrade response.
+    pub page_protocol: Option<super::config::DesktopProtocol>,
     input: mpsc::Sender<Vec<u8>>,
     failure: watch::Receiver<Option<String>>,
     pub output: mpsc::Receiver<Event>,
@@ -116,6 +118,7 @@ impl Stream {
             }
         });
         Self {
+            page_protocol: None,
             input,
             failure: last_failure,
             output,
@@ -205,7 +208,7 @@ impl Stream {
         let config = WebSocketConfig::default()
             .max_message_size(Some(MAX_CHUNK + crate::peers::e2e::stream::OVERHEAD))
             .max_frame_size(Some(MAX_CHUNK + crate::peers::e2e::stream::OVERHEAD));
-        let (socket, _) = tokio::time::timeout(
+        let (socket, response) = tokio::time::timeout(
             Duration::from_secs(10),
             connect_async_with_config(request, Some(config), true),
         )
@@ -227,7 +230,7 @@ impl Stream {
             }
         })?;
         let mut socket = crate::peers::e2e::socket::SecureSocket::new(socket, cipher);
-        Ok(Self::spawn_with_capacity(256, move |mut incoming, outgoing| async move {
+        let mut stream = Self::spawn_with_capacity(256, move |mut incoming, outgoing| async move {
             let mut ping = tokio::time::interval(Duration::from_secs(15));
             let mut seen = Instant::now();
             let result = async {
@@ -261,7 +264,17 @@ impl Stream {
             }.await;
             let _ = tokio::time::timeout(Duration::from_secs(1), socket.close(None)).await;
             result
-        }))
+        });
+        stream.page_protocol = match response
+            .headers()
+            .get("x-cranibox-desktop-protocol")
+            .map(|v| v.as_bytes())
+        {
+            Some(b"selkies") => Some(super::config::DesktopProtocol::Selkies),
+            Some(b"tailremote") => Some(super::config::DesktopProtocol::Tailremote),
+            _ => None,
+        };
+        Ok(stream)
     }
 }
 

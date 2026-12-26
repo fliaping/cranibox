@@ -15,6 +15,7 @@ typedef struct {
     bool headless;              /* Ensure a headless Hyprland output if no display exists */
     bool direct_mode;           /* Listen on 0.0.0.0 with session token auth instead of Tailscale Serve */
     const char *direct_token;   /* Optional pre-set Direct Network token (auto-generated if NULL) */
+    bool embedded;              /* CraniBox owns access and network listeners */
     bool no_serve;              /* Skip running `tailscale serve` automatically */
     bool allow_local_offer;     /* Allow /api/offer from 127.0.0.1 (for local testing) */
 } tr_host_config_t;

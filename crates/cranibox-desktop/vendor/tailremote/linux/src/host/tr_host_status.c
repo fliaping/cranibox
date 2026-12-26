@@ -2,7 +2,6 @@
 #include "capture/drm/tr_capture_hdr_display.h"
 #include "capture/tr_portal_session.h"
 #include "tr_settings.h"
-#include "panel/tr_panel_state.h"
 #include "wol/tr_wol.h"
 
 #include <fcntl.h>
@@ -52,7 +51,8 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
         cap_modes = pcaps.display_modes;
     }
 
-    bool launch_at_login = tr_panel_autostart_is_enabled();
+    /* CraniBox owns login startup. The embedded host has no panel. */
+    bool launch_at_login = false;
     tr_jb_t jb;
     tr_jb_init(&jb, 2048);
     tr_jb_obj_begin(&jb);

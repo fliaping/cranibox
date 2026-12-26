@@ -96,6 +96,7 @@ impl super::Services {
 pub struct Page(Arc<Inner>);
 
 struct Inner {
+    protocol: &'static str,
     source: Source,
     idle: Mutex<Vec<SendRequest<Body>>>,
     /// Maps remote TailRTC UDP port -> local viewer loopback UDP bridge port.
@@ -123,9 +124,16 @@ impl Page {
     /// Connects once so that offline targets and missing grants fail before the page opens.
     pub async fn open(source: Source, ancestors: String) -> Result<Self> {
         let stream = source.page().await?;
+        use agent_workspace_runtime::peers::config::DesktopProtocol;
+        let protocol = match stream.page_protocol {
+            Some(DesktopProtocol::Selkies) => "selkies",
+            Some(DesktopProtocol::Tailremote) => "tailremote",
+            None => "unknown",
+        };
         let idle = Mutex::new(vec![handshake(stream).await?]);
         Ok(Self(Arc::new(Inner {
             source,
+            protocol,
             idle,
             udp_bridges: Mutex::default(),
             ancestors,
@@ -134,7 +142,7 @@ impl Page {
     }
 
     pub fn protocol(&self) -> &'static str {
-        "tailremote"
+        self.0.protocol
     }
 
     pub fn active(&self) -> bool {
@@ -312,7 +320,13 @@ impl Page {
                 && let Some(remote_udp_port) =
                     cranibox_desktop::sdp_bridge::extract_host_udp_port(&sdp)
             {
-                let existing = self.0.udp_bridges.lock().unwrap().get(&remote_udp_port).copied();
+                let existing = self
+                    .0
+                    .udp_bridges
+                    .lock()
+                    .unwrap()
+                    .get(&remote_udp_port)
+                    .copied();
                 let local_udp_port = match existing {
                     Some(port) => Some(port),
                     None => match self.0.source.udp(remote_udp_port).await? {
@@ -333,13 +347,12 @@ impl Page {
                     },
                 };
                 if let Some(local_udp_port) = local_udp_port {
-                    json["sdp"] = Value::String(
-                        cranibox_desktop::sdp_bridge::rewrite_sdp_candidate(
+                    json["sdp"] =
+                        Value::String(cranibox_desktop::sdp_bridge::rewrite_sdp_candidate(
                             &sdp,
                             remote_udp_port,
                             local_udp_port,
-                        ),
-                    );
+                        ));
                     serde_json::to_vec(&json)?
                 } else {
                     raw.to_vec()

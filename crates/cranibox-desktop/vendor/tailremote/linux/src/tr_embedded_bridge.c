@@ -24,6 +24,7 @@ void *tr_embedded_start(uint16_t port, const char *web_dir, char *err_buf, size_
     cfg.web_dir = web_dir;
     cfg.headless = false;
     cfg.direct_mode = false;
+    cfg.embedded = true;
     cfg.no_serve = true;
     cfg.allow_local_offer = true;
 

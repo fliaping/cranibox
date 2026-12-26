@@ -299,6 +299,8 @@ fn open_terminal(app: &tauri::AppHandle, sign_in: &str, body: &Value) -> anyhow:
     Ok(())
 }
 
+mod desktop_window;
+
 /// Native operations offered to this window's page through `/api/shell`.
 struct NativeShell {
     app: tauri::AppHandle,
@@ -326,6 +328,9 @@ impl Shell for NativeShell {
             "open_external" => {
                 open_browser(body["url"].as_str().unwrap_or_default()).await?;
                 Ok(json!({}))
+            }
+            "focus_desktop" | "open_desktop" => {
+                desktop_window::show(&self.app, &body, operation == "open_desktop")
             }
             "open_terminal" => {
                 let base = self
@@ -480,7 +485,7 @@ fn main() -> anyhow::Result<()> {
         .manage(state.clone())
         .invoke_handler(tauri::generate_handler![snapshot, quit])
         .on_page_load(|webview, payload| {
-            if payload.event() == tauri::webview::PageLoadEvent::Finished {
+            if !webview.label().starts_with("desktop-") && payload.event() == tauri::webview::PageLoadEvent::Finished {
                 sign_in_again(webview, payload.url());
             }
         })

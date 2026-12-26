@@ -1,6 +1,7 @@
+import { useOpenDesktop } from "./useOpenDesktop";
 import { LayoutGrid, ShieldCheck, Globe, Monitor, Plug, SquareTerminal, Trash2, Users } from "lucide-react";
 import { useState } from "react";
-import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import { DeviceAccess } from "../access/Access";
 import { DesktopViewer } from "../desktop/DesktopViewer";
 import { BrowserTargetPanel } from "../devices/BrowserTargetPanel";
@@ -60,7 +61,7 @@ export function DeviceDetail() {
 }
 function Overview({ device }: { device: Device }) {
   const { t } = useApp();
-  const navigate = useNavigate();
+  const navigate = useNavigate(), openDesktop = useOpenDesktop();
   const local = isThis(device), reachable = local || device.online;
   // The terminal is the header's primary action; these are what the device offers beyond it.
   const rows: { cap: (typeof deviceCaps)[number]; detail: string; action: string; to: string }[] = [
@@ -76,7 +77,7 @@ function Overview({ device }: { device: Device }) {
           <span className={"cx-card-icon small " + (on ? "" : "muted")}><Icon size={17} aria-hidden="true" /></span>
           <div className="cx-grow"><strong>{capabilityName(cap, t)}</strong><small className="cx-muted">{on || local ? detail : t("这台设备没有允许你使用。", "This device has not allowed you to use it.")}</small></div>
           {local ? <Link className="cx-btn small" to="/app/this">{t("管理", "Manage")}</Link>
-            : <button className="cx-btn small" disabled={!on || !reachable} onClick={() => navigate(to, cap === "desktop" ? { state: { connect: true } } : undefined)}>{action}</button>}
+            : <button className="cx-btn small" disabled={!on || !reachable} onClick={() => cap === "desktop" ? openDesktop(device.node_id) : navigate(to)}>{action}</button>}
         </section>;
       })}
     </div>
@@ -142,19 +143,19 @@ function RemoveDevice({ device }: { device: Device }) {
 }
 function DesktopTab({ device }: { device: Device }) {
   const { t, locale, openExternal } = useApp();
-  // Arriving from a "Desktop" button already says what the person wants: connect right away.
-  const wanted = (useLocation().state as { connect?: boolean } | null)?.connect === true;
-  const [open, setOpen] = useState(wanted && !isThis(device) && device.online && device.caps.desktop !== false);
+  const openDesktop = useOpenDesktop();
+  const [open, setOpen] = useState(false);
   if (isThis(device)) return <Card className="cx-stack"><div className="cx-card-head"><span className="cx-card-icon"><Monitor size={20} aria-hidden="true" /></span><div className="cx-grow"><h3>{t("这就是你正在使用的设备", "This is the device you are using")}</h3>
     <p className="cx-muted">{t("要让其他设备查看这块屏幕，请在「能力与权限」中开启桌面共享。", "To let your other devices see this screen, turn on desktop sharing under Capabilities.")}</p></div></div>
     <div className="cx-actions"><Link className="cx-btn primary" to="/app/this">{t("管理桌面共享", "Manage desktop sharing")}</Link></div></Card>;
   const allowed = device.caps.desktop !== false;
   return <div className="cx-stack">
     {!allowed && <Alert tone="warn">{t("这台设备还没开启桌面共享。在那台设备上打开「设置 → 能力与权限 → 远程桌面」并开启共享（macOS 需为 Cranibox 授予「屏幕录制」与「辅助功能」权限）。", "This device does not share its desktop yet. On that device, open Settings → Capabilities → Remote desktop and enable sharing (on macOS, allow Screen Recording and Accessibility for Cranibox).")}</Alert>}
-    {open ? <DesktopViewer target={{ node: device.node_id, local: false }} language={locale} openExternal={openExternal} />
+    {open ? <DesktopViewer target={{ node: device.node_id, local: false }} language={locale} openExternal={openExternal} onPopOut={() => { setOpen(false); void openDesktop(device.node_id); }} />
       : <Card className="cx-stack"><div className="cx-card-head"><span className="cx-card-icon"><Monitor size={20} aria-hidden="true" /></span><div className="cx-grow"><h3>{t("远程桌面", "Remote desktop")}</h3>
         <p className="cx-muted">{t("画面经端到端加密的对等连接传输。需要对方设备已开启桌面共享。", "The screen streams over an end-to-end encrypted peer connection. The other device must have desktop sharing turned on.")}</p></div></div>
-        <div className="cx-actions"><button className="cx-btn primary" disabled={!allowed || !device.online} onClick={() => setOpen(true)}>{t("连接桌面", "Connect to desktop")}</button></div></Card>}
+        <div className="cx-actions"><button className="cx-btn primary" disabled={!allowed || !device.online} onClick={() => openDesktop(device.node_id)}>{t("新窗口打开", "Open in new window")}</button>
+          <button className="cx-btn" disabled={!allowed || !device.online} onClick={() => setOpen(true)}>{t("在此显示", "Show here")}</button></div></Card>}
   </div>;
 }
 const directClient: DirectClient = command => request("/api/peers", command);

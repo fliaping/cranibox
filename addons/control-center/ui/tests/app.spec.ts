@@ -53,20 +53,29 @@ test('one navigation: home shows peers, approvals and no hub wording', async ({ 
 
 test('device detail has overview, desktop, browser and access tabs', async ({ page }) => {
   await ready(page, '/app/devices');
-  await page.getByRole('region', { name: 'Home server', exact: true }).getByRole('button', { name: 'Desktop', exact: true }).click();
-  await expect(page).toHaveURL(/#\/app\/device\/node-0a1b[0-9a-f]+\/desktop$/);
-  // The full node ID follows the name for assistive technology.
-  await expect(page.locator('main h1')).toHaveText(/^Home server node-0a1b/);
-  // The button already said what to open, so the desktop connects without a second click.
-  await expect(page.getByRole('button', { name: 'Connect to desktop', exact: true })).toHaveCount(0);
-  await expect(page.locator('.vnc-toolbar')).toBeVisible();
+  const launches: unknown[] = [];
+  await page.route('**/api/desktop/page', route => {
+    const body = route.request().postDataJSON();
+    launches.push(body);
+    return route.fulfill({ json: body.window ? { opened: true } : { url: 'about:blank', protocol: 'selkies' } });
+  });
+  await page.evaluate(() => { (window as any).workspaceWeb.shell = true; });
+  const server = page.getByRole('region', { name: 'Home server', exact: true });
+  await server.getByRole('button', { name: 'Desktop', exact: true }).click();
+  await expect.poll(() => launches).toEqual([{ node: expect.stringMatching(/^node-0a1b/), local: false, window: true }]);
+  await expect(page).toHaveURL(/#\/app\/devices$/);
+  await expect(page.locator('.vnc-toolbar')).toHaveCount(0);
+  await server.locator('.cx-device-name').click();
   const tabs = page.getByRole('navigation', { name: 'Device sections' });
-  await expect(tabs.getByRole('link')).toHaveText(['Overview', 'Desktop', 'Browser', 'Projects & sessions', 'Access']);
-  // Opened from its tab, the desktop waits to be asked.
-  await tabs.getByRole('link', { name: 'Overview', exact: true }).click();
+  await expect(tabs.getByRole('link')).toHaveText(['Overview', 'Desktop', 'Browser', 'Access']);
   await tabs.getByRole('link', { name: 'Desktop', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Connect to desktop', exact: true })).toBeEnabled();
-  await expect(page.getByRole('button', { name: 'Open terminal', exact: true })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Open in new window' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Show here' }).click();
+  await expect(page.locator('.vnc-protocol')).toHaveText('Selkies');
+  await page.getByRole('button', { name: 'Open in new window' }).click();
+  await expect.poll(() => launches.length).toBe(3);
+  expect(launches[2]).toEqual(launches[0]);
+  await expect(page.locator('.vnc-frame')).toHaveCount(0);
   await tabs.getByRole('link', { name: 'Browser', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Target browser', exact: true })).toBeVisible();
   await tabs.getByRole('link', { name: 'Overview', exact: true }).click();

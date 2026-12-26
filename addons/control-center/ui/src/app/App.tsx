@@ -1,3 +1,4 @@
+import { useOpenDesktop } from "./useOpenDesktop";
 import { AccessLog, AccessSurfaces } from "../access/Access";
 import { RemoteApprovals, useRemote } from "../access/Remote";
 import { Activity, Bot, LayoutDashboard, PanelsTopLeft, History as HistoryIcon, ListChecks, Network, Fingerprint, PlugZap, SlidersHorizontal, MonitorSmartphone, ShieldCheck, Boxes, Globe, Inbox, Languages, Menu, Monitor, Moon, Plus, RefreshCw, Search, Settings as SettingsIcon, SquareTerminal, Sun, X, type LucideIcon } from "lucide-react";
@@ -97,6 +98,7 @@ function TerminalRoute() {
 }
 const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K";
 export function Shell(_props: { chatUrl?: string }) {
+  const openDesktop = useOpenDesktop();
   const app = useApp(), { t, approvals, status, loading, error, notice, setNotice, refresh, theme, setTheme, locale, setLocale, devices, setPairing } = app;
   const workspace = useWorkspace(), remote = useRemote();
   const location = useLocation(), navigate = useNavigate();
@@ -156,7 +158,7 @@ export function Shell(_props: { chatUrl?: string }) {
       const name = formatDeviceLabel(item.name, item.node_id, t).label, local = isThis(item);
       if (!local && !item.online) continue;
       if (item.caps.terminals !== false) result.push({ id: "terminal-" + item.node_id, group: actionGroup, label: t("在 " + name + " 打开终端", "Open a terminal on " + name), words: "terminal shell 终端", icon: SquareTerminal, run: () => openTerminal({ node: terminalNode(item), create: true }) });
-      if (!local && item.caps.desktop !== false) result.push({ id: "desktop-" + item.node_id, group: actionGroup, label: t("连接 " + name + " 的桌面", "Connect to the desktop of " + name), words: "desktop screen vnc 桌面 远程", icon: Monitor, run: () => navigate(devicePath(item, "desktop"), { state: { connect: true } }) });
+      if (!local && item.caps.desktop !== false) result.push({ id: "desktop-" + item.node_id, group: actionGroup, label: t("连接 " + name + " 的桌面", "Connect to the desktop of " + name), words: "desktop screen vnc 桌面 远程", icon: Monitor, run: () => openDesktop(item.node_id) });
       if (!local && item.caps.browser !== false) result.push({ id: "browser-" + item.node_id, group: actionGroup, label: t("使用 " + name + " 的浏览器", "Use the browser on " + name), words: "browser chrome 浏览器", icon: Globe, run: () => navigate(devicePath(item, "browser")) });
     }
     result.push({ id:"new-session", group:actionGroup, label:t("新建会话","New session"), words:"agent terminal 终端", icon: PanelsTopLeft, run:()=>navigate(startPath()) });
@@ -171,7 +173,7 @@ export function Shell(_props: { chatUrl?: string }) {
     result.push({ id: "theme", group: preferenceGroup, label: dark ? t("切换到浅色主题", "Switch to the light theme") : t("切换到深色主题", "Switch to the dark theme"), words: "theme dark light 主题", icon: dark ? Sun : Moon, run: () => setTheme(dark ? "light" : "dark") });
     result.push({ id: "language", group: preferenceGroup, label: locale.startsWith("zh") ? "Switch to English" : "切换到中文", words: "language 语言", icon: Languages, run: () => setLocale(locale.startsWith("zh") ? "en" : "zh-cn") });
     return result;
-  }, [app.agents, devices, t, hasWorkspace, dark, locale, navigate, openTerminal, terminalNode, setPairing, setTheme, setLocale]);
+  }, [app.agents, devices, t, hasWorkspace, dark, locale, navigate, openDesktop, openTerminal, terminalNode, setPairing, setTheme, setLocale]);
   const tabs = device ? [] : sectionTabs(section, t, hasWorkspace, approvals.length, remoteWaiting);
   const workspaceTabs: TabItem[] = [{ to: "/overview", icon: Boxes, label: t("概览", "Overview") }, { to: "/desktop", label: t("桌面", "Desktop") }, { to: "/services", label: t("服务", "Services") }, { to: "/network", label: t("域名与路由", "Domains & routes") }, { to: "/resources", label: "MCP & Skills" }, { to: "/browser", label: t("托管浏览器", "Managed browser") }, { to: "/performance", label: t("性能", "Performance") }, { to: "/diagnostics", label: t("诊断", "Diagnostics") }, { to: "/history", label: t("操作历史", "History") }];
   const inWorkspace = workspacePaths.includes(path);

@@ -4,7 +4,7 @@ import { defineConfig } from '@playwright/test';
 export default defineConfig({
   testDir: './tests',
   testMatch: ['**/studio.spec.ts', '**/app.spec.ts'],
-  grep: /studio\.spec\.ts|one navigation|macOS permission|granted switch|setup guide|capabilities page|device pairing uses|command palette finds/,
+  grep: /studio\.spec\.ts|device detail has|one navigation|macOS permission|granted switch|setup guide|capabilities page|device pairing uses|command palette finds/,
   workers: 1,
   reporter: 'list',
   globalSetup: './tests/studio-setup.ts',

@@ -1,0 +1,44 @@
+"""Build pinned static mbedTLS libraries for the Windows TailRemote host."""
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import tarfile
+import tempfile
+import urllib.request
+
+VERSION = "3.6.8"
+SHA256 = "bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b"
+
+
+def build(root):
+    name = f"mbedtls-{VERSION}"
+    archive = root / f"{name}.tar.bz2"
+    url = f"https://github.com/Mbed-TLS/mbedtls/releases/download/{name}/{archive.name}"
+    urllib.request.urlretrieve(url, archive)
+    if hashlib.sha256(archive.read_bytes()).hexdigest() != SHA256:
+        raise RuntimeError("Unexpected mbedTLS archive checksum")
+    with tarfile.open(archive) as package:
+        package.extractall(root, filter="data")
+    build_dir = root / "build"
+    prefix = root / "install"
+    subprocess.run([
+        "cmake", "-S", root / name, "-B", build_dir, "-A", "x64",
+        "-DENABLE_TESTING=OFF", "-DENABLE_PROGRAMS=OFF", "-DUSE_SHARED_MBEDTLS_LIBRARY=OFF",
+        "-DUSE_STATIC_MBEDTLS_LIBRARY=ON", "-DCMAKE_INSTALL_LIBDIR=lib",
+        f"-DCMAKE_INSTALL_PREFIX={prefix}",
+    ], check=True)
+    subprocess.run(["cmake", "--build", build_dir, "--config", "Release", "--parallel"], check=True)
+    subprocess.run(["cmake", "--install", build_dir, "--config", "Release"], check=True)
+    for lib in ("mbedtls", "mbedx509", "mbedcrypto"):
+        if not (prefix / "lib" / f"{lib}.lib").is_file():
+            raise RuntimeError(f"Missing static library {lib}")
+    return prefix
+
+
+if __name__ == "__main__":
+    prefix = build(Path(tempfile.mkdtemp(prefix="cb-mbedtls-")))
+    if "GITHUB_ENV" in os.environ:
+        with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+            print(f"TAILRTC_MBEDTLS_PREFIX={prefix}", file=env)
+    print(prefix)

@@ -422,7 +422,7 @@ tr_host_t *tr_host_create(const tr_host_config_t *cfg) {
 
     host->cfg = *cfg;
     if (host->cfg.https_port == 0) host->cfg.https_port = TR_TS_DEFAULT_HTTPS_PORT;
-    if (host->cfg.port == 0) host->cfg.port = 7442;
+    if (!cfg->embedded && host->cfg.port == 0) host->cfg.port = 7442;
 
     if (cfg->web_dir && cfg->web_dir[0]) {
         snprintf(host->web_dir, sizeof(host->web_dir), "%s", cfg->web_dir);
@@ -436,7 +436,7 @@ tr_host_t *tr_host_create(const tr_host_config_t *cfg) {
     host->device_type = detect_device_type();
 
     host->direct_port = TR_DIRECT_DEFAULT_PORT;
-    if (!cfg->direct_mode) {
+    if (!cfg->embedded && !cfg->direct_mode) {
         tr_direct_settings_t ds;
         tr_settings_load_direct(&ds);
         host->direct_want_enabled = tr_settings_resolve_direct_enabled(&ds, tr_tailscale_is_installed());

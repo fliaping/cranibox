@@ -106,6 +106,9 @@ jobs:
         with:
           python-version: '3.12'
       # Dev builds report the version they are published as (`cranibox --version`).
+      - name: Prepare the native Windows desktop engine
+        if: runner.os == 'Windows'
+        run: python scripts/release/windows-tailremote.py
       - name: Stamp the published version
         shell: bash
         run: echo "CRANIBOX_BUILD_VERSION=$(python3 scripts/release/build-version.py)" >> "$GITHUB_ENV"
@@ -223,6 +226,9 @@ jobs:
       # for the self-update integration test.
       # The app reports the version it is published as: dev builds keep the last release's
       # source version, so stamp the npm version (see publish-dev).
+      - name: Prepare the native Windows desktop engine
+        if: runner.os == 'Windows'
+        run: python scripts/release/windows-tailremote.py
       - name: Stamp the published version
         shell: bash
         run: |

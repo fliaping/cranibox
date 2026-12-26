@@ -75,7 +75,9 @@ pub(super) async fn page(app: &App, caller: Option<Caller>, direct: bool) -> Res
     .await?
     .context(label)?;
     tcp.set_nodelay(true)?;
-    Ok(Stream::from_tcp(tcp, permit, valid))
+    let mut stream = Stream::from_tcp(tcp, permit, valid);
+    stream.page_protocol = Some(desktop.protocol);
+    Ok(stream)
 }
 
 /// One message-framed UDP tunnel to an active in-process TailRemote WebRTC session port.
@@ -191,7 +193,8 @@ async fn relay(
     };
     let mut desktop = opened.map_err(|e| failure(StatusCode::CONFLICT, &e.to_string()))?;
     let margin = crate::peer::secure_ws::MARGIN;
-    Ok(ws.max_message_size(MAX_CHUNK + margin).max_frame_size(MAX_CHUNK + margin).on_upgrade(move |socket| async move {
+    let protocol = desktop.page_protocol;
+    let mut response = ws.max_message_size(MAX_CHUNK + margin).max_frame_size(MAX_CHUNK + margin).on_upgrade(move |socket| async move {
         let mut socket = crate::peer::secure_ws::SecureSocket::new(socket, secret.as_ref().map(|Extension(s)| s));
         let mut access_check = tokio::time::interval(Duration::from_millis(250));
         let run: Result<()> = async {
@@ -222,5 +225,16 @@ async fn relay(
         let _ = run;
         drop(desktop);
         let _ = tokio::time::timeout(Duration::from_secs(1), socket.send(Message::Close(None))).await;
-    }))
+    });
+    if let Some(protocol) = protocol {
+        let value = match protocol {
+            DesktopProtocol::Tailremote => "tailremote",
+            DesktopProtocol::Selkies => "selkies",
+        };
+        response.headers_mut().insert(
+            "x-cranibox-desktop-protocol",
+            axum::http::HeaderValue::from_static(value),
+        );
+    }
+    Ok(response)
 }

@@ -612,6 +612,10 @@ async fn handle(ExtractState(state): ExtractState<State>, request: Request) -> R
             );
         };
         let operation = body["operation"].as_str().unwrap_or_default().to_owned();
+        // These operations are private to the authenticated runtime -> shell bridge.
+        if matches!(operation.as_str(), "open_desktop" | "focus_desktop") {
+            return error(StatusCode::BAD_REQUEST, "Use the desktop page endpoint");
+        }
         return match shell.call(&operation, body).await {
             Ok(value) => Json(value).into_response(),
             Err(e) => error(StatusCode::BAD_REQUEST, format!("{e:#}")),
@@ -646,11 +650,25 @@ fn loopback(headers: &HeaderMap) -> bool {
 
 /// `POST /api/desktop/page`: a one-time link to a shared desktop's own web page on
 /// a separate loopback origin, so the page never runs with this console's session.
-async fn desktop_page(state: &State, headers: &HeaderMap, body: Value) -> Result<Value> {
+async fn desktop_page(state: &State, headers: &HeaderMap, mut body: Value) -> Result<Value> {
     anyhow::ensure!(
         loopback(headers),
         "Open remote desktops from this device's own Cranibox window"
     );
+    let window = if let Some(flag) = body.as_object_mut().and_then(|o| o.remove("window")) {
+        anyhow::ensure!(flag == true, "invalid desktop window request");
+        let shell = state.shell.as_ref().context("Native window unavailable")?;
+        let node = body["node"]
+            .as_str()
+            .context("missing desktop node")?
+            .to_owned();
+        if shell.call("focus_desktop", json!({"node": node})).await? == true {
+            return Ok(json!({"opened":true}));
+        }
+        Some((shell, node))
+    } else {
+        None
+    };
     let gateway = state
         .gateway
         .get_or_try_init(super::page_gateway::Gateway::start)
@@ -668,7 +686,14 @@ async fn desktop_page(state: &State, headers: &HeaderMap, body: Value) -> Result
         .desktop_page(body, ancestors.join(" "))
         .await?;
     let protocol = page.protocol();
-    Ok(json!({"url": gateway.open_desktop(page).await?, "protocol": protocol}))
+    let url = gateway.open_desktop(page).await?;
+    if let Some((shell, node)) = window {
+        shell
+            .call("open_desktop", json!({"node":node, "url":url}))
+            .await?;
+        return Ok(json!({"opened":true}));
+    }
+    Ok(json!({"url": url, "protocol": protocol}))
 }
 
 async fn page_response(

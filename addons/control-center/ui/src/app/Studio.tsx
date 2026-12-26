@@ -1,3 +1,4 @@
+import { useOpenDesktop } from "./useOpenDesktop";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -16,7 +17,7 @@ import {
   Workflow,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { agentNames, type Agent, type Device } from "../personal/api";
 import { useTerminalEnvironment } from "../terminal/TerminalEnvironment";
 import { useTerminalWindow } from "../terminal/TerminalWindowContext";
@@ -453,7 +454,7 @@ export function Agents() {
 
 function QuickDevice({ d }: { d: Device }) {
   const { t, deviceName } = useApp(),
-    navigate = useNavigate(),
+    openDesktop = useOpenDesktop(),
     { openTerminal } = useTerminalWindow(),
     terminalNode = useTerminalNode();
   const local = isThis(d);
@@ -498,7 +499,7 @@ function QuickDevice({ d }: { d: Device }) {
                 title={t("远程桌面", "Remote desktop")}
                 aria-label={t("远程桌面", "Remote desktop")}
                 className="cx-icon-btn"
-                onClick={() => navigate(devicePath(d, "desktop"), { state: { connect: true } })}
+                onClick={() => openDesktop(d.node_id)}
               >
                 <Monitor size={17} />
               </button>

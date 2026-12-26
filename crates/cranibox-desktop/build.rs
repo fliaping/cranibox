@@ -53,11 +53,26 @@ fn find_mbedtls3_prefix(vendor_dir: &Path) -> Option<PathBuf> {
 
     for prefix in candidates {
         let header = prefix.join("include/mbedtls/build_info.h");
-        let lib = prefix.join("lib/libmbedtls.a");
-        if lib.is_file()
-            && fs::read_to_string(&header)
-                .ok()
-                .is_some_and(|s| s.contains("MBEDTLS_VERSION_MAJOR") && s.contains("3"))
+        let msvc = env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
+        let has = |name: &str| {
+            let file = if msvc {
+                format!("{name}.lib")
+            } else {
+                format!("lib{name}.a")
+            };
+            prefix.join("lib").join(file).is_file()
+        };
+        if (has("mbedtls") || (msvc && has("mbedtls_srv")))
+            && has("mbedcrypto")
+            && has("mbedx509")
+            && fs::read_to_string(&header).ok().is_some_and(|s| {
+                s.lines().any(|line| {
+                    let mut words = line.split_whitespace();
+                    words.next() == Some("#define")
+                        && words.next() == Some("MBEDTLS_VERSION_MAJOR")
+                        && words.next() == Some("3")
+                })
+            })
         {
             return Some(prefix);
         }
@@ -181,7 +196,14 @@ fn build_linux(vendor_dir: &Path, out_dir: &Path, profile: &str) {
     println!("cargo:rerun-if-changed={}", linux_dir.display());
 
     let has_wayland = Command::new("pkg-config")
-        .args(["--exists", "wayland-client", "wayland-protocols"])
+        .args([
+            "--exists",
+            "wayland-client",
+            "wayland-protocols",
+            "libdrm",
+            "openssl >= 3",
+            "pam",
+        ])
         .status()
         .is_ok_and(|s| s.success());
     let has_scanner = Command::new("wayland-scanner")
@@ -195,7 +217,7 @@ fn build_linux(vendor_dir: &Path, out_dir: &Path, profile: &str) {
 
     if !has_wayland || !has_scanner || !has_cmake {
         println!(
-            "cargo:warning=Wayland/CMake dev tools missing on Linux; building without native Hyprland TailRemote (Selkies remains enabled)"
+            "cargo:warning=Wayland, DRM, PAM, OpenSSL 3 or CMake development files missing on Linux; building without native Hyprland TailRemote (Selkies remains enabled)"
         );
         return;
     }
@@ -280,7 +302,10 @@ fn build_windows(vendor_dir: &Path, out_dir: &Path, profile: &str) {
         .env("TAILRTC_MBEDTLS_PREFIX", &mbedtls)
         .status()
         .expect("failed to configure Windows TailRemote via cmake");
-    assert!(cfg.success(), "cmake configure for Windows TailRemote failed");
+    assert!(
+        cfg.success(),
+        "cmake configure for Windows TailRemote failed"
+    );
 
     let built = Command::new("cmake")
         .args([
@@ -309,11 +334,24 @@ fn build_windows(vendor_dir: &Path, out_dir: &Path, profile: &str) {
         "cargo:rustc-link-search=native={}",
         mbedtls.join("lib").display()
     );
-    for lib in ["mbedtls", "mbedx509", "mbedcrypto"] {
+    let ssl = if mbedtls.join("lib/mbedtls_srv.lib").is_file() {
+        "mbedtls_srv"
+    } else {
+        "mbedtls"
+    };
+    for lib in [ssl, "mbedx509", "mbedcrypto"] {
         println!("cargo:rustc-link-lib=static={lib}");
+    }
+    for extra in ["everest", "p256m"] {
+        if mbedtls.join(format!("lib/{extra}.lib")).is_file() {
+            println!("cargo:rustc-link-lib=static={extra}");
+        }
     }
     for sys in [
         "advapi32",
+        "avrt",
+        "cfgmgr32",
+        "uiautomationcore",
         "bcrypt",
         "crypt32",
         "d3d11",

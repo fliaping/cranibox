@@ -183,6 +183,10 @@ tailhttp_server_t *tr_host_start_direct_listener(tr_host_t *host, uint16_t port)
 }
 
 static void handle_direct_control(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req) {
+    if (host->cfg.embedded) {
+        tailhttp_send_error(conn, 403, "Managed by CraniBox", NULL, false);
+        return;
+    }
     tr_jv_t *body = tr_json_parse(req->body ? req->body : "", req->body_len);
     const tr_jv_t *en_val = tr_jv_get(body, "enabled");
     const tr_jv_t *port_val = tr_jv_get(body, "port");

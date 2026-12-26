@@ -1,3 +1,4 @@
+import { useOpenDesktop } from "./useOpenDesktop";
 import { List, Workflow, Search, Bell, ChevronRight, ExternalLink, Globe, Lock, Monitor, Plus, ShieldAlert, SlidersHorizontal, SquareTerminal } from "lucide-react";
 import { useCallback, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -81,7 +82,7 @@ export function MacPermissionBanner() {
 /** One device per row: what it is, how it is reached, and the three things people open on it. */
 function DeviceRow({ device }: { device: Device }) {
   const { t, deviceName } = useApp();
-  const navigate = useNavigate(), { openTerminal } = useTerminalWindow(), terminalNode = useTerminalNode();
+  const openDesktop = useOpenDesktop(), navigate = useNavigate(), { openTerminal } = useTerminalWindow(), terminalNode = useTerminalNode();
   const local = isThis(device), reachable = local || device.online, relation = relationOf(device);
   const info = formatDeviceLabel(device.name, device.node_id, t);
   // Only what this device lets you open: a row of greyed-out buttons says nothing useful.
@@ -105,7 +106,7 @@ function DeviceRow({ device }: { device: Device }) {
     {reachable && <div className="cx-quick">
       {terminals && <button className="cx-btn small" onClick={() => openTerminal({ node: terminalNode(device), create: true })}><SquareTerminal size={15} aria-hidden="true" />{t("终端", "Terminal")}</button>}
       {local ? <Link className="cx-btn small" to="/app/this"><SlidersHorizontal size={15} aria-hidden="true" />{t("共享与权限", "Sharing & permissions")}</Link> : <>
-        {desktop && <button className="cx-btn small" onClick={() => navigate(devicePath(device, "desktop"), { state: { connect: true } })}><Monitor size={15} aria-hidden="true" />{t("桌面", "Desktop")}</button>}
+        {desktop && <button className="cx-btn small" onClick={() => openDesktop(device.node_id)}><Monitor size={15} aria-hidden="true" />{t("桌面", "Desktop")}</button>}
         {browser && <button className="cx-btn small" onClick={() => navigate(devicePath(device, "browser"))}><Globe size={15} aria-hidden="true" />{t("浏览器", "Browser")}</button>}
         {!terminals && !desktop && !browser && <Link className="cx-device-none" to={devicePath(device, "access")}>{t("它还没有向你开放功能", "Nothing shared with you yet")}</Link>}
       </>}
