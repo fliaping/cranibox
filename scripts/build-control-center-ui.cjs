@@ -10,7 +10,7 @@ if (result.status !== 0) process.exit(result.status || 1);
 for (const asset of ['web.js', 'web.css']) {
   const source = path.join(output, 'ui/dist', asset), destination = path.join(output, asset);
   if (asset === 'web.js') {
-    const notice = ['herdr-web-ui.txt'].map(name => fs.readFileSync(path.resolve(__dirname, '../docs/licenses', name), 'utf8')).join('\n\n').replace(/[ \t]+$/gm, '');
+    const notice = ['herdr-web-ui.txt', 'lobe-icons.txt'].map(name => fs.readFileSync(path.resolve(__dirname, '../docs/licenses', name), 'utf8')).join('\n\n').replace(/[ \t]+$/gm, '');
     // The bundler names each module's source in a `//#region` comment, resolving
     // symlinks first: a worktree whose node_modules links to another checkout gets
     // `../../../../<checkout>/…/node_modules/x`. Name it as CI does, `node_modules/x`,

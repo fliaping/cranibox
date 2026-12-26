@@ -8,7 +8,7 @@ import { RenameDevice } from "./RenameDevice";
 import { relationLabel, relationOf, relationTones } from "./relations";
 import { useTerminalWindow } from "../terminal/TerminalWindowContext";
 import { useApp } from "./store";
-import { approvalTitle, deviceKind, DeviceIcon, formatDeviceLabel, isThis, pathLabel, Pill, type Translate } from "./ui";
+import { approvalTitle, DeviceIcon, formatDeviceLabel, isThis, pathLabel, Pill, type Translate } from "./ui";
 import { useTerminalNode } from "./targets";
 
 export const deviceCaps = ["terminals", "desktop", "computer", "browser"] as const;
@@ -90,7 +90,7 @@ function DeviceRow({ device }: { device: Device }) {
   // Seen moments ago yet not reachable: another device still talks to it, this one cannot.
   const recent = !!device.last_seen && Date.now() / 1000 - device.last_seen < 120;
   return <section className={"cx-device " + (reachable ? "" : "offline")} aria-label={device.name}>
-    <span className="cx-card-icon"><DeviceIcon kind={deviceKind(device)} size={20} /></span>
+    <span className="cx-card-icon"><DeviceIcon device={device} size={20} /></span>
     <div className="cx-grow">
       <div className="cx-device-title">
         <Link className="cx-device-name" to={devicePath(device)}><h3>{info.label}{info.rawHidden && <span className="cx-sr"> {info.rawHidden}</span>}</h3></Link>

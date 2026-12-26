@@ -74,7 +74,7 @@ export function AccessLevel({ node, own, compact }: { node: string; own: boolean
     catch (problem) { setError(problem instanceof Error ? problem.message : String(problem)); }
     finally { setSaving(false); }
   }
-  if (compact) return <><select className="cx-access-level-select" aria-label={t('访问级别', 'Access level')} value={current} disabled={saving} onChange={event => { if (event.target.value !== 'custom') void choose(event.target.value as typeof levels[number]); }}>
+  if (compact) return <><select className="cx-select cx-access-level-select" aria-label={t('访问级别', 'Access level')} value={current} disabled={saving} onChange={event => { if (event.target.value !== 'custom') void choose(event.target.value as typeof levels[number]); }}>
     {levels.map(level => <option key={level} value={level}>{levelText(level, t)[0]}</option>)}{current === 'custom' && <option value="custom">{levelText('custom', t)[0]}</option>}</select>{error && <Alert>{error}</Alert>}</>;
   return <div className="cx-access-levels" role="radiogroup" aria-label={t('访问级别', 'Access level')}>
     {levels.map(level => { const [title, detail] = levelText(level, t); return <label key={level} className={'cx-access-level' + (current === level ? ' selected' : '')}>

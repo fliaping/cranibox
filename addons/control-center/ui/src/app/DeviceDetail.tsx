@@ -1,4 +1,4 @@
-import { Globe, Monitor, Plug, SquareTerminal, Trash2, Users } from "lucide-react";
+import { LayoutGrid, ShieldCheck, Globe, Monitor, Plug, SquareTerminal, Trash2, Users } from "lucide-react";
 import { useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { DeviceAccess } from "../access/Access";
@@ -19,6 +19,7 @@ import { Alert, capabilityIcons, capabilityName, Card, DeviceIcon, Empty, format
 /** The terminal opens in its own window from the header, so it needs no tab of its own. */
 const tabs = ["overview", "desktop", "browser", "access"] as const;
 type Tab = (typeof tabs)[number];
+const tabIcons = { overview: LayoutGrid, desktop: Monitor, browser: Globe, access: ShieldCheck };
 
 export function DeviceDetail() {
   const { t, devices, loading, deviceName } = useApp();
@@ -36,7 +37,7 @@ export function DeviceDetail() {
   const recent = !!device.last_seen && Date.now() / 1000 - device.last_seen < 120;
   return <>
     <div className="cx-device-head">
-      <span className="cx-card-icon"><DeviceIcon kind={device.kind} size={24} /></span>
+      <span className="cx-card-icon"><DeviceIcon device={device} size={24} /></span>
       <div className="cx-grow">
         <div className="cx-device-title">
           {(() => { const info = formatDeviceLabel(device.name, device.node_id, t); return <h1>{info.label}{info.rawHidden && <span className="cx-sr"> {info.rawHidden}</span>}</h1>; })()}
@@ -50,7 +51,7 @@ export function DeviceDetail() {
         <button className="cx-btn primary" disabled={!terminals} title={device.caps.terminals === false ? t("这台设备没有允许你打开终端。", "This device has not allowed you to open terminals.") : !reachable ? t("设备离线，恢复连接后即可打开终端。", "The device is offline. Open a terminal once it reconnects.") : undefined} onClick={() => openTerminal({ node: terminalNode(device), create: true })}><SquareTerminal size={16} aria-hidden="true" />{t("打开终端", "Open terminal")}</button>
       </div>
     </div>
-    <Tabs label={t("设备分区", "Device sections")} items={tabs.map(item => ({ to: devicePath(device, item === "overview" ? "" : item), label: labels[item] }))} />
+    <Tabs label={t("设备分区", "Device sections")} items={tabs.map(item => ({ to: devicePath(device, item === "overview" ? "" : item), label: labels[item], icon: tabIcons[item] }))} />
     {tab === "overview" && <Overview device={device} />}
     {tab === "desktop" && <DesktopTab device={device} />}
     {tab === "browser" && <BrowserTab device={device} />}

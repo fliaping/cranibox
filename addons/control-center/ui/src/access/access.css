@@ -15,8 +15,8 @@
 .cx-access-banner { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 44px; padding: 6px 8px 6px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; font-size: var(--text-sm); overflow-wrap: anywhere; }
 .cx-access-banner small { display: block; margin-top: 4px; }
 .cx-access-surfaces { display: grid; gap: 8px; }
-.cx-main > .cx-access-surfaces { position: sticky; top: 52px; z-index: 14; background: var(--bg); flex-shrink: 0; padding: 8px var(--space-8) 0; max-height: 40vh; overflow: auto; }
-.cx-main > .cx-access-surfaces > * { width: 100%; max-width: calc(1160px - 2 * var(--space-8)); margin-inline: auto; }
+.cx-main > .cx-access-surfaces { position: sticky; top: var(--topbar-height); z-index: 14; background: var(--bg); flex-shrink: 0; padding: 8px var(--page-gutter) 0; max-height: 40vh; overflow: auto; }
+.cx-main > .cx-access-surfaces > * { width: 100%; max-width: calc(1312px - 2 * var(--page-gutter)); margin-inline: auto; }
 .cx-main > .cx-access-surfaces .cx-alert { margin-bottom: 0; }
 .cx-main > .cx-access-surfaces:empty { padding: 0; }
 .terminal-window > .cx-access-surfaces { flex-shrink: 0; padding: 8px; max-height: 40vh; overflow: auto; }
@@ -67,11 +67,6 @@
 .cx-access-drawer { max-height: 90vh; overflow: auto; }
 @media (min-width: 900px) { .cx-sheet.cx-access-drawer { margin: 0 0 0 auto; height: 100dvh; max-height: 100dvh; width: min(560px, 100vw); border-radius: 0; border-block: 0; } }
 @media (max-width: 520px) { .cx-access-row { grid-template-columns: 1fr; gap: 2px; } }
-.cx-segment { display: inline-flex; flex-wrap: wrap; gap: 0; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; width: fit-content; }
-.cx-segment button { border: 0; background: transparent; color: inherit; padding: 8px 16px; font: inherit; cursor: pointer; min-height: 36px; }
-.cx-segment button + button { border-left: 1px solid var(--border); }
-.cx-segment button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
-.cx-segment button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .cx-access-jev { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; margin: 12px 0; }
 .cx-access-jev input { max-width: 120px; }
 
@@ -87,7 +82,7 @@
 .cx-access-level span { display: grid; gap: 2px; min-width: 0; }
 .cx-access-level small { color: var(--muted); font-size: 13px; line-height: 1.5; }
 .cx-access-level:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
-.cx-access-level-select { min-width: 132px; }
+.cx-select.cx-access-level-select { width: auto; min-width: 132px; max-width: 100%; font-size: var(--text-sm); }
 .cx-access-list { display: grid; }
 .cx-access-list > .cx-between { padding: 10px 0; border-top: 1px solid var(--border); gap: 12px; }
 .cx-access-list > .cx-between:first-child { border-top: 0; }

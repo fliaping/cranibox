@@ -121,7 +121,7 @@ export function RemoteSpaces({ client, language, phaseName, onDevices }: {
       return <article key={source.node} className="remote-space-source" aria-label={source.node}>
         <div className="remote-space-source-head">
           <div className="remote-device-identity">
-            <span className="remote-device-icon"><DeviceIcon kind={dev.kind} size={16} /></span>
+            <span className="remote-device-icon"><DeviceIcon device={{ kind: dev.kind, name: dev.label }} size={16} /></span>
             <strong>{dev.label}{dev.rawHidden && <span className="cx-sr"> {dev.rawHidden}</span>}</strong>
             {dev.shortId && <span className="cx-id-pill">{dev.shortId}</span>}
           </div>
@@ -147,7 +147,7 @@ export function RemoteSpaces({ client, language, phaseName, onDevices }: {
           return <article key={source.node} className="remote-space-issue" aria-label={source.node}>
             <div className="remote-space-issue-head">
               <div className="remote-device-identity">
-                <span className="remote-device-icon"><DeviceIcon kind={dev.kind} size={15} /></span>
+                <span className="remote-device-icon"><DeviceIcon device={{ kind: dev.kind, name: dev.label }} size={15} /></span>
                 <strong>{dev.label}{dev.rawHidden && <span className="cx-sr"> {dev.rawHidden}</span>}</strong>
                 {dev.shortId && <span className="cx-id-pill">{dev.shortId}</span>}
               </div>

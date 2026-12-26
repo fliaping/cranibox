@@ -1,9 +1,9 @@
 import { CornerDownLeft, Search, type LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Translate } from "./ui";
+import { AgentIcon, type Translate } from "./ui";
 
 /** One thing the palette can do. `words` adds search terms that are not shown. */
-export type Command = { id: string; group: string; label: string; hint?: string; words?: string; icon: LucideIcon; run: () => void };
+export type Command = { id: string; group: string; label: string; hint?: string; agent?: string; words?: string; icon: LucideIcon; run: () => void };
 
 function matches(command: Command, query: string) {
   const text = (command.label + " " + (command.hint || "") + " " + (command.words || "") + " " + command.group).toLowerCase();
@@ -52,7 +52,7 @@ export function Palette({ commands, onClose, t }: { commands: Command[]; onClose
           const selected = found[current] === command;
           return <div key={command.id} id={"cx-palette-" + command.id} role="option" aria-selected={selected} className="cx-palette-item"
             onMouseMove={() => { if (!selected) setActive(found.indexOf(command)); }} onClick={() => run(command)}>
-            <command.icon size={17} aria-hidden="true" /><span className="cx-grow">{command.label}</span>
+            {command.agent ? <AgentIcon id={command.agent} /> : <command.icon size={17} aria-hidden="true" />}<span className="cx-grow">{command.label}</span>
             {command.hint && <small>{command.hint}</small>}{selected && <CornerDownLeft size={14} aria-hidden="true" />}
           </div>;
         })}

@@ -231,7 +231,7 @@ export function DeviceGraph() {
               <circle r={R + 6} className="cxg-halo" filter="url(#cxg-soft)" />
               <circle r={R} className="cxg-disc" />
               <circle r={R} className="cxg-ring" />
-              <g transform="translate(-11,-11)" className="cxg-icon"><DeviceIcon kind={node.device?.kind || "laptop"} size={22} /></g>
+              <g transform="translate(-11,-11)" className="cxg-icon"><DeviceIcon device={node.device} size={22} /></g>
               <text y={R + 20} textAnchor="middle" className="cxg-name">{short(node.name, 18)}</text>
               {node.sub && <text y={R + 35} textAnchor="middle" className="cxg-sub">{node.sub}</text>}
             </g>;

@@ -44,7 +44,7 @@ svg { flex-shrink: 0; }
 .welcome-panel h2 { font-size: clamp(22px, 2.1vw, 28px); margin-bottom: 8px; letter-spacing: -.5px; }
 .welcome-panel p { color: var(--muted); margin-bottom: 24px; }
 .workspace-illustration { flex-shrink: 0; display: grid; justify-items: center; gap: 12px; width: 210px; align-self: stretch; align-content: center; }
-.illustration-box { display: grid; place-items: center; height: 116px; width: 116px; border: 1px solid var(--border); border-radius: 24px; background: var(--accent-soft); color: var(--good); }
+.workspace-illustration .cx-brand-mark { width: 132px; }
 .illustration-label { font: 9px var(--mono); letter-spacing: 2px; color: var(--muted); }
 .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-bottom: 24px; }
 .metric-card { border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 20px; background: var(--surface); display: flex; flex-direction: column; min-width: 0; }

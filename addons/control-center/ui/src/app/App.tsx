@@ -1,6 +1,6 @@
 import { AccessLog, AccessSurfaces } from "../access/Access";
 import { RemoteApprovals, useRemote } from "../access/Remote";
-import { Activity, Bot, LayoutDashboard, PanelsTopLeft, ShieldCheck, Boxes, Globe, Inbox, Languages, Menu, Monitor, Moon, Plus, RefreshCw, Search, Settings as SettingsIcon, SquareTerminal, Sun, X, type LucideIcon } from "lucide-react";
+import { Activity, Bot, LayoutDashboard, PanelsTopLeft, History as HistoryIcon, ListChecks, Network, Fingerprint, PlugZap, SlidersHorizontal, MonitorSmartphone, ShieldCheck, Boxes, Globe, Inbox, Languages, Menu, Monitor, Moon, Plus, RefreshCw, Search, Settings as SettingsIcon, SquareTerminal, Sun, X, type LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Overlays } from "../overlays";
@@ -24,9 +24,9 @@ import { Palette, type Command } from "./Palette";
 import { SetupGuide } from "./Setup";
 import { resolvedTheme, stored, useApp } from "./store";
 import { useTerminalNode } from "./targets";
-import { Alert, deviceKind, DeviceIcon, Empty, Loading, PageHead, Sheet, StatusButton, SubTabs, Tabs, formatDeviceLabel, isThis, type TabItem, type Translate } from "./ui";
+import { Alert, deviceIcon, DeviceIcon, Empty, Loading, PageHead, Sheet, StatusButton, SubTabs, Tabs, formatDeviceLabel, isThis, type TabItem, type Translate } from "./ui";
 import { agentNames } from "../personal/api";
-import { Agents, Brand, NewSession, Sessions, startPath, Studio } from "./Studio";
+import { Agents, NewSession, Sessions, startPath, Studio } from "./Studio";
 import "./app.css";
 import "./studio.css";
 
@@ -41,11 +41,11 @@ function pages(waiting: number): Page[] {
     { path: "/app/devices", section: "devices", title: t => t("设备", "Devices"), element: <Devices /> },
     { path: "/app/setup", section: "devices", title: t => t("设置向导", "Setup guide"), element: <SetupGuide /> },
     // Inbox: everything that waits for a decision, and the record of what was decided.
-    { path: "/app/inbox", section: "inbox", title: t => t("审批", "Approvals"), heading: true, description: t => t("配对、Agent 工具、屏幕控制：重要的事先经过你。", "Pairing, agent tools, screen control: important things come to you first."), element: <Approvals /> },
+    { path: "/app/inbox", section: "inbox", title: t => t("审批", "Approvals"), heading: true, description: t => t("核对设备配对、工具调用和屏幕控制请求。", "Review pairing, agent tool and screen control requests."), element: <Approvals /> },
     { path: "/app/approvals", section: "inbox", title: t => t("其他设备的请求", "On other devices"), element: <RemoteApprovals /> },
     { path: "/app/access-log", section: "inbox", title: t => t("操作记录", "Operation log"), element: <AccessLog /> },
     { path: "/app/settings", section: "settings", title: t => t("通用", "General"), heading: true, description: t => t("更新、外观、语言与隐私。", "Updates, appearance, language and privacy."), element: <Settings /> },
-    { path: "/app/this", section: "settings", title: t => t("能力与权限", "Capabilities & permissions"), heading: true, description: t => t("这台设备提供的终端、桌面、Computer Use 与浏览器：安装、系统授权与共享。", "Terminal, desktop, Computer Use and browser on this device: install, system permissions and sharing."), element: <Capabilities /> },
+    { path: "/app/this", section: "settings", title: t => t("能力与权限", "Capabilities & permissions"), heading: true, description: t => t("管理本机终端、桌面、Computer Use 和浏览器的授权与共享。", "Terminal, desktop, Computer Use and browser on this device: install, system permissions and sharing."), element: <Capabilities /> },
     { path: "/nodes", section: "settings", title: t => t("网络", "Network"), element: <NetworkPage /> },
     { path: "/app/identity", section: "settings", title: t => t("身份与安全", "Identity & security"), heading: true, description: t => t("身份码、恢复码，以及移除丢失的设备。", "Identity code, recovery code, and removing a lost device."), element: <IdentitySettings /> },
     { path: "/app/agent-access", section: "settings", title: t => t("Agent 接入", "Agent access"), heading: true, description: t => t("让 Codex、Claude Code 等 Agent 使用你的设备。", "Let Codex, Claude Code and other agents use your devices."), element: <AgentAccess /> },
@@ -63,15 +63,15 @@ function pages(waiting: number): Page[] {
 /** What you work with, then how the app is set up: the sidebar keeps the two apart. */
 const sections: { id: SectionId; to: string; icon: LucideIcon; label: (t: Translate) => string }[] = [
   { id: "studio", to: "/app/home", icon: LayoutDashboard, label: t => t("工作台","Home") },
-  { id: "devices", to: "/app/devices", icon: Monitor, label: t => t("设备", "Devices") },
+  { id: "devices", to: "/app/devices", icon: MonitorSmartphone, label: t => t("设备", "Devices") },
   { id: "agents", to: "/app/agents", icon: Bot, label: t => t("Agent 中心","Agents") },
   { id: "sessions", to: "/app/sessions", icon: PanelsTopLeft, label: t => t("会话","Sessions") },
   { id: "inbox", to: "/app/inbox", icon: Inbox, label: t => t("待办", "Inbox") },
   { id: "settings", to: "/app/settings", icon: SettingsIcon, label: t => t("设置", "Settings") },
 ];
 function sectionTabs(section: SectionId, t: Translate, workspace: boolean, approvals: number, remote: number): TabItem[] {
-  if (section === "inbox") return [{ to: "/app/inbox", label: t("审批", "Approvals"), count: approvals }, { to: "/app/approvals", label: t("其他设备的请求", "On other devices"), count: remote }, { to: "/app/access-log", label: t("操作记录", "Operation log") }];
-  if (section === "settings") return [{ to: "/app/settings", label: t("通用", "General") }, { to: "/app/this", label: t("能力与权限", "Capabilities") }, { to: "/nodes", label: t("网络", "Network") }, { to: "/app/identity", label: t("身份与安全", "Identity & security") }, { to: "/app/agent-access", label: t("Agent 接入", "Agent access") }, ...(workspace ? [{ to: "/overview", label: t("工作区", "Workspace") }] : [])];
+  if (section === "inbox") return [{ to: "/app/inbox", icon: ListChecks, label: t("审批", "Approvals"), count: approvals }, { to: "/app/approvals", icon: MonitorSmartphone, label: t("其他设备的请求", "On other devices"), count: remote }, { to: "/app/access-log", icon: HistoryIcon, label: t("操作记录", "Operation log") }];
+  if (section === "settings") return [{ to: "/app/settings", icon: SlidersHorizontal, label: t("通用", "General") }, { to: "/app/this", icon: ShieldCheck, label: t("能力与权限", "Capabilities") }, { to: "/nodes", icon: Network, label: t("网络", "Network") }, { to: "/app/identity", icon: Fingerprint, label: t("身份与安全", "Identity & security") }, { to: "/app/agent-access", icon: PlugZap, label: t("Agent 接入", "Agent access") }, ...(workspace ? [{ to: "/overview", icon: Boxes, label: t("工作区", "Workspace") }] : [])];
   return [];
 }
 /** First launch on a node that remembers preferences (browser storage covers demo nodes). */
@@ -150,7 +150,7 @@ export function Shell(_props: { chatUrl?: string }) {
     const result: Command[] = [];
     for (const item of sorted) {
       const name = formatDeviceLabel(item.name, item.node_id, t).label, local = isThis(item);
-      result.push({ id: "device-" + item.node_id, group: deviceGroup, label: name, hint: local ? t("本机", "This device") : item.online ? t("在线", "Online") : t("离线", "Offline"), words: item.node_id, icon: Monitor, run: () => navigate(devicePath(item)) });
+      result.push({ id: "device-" + item.node_id, group: deviceGroup, label: name, hint: local ? t("本机", "This device") : item.online ? t("在线", "Online") : t("离线", "Offline"), words: item.node_id, icon: deviceIcon(item), run: () => navigate(devicePath(item)) });
     }
     for (const item of sorted) {
       const name = formatDeviceLabel(item.name, item.node_id, t).label, local = isThis(item);
@@ -161,19 +161,19 @@ export function Shell(_props: { chatUrl?: string }) {
     }
     result.push({ id:"new-session", group:actionGroup, label:t("新建会话","New session"), words:"agent terminal 终端", icon: PanelsTopLeft, run:()=>navigate(startPath()) });
     for (const agent of app.agents.filter(a=>a.installed)) {
-      result.push({ id:"agent-"+agent.id, group:t("本机 Agent","Local agents"), label:agentNames[agent.id] || agent.id, hint:t("新建会话","New session"), icon: Bot, run:()=>navigate(startPath(agent.id)) });
+      result.push({ id:"agent-"+agent.id, group:t("本机 Agent","Local agents"), label:agentNames[agent.id] || agent.id, hint:t("新建会话","New session"), agent: agent.id, icon: Bot, run:()=>navigate(startPath(agent.id)) });
     }
     result.push({ id: "add-device", group: actionGroup, label: t("添加设备", "Add device"), words: "pair 配对 invite", icon: Plus, run: () => setPairing(true) });
     for (const item of sections) {
       result.push({ id: "section-" + item.id, group: pageGroup, label: item.label(t), icon: item.icon, run: () => navigate(item.to) });
-      for (const tab of sectionTabs(item.id, t, hasWorkspace, 0, 0).slice(1)) result.push({ id: "page-" + tab.to, group: pageGroup, label: item.label(t) + " › " + tab.label, icon: item.icon, run: () => navigate(tab.to) });
+      for (const tab of sectionTabs(item.id, t, hasWorkspace, 0, 0).slice(1)) result.push({ id: "page-" + tab.to, group: pageGroup, label: item.label(t) + " › " + tab.label, icon: tab.icon || item.icon, run: () => navigate(tab.to) });
     }
     result.push({ id: "theme", group: preferenceGroup, label: dark ? t("切换到浅色主题", "Switch to the light theme") : t("切换到深色主题", "Switch to the dark theme"), words: "theme dark light 主题", icon: dark ? Sun : Moon, run: () => setTheme(dark ? "light" : "dark") });
     result.push({ id: "language", group: preferenceGroup, label: locale.startsWith("zh") ? "Switch to English" : "切换到中文", words: "language 语言", icon: Languages, run: () => setLocale(locale.startsWith("zh") ? "en" : "zh-cn") });
     return result;
   }, [app.agents, devices, t, hasWorkspace, dark, locale, navigate, openTerminal, terminalNode, setPairing, setTheme, setLocale]);
   const tabs = device ? [] : sectionTabs(section, t, hasWorkspace, approvals.length, remoteWaiting);
-  const workspaceTabs: TabItem[] = [{ to: "/overview", label: t("概览", "Overview") }, { to: "/desktop", label: t("桌面", "Desktop") }, { to: "/services", label: t("服务", "Services") }, { to: "/network", label: t("域名与路由", "Domains & routes") }, { to: "/resources", label: "MCP & Skills" }, { to: "/browser", label: t("托管浏览器", "Managed browser") }, { to: "/performance", label: t("性能", "Performance") }, { to: "/diagnostics", label: t("诊断", "Diagnostics") }, { to: "/history", label: t("操作历史", "History") }];
+  const workspaceTabs: TabItem[] = [{ to: "/overview", icon: Boxes, label: t("概览", "Overview") }, { to: "/desktop", label: t("桌面", "Desktop") }, { to: "/services", label: t("服务", "Services") }, { to: "/network", label: t("域名与路由", "Domains & routes") }, { to: "/resources", label: "MCP & Skills" }, { to: "/browser", label: t("托管浏览器", "Managed browser") }, { to: "/performance", label: t("性能", "Performance") }, { to: "/diagnostics", label: t("诊断", "Diagnostics") }, { to: "/history", label: t("操作历史", "History") }];
   const inWorkspace = workspacePaths.includes(path);
   const currentSection = sections.find(item => item.id === section)!;
   const closeMenu = (focus: "main" | "trigger") => { setMenu(false); requestAnimationFrame(() => (focus === "main" ? main.current : trigger.current)?.focus()); };
@@ -188,7 +188,7 @@ export function Shell(_props: { chatUrl?: string }) {
     <a className="cx-skip" href="#main-content" onClick={event => { event.preventDefault(); main.current?.focus(); }}>{t("跳至主要内容", "Skip to main content")}</a>
     <aside ref={sidebar} id="app-navigation" className={"cx-sidebar " + (menu ? "open" : "")} role={menu ? "dialog" : undefined} aria-modal={menu || undefined} aria-label={menu ? t("导航", "Navigation") : undefined}>
       <div className="cx-sidebar-head">
-        <Link className="cx-brand" to="/app/home"><Brand/><strong>CraniBox</strong>{locale.startsWith("zh") && <small>脑壳</small>}</Link>
+        <Link className="cx-brand" to="/app/home"><span className="cx-brand-mark" aria-hidden="true" /><strong>CraniBox</strong>{locale.startsWith("zh") && <small>脑壳</small>}</Link>
         {menu && <button className="cx-icon-btn" aria-label={t("关闭导航", "Close navigation")} onClick={() => closeMenu("trigger")}><X size={18} aria-hidden="true" /></button>}
       </div>
       <button className="cx-search" onClick={() => { setMenu(false); setPalette(true); }}><Search size={15} aria-hidden="true" /><span>{t("搜索或跳转…", "Search or jump to…")}</span><kbd aria-hidden="true">{shortcut}</kbd></button>
@@ -199,7 +199,7 @@ export function Shell(_props: { chatUrl?: string }) {
         <div className="cb-shortcuts">
           <div className="cb-nav-title">{t("我的设备","My devices")}<button className="cx-icon-btn small" onClick={()=>{setMenu(false);setPairing(true)}} aria-label={t("配对设备","Pair device")}><Plus size={15}/></button></div>
           {devices.filter(d=>isThis(d)||!d.relation||d.relation==="peer").filter(d=>!d.guest).sort((a,b)=>Number(isThis(b))-Number(isThis(a))||Number(b.online)-Number(a.online)||a.name.localeCompare(b.name)).slice(0,8).map(d=><Link className="cx-nav-link" to={devicePath(d)} key={d.node_id} aria-current={path.startsWith(devicePath(d))?"page":undefined} title={d.name}>
-            <DeviceIcon kind={deviceKind(d)} size={16}/><span className="cx-grow">{formatDeviceLabel(d.name,d.node_id,t).label}</span>
+            <DeviceIcon device={d} size={16}/><span className="cx-grow">{formatDeviceLabel(d.name,d.node_id,t).label}</span>
             {isThis(d) ? <small>{t("本机","Local")}</small> : <i className={"cb-dot "+(d.online?"on":"")} aria-label={d.online?t("在线","Online"):t("离线","Offline")}/>}
           </Link>)}
         </div>

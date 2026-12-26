@@ -1,13 +1,9 @@
 import {
   ArrowRight,
   ArrowUpRight,
-  Bot,
-  Box,
-  Cable,
   ChevronRight,
   CirclePlus,
   CloudOff,
-  Cpu,
   Globe,
   LockKeyhole,
   Monitor,
@@ -19,7 +15,7 @@ import {
   Unplug,
   Workflow,
 } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { agentNames, type Agent, type Device } from "../personal/api";
 import { useTerminalEnvironment } from "../terminal/TerminalEnvironment";
@@ -29,9 +25,9 @@ import { devicePath, MacPermissionBanner, since } from "./Home";
 import { useApp } from "./store";
 import { useTerminalNode } from "./targets";
 import {
+  AgentIcon,
   Alert,
   DeviceIcon,
-  deviceKind,
   Empty,
   formatDeviceLabel,
   isThis,
@@ -42,96 +38,6 @@ import {
   type Translate,
 } from "./ui";
 import { relationLabel, relationOf } from "./relations";
-
-export function Brand() {
-  return (
-    <svg width="36" height="38" viewBox="0 0 40 42" fill="none" aria-hidden="true">
-      <path d="M18 1.9q2-1.2 4 0l15 8.5-9 5.1-8-4.6-8 4.6 8 4.6 8-4.6 9 5.1-17 9.8L3 20.6v-10z" fill="#7775ff" />
-      <path d="M3 10.5 20 20v20L5 31.5Q3 30.3 3 28Z" fill="#4a48e9" />
-      <path d="m20 20 17-9.5v9.9l-8.5 4.9V30l8.5-4.8V29q0 1.5-2 2.7L20 40z" fill="#3738bc" />
-      <path d="M3 10.5 20 20l8.5-4.8-8.5-5-8.4 4.9" fill="#adafff" />
-      <path d="m11.5 15.2 8.5 4.9v9.7l-8.5-4.9z" fill="#fff" opacity=".95" />
-    </svg>
-  );
-}
-
-function Core() {
-  const id = useId().replace(/:/g, "");
-  const paint = (s: string) => "url(#" + id + s + ")";
-  return (
-    <svg className="cb-core" viewBox="0 0 200 182" fill="none" aria-hidden="true">
-      <defs>
-        {[
-          ["top", "#c8f5ff", "#8484ff"],
-          ["left", "#958aff", "#4538e7"],
-          ["right", "#566dff", "#3230bf"],
-          ["ice", "#ffffff", "#a3b8ff"],
-        ].map(([key, a, b]) => (
-          <linearGradient key={key} id={id + key} x2=".55" y2="1">
-            <stop stopColor={a} />
-            <stop offset="1" stopColor={b} />
-          </linearGradient>
-        ))}
-        <radialGradient id={id + "glow"}>
-          <stop stopColor="#4a48ed" stopOpacity=".46" />
-          <stop offset="1" stopColor="#697dff" stopOpacity="0" />
-        </radialGradient>
-      </defs>
-      <ellipse cx="100" cy="144" rx="96" ry="36" fill={paint("glow")} />
-      {[10, 0].map((y) => (
-        <path
-          key={y}
-          transform={"translate(0 " + y + ")"}
-          d="M23 119 100 80l77 39-77 39z"
-          fill="#7685ff"
-          fillOpacity=".11"
-          stroke="#95a6ff"
-          strokeOpacity=".64"
-        />
-      ))}
-      <g strokeLinejoin="round" strokeWidth="1.2">
-        <path
-          d="M100 14 159 45Q164 48 164 54V111Q164 117 158 120L106 149Q100 152 94 149L42 120Q36 117 36 111V54Q36 48 41 45Z"
-          fill={paint("left")}
-          stroke="#7269fd"
-        />
-        <path d="M100 82 164 49V111Q164 117 158 120L106 149Q102 151 100 150Z" fill={paint("right")} />
-        <path
-          d="M40 46 94 17Q100 13 106 17L160 46Q165 49 159 52L106 81Q100 85 94 81L41 52Q35 49 40 46Z"
-          fill={paint("top")}
-          stroke={paint("ice")}
-        />
-        <path d="M37 56 100 90 163 56M37 109 100 143 163 109M100 84V150" stroke="#d5deff" opacity=".55" />
-        <path d="m47 49 53-28 53 28-53 29z" stroke="white" opacity=".62" />
-        <g stroke="#fff" strokeWidth="3.2" strokeLinecap="round">
-          <path d="M51 91v-9l12 6 9-5 13 7v12l-11 6v10m-14-13 14 7m38 3 12-7V93l15-8V73m-15 29 16-9 9 5v8" opacity=".9" />
-          {[
-            [51, 91],
-            [72, 83],
-            [60, 105],
-            [74, 118],
-            [112, 115],
-            [139, 73],
-            [149, 106],
-            [124, 102],
-          ].map(([x, y]) => (
-            <circle key={x} cx={x} cy={y} r="3" fill="#fff" strokeWidth="1.5" />
-          ))}
-          <path d="m78 48 19-10 13 7 9-5m-22-2v14l14 7m-14-7-9 5" />
-          {[
-            [78, 48],
-            [97, 38],
-            [119, 40],
-            [111, 59],
-            [88, 57],
-          ].map(([x, y]) => (
-            <ellipse key={x} cx={x} cy={y} rx="4.4" ry="2.7" fill="white" stroke="none" />
-          ))}
-        </g>
-      </g>
-    </svg>
-  );
-}
 
 function label(d: Device, t: Translate) {
   return formatDeviceLabel(d.name, d.node_id, t).label;
@@ -322,7 +228,7 @@ function Mesh() {
         </svg>
         {thisDevice && (
           <Link className="cb-core-link" to={devicePath(thisDevice)}>
-            <Core />
+            <span className="cx-brand-mark" aria-hidden="true" />
             <b>{label(thisDevice, t)}</b>
             <small>
               <i className="cb-dot on" />
@@ -340,7 +246,7 @@ function Mesh() {
               style={{ left: positions[i].x + "%", top: positions[i].y + "%" }}
             >
               <span className="cb-node-icon">
-                <DeviceIcon kind={deviceKind(d)} size={21} />
+                <DeviceIcon device={d} size={21} />
                 <i className={"cb-dot " + (d.online ? "on" : "")} />
               </span>
               <span className="cx-grow">
@@ -373,20 +279,6 @@ function Mesh() {
   );
 }
 
-function AgentTile({ agent }: { agent: Agent }) {
-  const Icon =
-    (
-      { codex: Box, "claude-code": Cpu, openclaw: Workflow, hermes: Cable, pi: Bot, "deepseek-harness": Globe } as Record<
-        string,
-        typeof Box
-      >
-    )[agent.id] || Bot;
-  return (
-    <span className={"cb-agent-icon cb-" + agent.id}>
-      <Icon size={21} />
-    </span>
-  );
-}
 function AgentRow({ agent, compact = false }: { agent: Agent; compact?: boolean }) {
   const { t, api, refresh } = useApp();
   const [confirm, setConfirm] = useState(false),
@@ -407,8 +299,8 @@ function AgentRow({ agent, compact = false }: { agent: Agent; compact?: boolean 
     }
   }
   return (
-    <div className="cb-line">
-      <AgentTile agent={agent} />
+    <div className="cb-line cb-agent-row">
+      <AgentIcon id={agent.id} />
       <div className="cx-grow">
         <b>{name}</b>
         <small>
@@ -513,7 +405,7 @@ export function Agents() {
             .filter((a) => Object.hasOwn(commands, a.id))
             .map((a) => (
               <div key={a.id} className="cb-line">
-                <AgentTile agent={a} />
+                <AgentIcon id={a.id} />
                 <div className="cx-grow">
                   <b>{agentLabel(a.id)}</b>
                   <small>
@@ -569,7 +461,7 @@ function QuickDevice({ d }: { d: Device }) {
     <div className="cb-line">
       <Link className="cb-device-link" to={devicePath(d)}>
         <span className="cb-node-icon">
-          <DeviceIcon kind={deviceKind(d)} size={20} />
+          <DeviceIcon device={d} size={20} />
         </span>
         <span className="cx-grow">
           <b>{label(d, t)}</b>

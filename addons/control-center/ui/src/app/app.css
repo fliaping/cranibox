@@ -10,7 +10,14 @@
 .cx-sidebar { position: fixed; inset: 0 auto 0 0; z-index: 30; width: 232px; display: flex; flex-direction: column; background: var(--sidebar); border-right: 1px solid var(--border); }
 .cx-sidebar-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-4) var(--space-3) var(--space-3) var(--space-4); }
 .cx-brand { display: flex; align-items: center; gap: 10px; color: var(--text); min-height: 32px; }
-.cx-brand-mark { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--accent); color: var(--on-accent); flex-shrink: 0; }
+/* The native app asset includes transparent padding. */
+.cx-brand-mark {
+  display: block;
+  flex: none;
+  width: 46px;
+  aspect-ratio: 1;
+  background: center / contain no-repeat url('../../../../../apps/node-desktop/src-tauri/icons/source/cranibox-icon.svg');
+}
 .cx-brand strong { font-size: 16px; font-weight: 700; letter-spacing: -.02em; }
 .cx-search { display: flex; align-items: center; gap: var(--space-2); margin: 0 var(--space-3) var(--space-3); min-height: 34px; padding: 0 8px 0 10px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); color: var(--muted); font-size: var(--text-sm); text-align: left; }
 .cx-search:hover { border-color: var(--border-strong); color: var(--text); }

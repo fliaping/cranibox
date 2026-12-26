@@ -1,5 +1,10 @@
 import {
   Bell,
+  Bot,
+  MessageSquare,
+  Link2,
+  ShieldCheck,
+  SlidersHorizontal,
   Check,
   Globe,
   Laptop,
@@ -14,6 +19,7 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { NavLink } from "react-router-dom";
+import { agentNames } from "../personal/api";
 import type { Approval, Device, Invite, PairPurpose, Pill as StatusData } from "../personal/api";
 import { Direction, hopName, purposeInfo } from "./relations";
 
@@ -32,9 +38,9 @@ export function PageHead({ title, description, actions }: { title: string; descr
 export function Section({ title, description, actions, children, label }: { title: string; description?: ReactNode; actions?: ReactNode; children: ReactNode; label?: string }) {
   return <section className="cx-section" aria-label={label || title}><div className="cx-section-head"><div><h2>{title}</h2>{description && <p>{description}</p>}</div>{actions && <div className="cx-actions">{actions}</div>}</div>{children}</section>;
 }
-export type TabItem = { to: string; label: string; count?: number; end?: boolean };
+export type TabItem = { to: string; label: string; icon?: LucideIcon; count?: number; end?: boolean };
 export function Tabs({ items, label }: { items: TabItem[]; label: string }) {
-  return <nav className="cx-tabs" aria-label={label}>{items.map(item => <NavLink key={item.to} to={item.to} end={item.end ?? true} className="cx-tab">{item.label}{!!item.count && <span className="cx-count">{item.count}</span>}</NavLink>)}</nav>;
+  return <nav className="cx-tabs" aria-label={label}>{items.map(item => <NavLink key={item.to} to={item.to} end={item.end ?? true} className="cx-tab">{item.icon && <item.icon size={16} aria-hidden="true" />}{item.label}{!!item.count && <span className="cx-count">{item.count}</span>}</NavLink>)}</nav>;
 }
 export function SubTabs({ items, label }: { items: TabItem[]; label: string }) {
   return <nav className="cx-subtabs" aria-label={label}>{items.map(item => <NavLink key={item.to} to={item.to} end={item.end ?? true}>{item.label}</NavLink>)}</nav>;
@@ -117,14 +123,22 @@ export function capabilityName(id: string, t: Translate) {
     spaces: t("虚拟空间", "Virtual spaces"), llm: t("模型调用", "Model access"), vault: t("凭据同步", "Credential sync"),
   } as Record<string, string>)[id] || id;
 }
-export function deviceKind(d: Device) {
-  if (/book|laptop|notebook/i.test(d.name+" "+d.kind)) return "laptop";
-  if (/phone|mobile/i.test(d.kind)) return "phone";
-  if (/linux|ubuntu|debian|server|nas|fnos/i.test([d.kind,d.os_version,d.name].join(" "))) return "server";
-  return "desktop";
+export function AgentIcon({ id }: { id: string }) {
+  return <span className="cb-agent-icon" aria-hidden="true">
+    {Object.hasOwn(agentNames, id) ? <span className={"cb-logo cb-" + id} /> : <Bot size={20} />}
+  </span>;
 }
-export function DeviceIcon({ kind, size = 22 }: { kind: string; size?: number }) {
-  const Icon = kind === "server" ? Server : kind === "phone" || kind === "mobile" ? Smartphone : kind === "desktop" ? Monitor : Laptop;
+
+type DeviceDescription = Pick<Device, "kind" | "name">;
+export function deviceIcon(device: DeviceDescription) {
+  const { kind, name } = device;
+  if (/phone|mobile/i.test(kind)) return Smartphone;
+  if (/book|laptop|notebook/i.test(name + " " + kind)) return Laptop;
+  if (/server|nas|fnos/i.test(kind + " " + name)) return Server;
+  return Monitor;
+}
+export function DeviceIcon({ device, size = 22 }: { device?: DeviceDescription; size?: number }) {
+  const Icon = device ? deviceIcon(device) : Monitor;
   return <Icon size={size} aria-hidden="true" />;
 }
 export function isThis(device: Device) { return device.badges.includes("this"); }
@@ -180,12 +194,17 @@ export function approvalTitle(card: Approval, t: Translate) {
     model_write: t("确认修改模型配置", "Confirm model settings"),
   } as Record<string, string>)[card.kind] || t("需要你确认", "Needs your attention");
 }
+const approvalIcons: Record<string, LucideIcon> = {
+  pairing: Link2, message: MessageSquare, capability: ShieldCheck,
+  agent_tool: Bot, computer_use: MousePointerClick, model_write: SlidersHorizontal,
+};
 export function ApprovalCard({ card, t, busy, deviceName, onDecide }: { card: Approval; t: Translate; busy: boolean; deviceName: (node: string) => string; onDecide: (action: string) => void }) {
+  const Icon = approvalIcons[card.kind] || Bell;
   const expired = !!card.expires_at && card.expires_at * 1000 <= Date.now();
   const source = card.from_node ? deviceName(card.from_node) : card.agent || deviceName(card.on_node);
   return <Card className="cx-approval pa-approval">
     <div className="cx-card-head">
-      <span className="cx-card-icon"><Bell size={19} aria-hidden="true" /></span>
+      <span className="cx-card-icon"><Icon size={19} aria-hidden="true" /></span>
       <div className="cx-grow"><h3>{approvalTitle(card, t)}</h3><small className="cx-muted">{source}</small></div>
       <Pill tone={card.risk === "high" ? "warn" : ""}>{card.risk === "high" ? t("高风险", "High risk") : t("待确认", "Pending")}</Pill>
     </div>

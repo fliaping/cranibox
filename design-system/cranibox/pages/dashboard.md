@@ -1,8 +1,8 @@
 # 脑壳 CraniBox · Control center
 
-The cube represents the device in front of you. Its circuit traces and the
-connections to surrounding machines form the visual identity. The cube opens
-the local device. Each surrounding node opens a real peer. A user should be
+Use the desktop app’s green three-cube mark in the sidebar, on the startup
+screen and at the center of the network map. The center opens the local
+device. Each surrounding node opens a real peer. A user should be
 able to answer three questions from Home.
 
 - Which devices can I reach?
@@ -45,18 +45,17 @@ at 860px. Allow wrapping within cards and keep actions visible on small screens.
 ## Visual language
 
 Use system fonts with local Chinese fallbacks. Reserve monospace for commands,
-identifiers and paths. Use indigo for selection and primary actions, green for
-online states, and neutral grays for offline devices. Include text with status.
-Use the theme variables in `addons/control-center/ui/src/app/studio.css`.
+identifiers and paths. Use emerald for primary actions and mint for selections. Pair green online
+indicators and gray offline indicators with status labels. Use the theme variables in `addons/control-center/ui/src/theme.css`.
 
 | Variable | Light | Dark |
 | --- | --- | --- |
-| Page `--bg` | #f9fafc | #10121a |
-| Panel `--surface` | #ffffff | #191d29 |
-| Text `--text` | #171b2d | #f3f5ff |
-| Primary action `--primary` | #554ee7 | #625af2 |
-| Selected text `--accent-text` | #4b46ce | #b4b2ff |
-| Border `--border` | #e2e6ee | #2b3244 |
+| Page `--bg` | #f7f9fa | #101517 |
+| Panel `--surface` | #ffffff | #1a2226 |
+| Text `--text` | #142324 | #f1f6f5 |
+| Primary action `--primary` | #06795b | #49d7ac |
+| Selected text `--accent-text` | #06644e | #73e1bb |
+| Border `--border` | #dce5e5 | #303e42 |
 
 ## Verification
 
