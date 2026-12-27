@@ -145,12 +145,21 @@ mod native {
     }
 
     pub fn configure_recovery(set_startup: impl FnOnce(bool) -> anyhow::Result<()>) {
+        let locale = cranibox_node_desktop::i18n::resolve(
+            &cranibox_node::peer::config::path_for(&cranibox_node::settings::default_path()),
+        );
         let run = || -> anyhow::Result<()> {
             let enabled = recovery("status")?;
             let message = if enabled {
-                "关闭登录后自动恢复？这将删除当前用户的 CraniBox 计划任务，切回普通登录启动。\n\nReturn to normal start at login and remove this user’s CraniBox recovery task?"
+                locale.text(
+                    "关闭登录后自动恢复？这将删除当前用户的 CraniBox 计划任务，切回普通登录启动。",
+                    "Return to normal start at login and remove this user’s CraniBox recovery task?",
+                )
             } else {
-                "启用登录后自动恢复？Windows 任务计划程序将在登录、解锁、重新连接远程会话或返回控制台后启动 CraniBox，异常退出后最多重试三次。需要先登录 Windows。\n\nEnable recovery at sign-in, unlock and session reconnection? Windows Task Scheduler will retry up to three times after a crash. Windows sign-in is required."
+                locale.text(
+                    "启用登录后自动恢复？Windows 任务计划程序将在登录、解锁、重新连接远程会话或返回控制台后启动 CraniBox，异常退出后最多重试三次。需要先登录 Windows。",
+                    "Enable recovery at sign-in, unlock and session reconnection? Windows Task Scheduler will retry up to three times after a crash. Windows sign-in is required.",
+                )
             };
             if dialog(message, MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES {
                 recovery(if enabled { "remove" } else { "enable" })?;
@@ -161,9 +170,12 @@ mod native {
                 set_startup(!enabled)?;
                 dialog(
                     if enabled {
-                        "自动恢复已关闭。 / Recovery disabled."
+                        locale.text("自动恢复已关闭。", "Recovery disabled.")
                     } else {
-                        "自动恢复已开启，下次登录生效。 / Recovery enabled at next sign-in."
+                        locale.text(
+                            "自动恢复已开启，下次登录生效。",
+                            "Recovery enabled at next sign-in.",
+                        )
                     },
                     MB_ICONINFORMATION,
                 );
@@ -171,10 +183,8 @@ mod native {
             Ok(())
         };
         if let Err(error) = run() {
-            dialog(
-                &format!("Windows 任务计划程序 / Task Scheduler\n\n{error}"),
-                MB_ICONERROR,
-            );
+            let title = locale.text("Windows 任务计划程序", "Task Scheduler");
+            dialog(&format!("{title}\n\n{error}"), MB_ICONERROR);
         }
     }
 
@@ -199,8 +209,14 @@ mod native {
         let Ok(_guard) = SETUP.try_lock() else {
             return;
         };
+        let locale = cranibox_node_desktop::i18n::resolve(
+            &cranibox_node::peer::config::path_for(&cranibox_node::settings::default_path()),
+        );
         if dialog(
-            "安装内置虚拟显示驱动 MttVDD 26.12.3？Windows 将请求管理员确认。安装后可在远程桌面的显示器菜单中添加虚拟屏。\n\nInstall the verified MttVDD driver? Windows may ask for administrator approval.",
+            locale.text(
+                "安装内置虚拟显示驱动 MttVDD 26.12.3？Windows 将请求管理员确认。安装后可在远程桌面的显示器菜单中添加虚拟屏。",
+                "Install the verified MttVDD 26.12.3 driver? Windows may ask for administrator approval. Afterward you can add virtual displays in the remote desktop menu.",
+            ),
             MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
         ) != IDYES
         {
@@ -209,14 +225,20 @@ mod native {
         match cranibox_node::desktop_service::tailremote::setup_display_driver(false) {
             Ok(0) => {
                 dialog(
-                    "虚拟显示驱动已就绪。请重新打开显示器菜单。\n\nDriver ready. Reopen the display menu.",
+                    locale.text(
+                        "虚拟显示驱动已就绪。请重新打开显示器菜单。",
+                        "Driver ready. Reopen the display menu.",
+                    ),
                     MB_ICONINFORMATION,
                 );
             }
             Ok(1) => {}
             Ok(2) => {
                 dialog(
-                    "请在设备管理器中启用 MttVDD。\n\nEnable MttVDD in Device Manager.",
+                    locale.text(
+                        "请在设备管理器中启用 MttVDD。",
+                        "Enable MttVDD in Device Manager.",
+                    ),
                     MB_ICONWARNING,
                 );
             }
@@ -225,10 +247,8 @@ mod native {
                     Err(err) => err.to_string(),
                     Ok(code) => format!("Installer exit code {code}"),
                 };
-                dialog(
-                    &format!("虚拟显示驱动安装失败 / MttVDD installation failed\n\n{reason}"),
-                    MB_ICONERROR,
-                );
+                let heading = locale.text("虚拟显示驱动安装失败", "MttVDD installation failed");
+                dialog(&format!("{heading}\n\n{reason}"), MB_ICONERROR);
             }
         }
     }
@@ -237,14 +257,23 @@ mod native {
         let Some(id) = candidate() else {
             return;
         };
+        let locale = cranibox_node_desktop::i18n::resolve(
+            &cranibox_node::peer::config::path_for(&cranibox_node::settings::default_path()),
+        );
         if dialog(
-            "断开当前 RDP 连接并将桌面移到控制台？\n\n可以继续使用 CraniBox。能访问这台电脑或虚拟机控制台的人也能看到和操作已解锁的桌面。Windows 原有锁屏策略仍生效。\n\nDisconnect RDP and leave this desktop unlocked on the console? Anyone with console access can see and control it until Windows locks.",
+            locale.text(
+                "断开当前 RDP 连接并将桌面移到控制台？\n\n可以继续使用 CraniBox。能访问这台电脑或虚拟机控制台的人也能看到和操作已解锁的桌面。Windows 原有锁屏策略仍生效。",
+                "Disconnect RDP and leave this desktop unlocked on the console?\n\nCraniBox stays connected. Anyone with console access can see and control it until Windows locks.",
+            ),
             MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
         ) == IDYES
             && !handoff(id)
         {
             dialog(
-                "Windows 未能切换桌面。请检查控制台是否空闲，以及当前账户是否有权限。也可以直接从虚拟机控制台登录。\n\nWindows could not transfer this session. Check permissions and console availability, or sign in at the console.",
+                locale.text(
+                    "Windows 未能切换桌面。请检查控制台是否空闲，以及当前账户是否有权限。也可以直接从虚拟机控制台登录。",
+                    "Windows could not transfer this session. Check permissions and console availability, or sign in at the console.",
+                ),
                 MB_ICONERROR,
             );
         }

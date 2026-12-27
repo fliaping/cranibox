@@ -38,6 +38,46 @@ struct Service {
     url: Option<String>,
     error: Option<String>,
 }
+struct TrayItems {
+    open: MenuItem<tauri::Wry>,
+    pause_screen: MenuItem<tauri::Wry>,
+    exit: MenuItem<tauri::Wry>,
+    decisions: Submenu<tauri::Wry>,
+    #[cfg(windows)]
+    console_item: MenuItem<tauri::Wry>,
+    #[cfg(windows)]
+    recovery_item: MenuItem<tauri::Wry>,
+    #[cfg(windows)]
+    driver_item: MenuItem<tauri::Wry>,
+}
+
+impl TrayItems {
+    fn apply_locale(&self, locale: cranibox_node_desktop::i18n::Locale) {
+        let _ = self.open.set_text(locale.text("打开 Cranibox", "Open Cranibox"));
+        let _ = self
+            .pause_screen
+            .set_text(locale.text("暂停共享屏幕", "Pause screen sharing"));
+        let _ = self
+            .exit
+            .set_text(locale.text("退出并结束本机 Shell", "Quit Cranibox"));
+        let _ = self
+            .decisions
+            .set_text(locale.text("处理审批", "Decide requests"));
+        #[cfg(windows)]
+        {
+            let _ = self
+                .console_item
+                .set_text(locale.text("断开 RDP 并保留桌面…", "Return to console…"));
+            let _ = self
+                .recovery_item
+                .set_text(locale.text("登录后自动恢复…", "Session recovery…"));
+            let _ = self
+                .driver_item
+                .set_text(locale.text("安装虚拟显示驱动…", "Virtual display driver…"));
+        }
+    }
+}
+
 struct AppState {
     service: tokio::sync::Mutex<Service>,
     stop: tokio_util::sync::CancellationToken,
@@ -47,6 +87,8 @@ struct AppState {
     /// Last automatic sign-in per window, so a cookie that never sticks cannot loop.
     signed_in_again: std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
     managed_task: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    locale: std::sync::Mutex<cranibox_node_desktop::i18n::Locale>,
+    tray_items: std::sync::Mutex<Option<TrayItems>>,
 }
 fn show(app: &tauri::AppHandle) {
     show_at(app, None);
@@ -423,6 +465,27 @@ impl Shell for NativeShell {
             }
             "command_line" => cranibox_node_desktop::command_line::status(),
             "install_command_line" => cranibox_node_desktop::command_line::install().await,
+            "set_language" => {
+                let locale = body["language"]
+                    .as_str()
+                    .and_then(cranibox_node_desktop::i18n::Locale::from_tag)
+                    .unwrap_or_else(cranibox_node_desktop::i18n::detect_system_locale);
+                *self
+                    .state
+                    .locale
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()) = locale;
+                if let Some(items) = self
+                    .state
+                    .tray_items
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                {
+                    items.apply_locale(locale);
+                }
+                Ok(json!({ "language": locale.code() }))
+            }
             "unattended_status" => {
                 let autostart = autostart_enabled(&self.app).unwrap_or(false);
                 #[cfg(windows)]
@@ -536,6 +599,8 @@ fn main() -> anyhow::Result<()> {
         // SAFETY: no other thread exists yet.
         unsafe { std::env::set_var("PATH", path) };
     }
+    let peers_path = cranibox_node::peer::config::path_for(&settings::default_path());
+    let initial_locale = cranibox_node_desktop::i18n::resolve(&peers_path);
     let state = Arc::new(AppState {
         service: Default::default(),
         stop: Default::default(),
@@ -543,6 +608,8 @@ fn main() -> anyhow::Result<()> {
         window_closing: AtomicBool::new(false),
         signed_in_again: Default::default(),
         managed_task: Default::default(),
+        locale: std::sync::Mutex::new(initial_locale),
+        tray_items: std::sync::Mutex::new(None),
     });
     let setup_state = state.clone();
     let app = tauri::Builder::default()
@@ -569,31 +636,54 @@ fn main() -> anyhow::Result<()> {
             }
         })
         .setup(move |app| {
-            approvals::setup(app.handle())?;
+            let locale = *setup_state
+                .locale
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            approvals::setup(app.handle(), locale)?;
             if let Err(error) = default_autostart(app.handle()) {
                 eprintln!("start at login: {error:#}");
             }
-            let open = MenuItem::with_id(app, "open", "打开 Cranibox / Open", true, None::<&str>)?;
+            let open = MenuItem::with_id(app, "open", locale.text("打开 Cranibox", "Open Cranibox"), true, None::<&str>)?;
             let held_item = MenuItem::with_id(
                 app,
                 "held",
-                cranibox_node_desktop::notify::menu_label(0),
+                cranibox_node_desktop::notify::menu_label(locale, 0),
                 true,
                 None::<&str>,
             )?;
-            let status_item = MenuItem::with_id(app, "status", "正在启动 / Starting", false, None::<&str>)?;
-            let pause_screen = MenuItem::with_id(app, "pause-screen", "暂停共享屏幕 / Pause screen sharing", true, None::<&str>)?;
-            let exit = MenuItem::with_id(app, "quit", "退出并结束本机 Shell / Quit", true, None::<&str>)?;
-            let decisions = Submenu::with_id(app, "decisions", "处理审批 / Decide requests", false)?;
+            let status_item = MenuItem::with_id(app, "status", locale.text("正在启动", "Starting"), false, None::<&str>)?;
+            let pause_screen = MenuItem::with_id(app, "pause-screen", locale.text("暂停共享屏幕", "Pause screen sharing"), true, None::<&str>)?;
+            let exit = MenuItem::with_id(app, "quit", locale.text("退出并结束本机 Shell", "Quit Cranibox"), true, None::<&str>)?;
+            let decisions = Submenu::with_id(app, "decisions", locale.text("处理审批", "Decide requests"), false)?;
             let menu = Menu::with_items(app, &[&status_item, &held_item, &decisions, &open, &pause_screen, &exit])?;
             #[cfg(windows)]
-            let console_item = MenuItem::with_id(app, "console-handoff", "断开 RDP 并保留桌面… / Return to console…", console_handoff::available(), None::<&str>)?;
+            let console_item = MenuItem::with_id(app, "console-handoff", locale.text("断开 RDP 并保留桌面…", "Return to console…"), console_handoff::available(), None::<&str>)?;
             #[cfg(windows)]
             menu.insert(&console_item, 5)?;
             #[cfg(windows)]
-            menu.insert(&MenuItem::with_id(app, "session-recovery", "登录后自动恢复… / Session recovery…", true, None::<&str>)?, 5)?;
+            let recovery_item = MenuItem::with_id(app, "session-recovery", locale.text("登录后自动恢复…", "Session recovery…"), true, None::<&str>)?;
             #[cfg(windows)]
-            menu.insert(&MenuItem::with_id(app, "virtual-driver", "安装虚拟显示驱动… / Virtual display driver…", true, None::<&str>)?, 5)?;
+            menu.insert(&recovery_item, 5)?;
+            #[cfg(windows)]
+            let driver_item = MenuItem::with_id(app, "virtual-driver", locale.text("安装虚拟显示驱动…", "Virtual display driver…"), true, None::<&str>)?;
+            #[cfg(windows)]
+            menu.insert(&driver_item, 5)?;
+            *setup_state
+                .tray_items
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = Some(TrayItems {
+                open: open.clone(),
+                pause_screen: pause_screen.clone(),
+                exit: exit.clone(),
+                decisions: decisions.clone(),
+                #[cfg(windows)]
+                console_item: console_item.clone(),
+                #[cfg(windows)]
+                recovery_item,
+                #[cfg(windows)]
+                driver_item,
+            });
             // macOS menu bars take a monochrome template that follows light and dark
             // mode; other trays show the colored app icon.
             let tray_icon: &[u8] = if cfg!(target_os = "macos") {
@@ -604,7 +694,11 @@ fn main() -> anyhow::Result<()> {
             TrayIconBuilder::with_id("node")
                 .icon(tauri::image::Image::from_bytes(tray_icon)?)
                 .icon_as_template(cfg!(target_os = "macos"))
-                .tooltip("Cranibox — 正在启动")
+                .tooltip(cranibox_node_desktop::notify::tooltip(
+                    locale,
+                    locale.text("正在启动", "Starting"),
+                    0,
+                ))
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show(app),
@@ -768,8 +862,9 @@ fn main() -> anyhow::Result<()> {
             tauri::async_runtime::spawn(async move {
                 let mut seen = std::collections::BTreeSet::new();
                 loop {
+                    let locale = *remote_state.locale.lock().unwrap_or_else(|e| e.into_inner());
                     if let Ok(view) = managed::dispatch(&remote_state, "GET", "/access/remote", Value::Null).await {
-                        approvals::remote_refresh(&remote_handle, &view, &mut seen);
+                        approvals::remote_refresh(&remote_handle, locale, &view, &mut seen);
                     }
                     tokio::select! {
                         _ = remote_state.stop.cancelled() => break,
@@ -779,50 +874,61 @@ fn main() -> anyhow::Result<()> {
             });
             let status_state = setup_state.clone();
             let held_menu = held_item.clone();
+            let peers_for_locale = cranibox_node::peer::config::path_for(&path);
             tauri::async_runtime::spawn(async move {
                 let mut seen = std::collections::BTreeSet::new();
                 let mut access_seen = std::collections::BTreeSet::new();
                 let mut previous_cards = Value::Null;
+                let mut applied_locale = *status_state.locale.lock().unwrap_or_else(|e| e.into_inner());
                 loop {
-                    let (status, managed, interface) = {
+                    let locale = cranibox_node_desktop::i18n::resolve(&peers_for_locale);
+                    if locale != applied_locale {
+                        applied_locale = locale;
+                        *status_state.locale.lock().unwrap_or_else(|e| e.into_inner()) = locale;
+                        if let Some(items) = status_state.tray_items.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                            items.apply_locale(locale);
+                        }
+                        previous_cards = Value::Null;
+                    }
+                    let (running, managed, interface) = {
                         let service = status_state.service.lock().await;
-                        let status = if service.local.is_some() || service.interface.is_some() {
-                            "本机服务运行中 / Running"
-                        } else {
-                            "本机服务不可用 / Unavailable"
-                        };
-                        (status, service.managed, service.interface.clone())
+                        (service.local.is_some() || service.interface.is_some(), service.managed, service.interface.clone())
                     };
                     let cards = managed::dispatch(&status_state, "GET", "/approvals", Value::Null).await.ok();
-                    let status = if managed && cards.is_none() {
+                    let running = if managed && cards.is_none() {
                         let mut service = status_state.service.lock().await;
                         if service.interface.as_ref().zip(interface.as_ref()).is_some_and(|(current, queried)| Arc::ptr_eq(current, queried)) {
                             service.interface = None;
                             service.url = None;
                             service.error = Some("Runtime interface unavailable".into());
                         }
-                        "本机服务不可用 / Unavailable"
-                    } else { status };
+                        false
+                    } else { running };
+                    let status = if running {
+                        locale.text("本机服务运行中", "Running")
+                    } else {
+                        locale.text("本机服务不可用", "Unavailable")
+                    };
                     let cards = if managed { Some(cards.unwrap_or_else(|| json!([]))) } else { cards };
                     let access = managed::dispatch(&status_state, "GET", "/access", Value::Null).await.ok();
                     let pending = access.as_ref().and_then(|a| a["pending"].as_array());
-                    approvals::access_refresh(&handle, pending.map_or(&[], Vec::as_slice), &mut access_seen);
+                    approvals::access_refresh(&handle, locale, pending.map_or(&[], Vec::as_slice), &mut access_seen);
                     let held = cards.as_ref().and_then(Value::as_array).map_or(0, |v| v.len() as u64) + pending.map_or(0, |p| p.len() as u64);
                     if let Some(cards) = cards && cards != previous_cards
-                        && approvals::refresh(&handle, &decisions, cards.as_array().map_or(&[], Vec::as_slice), &mut seen).is_ok() {
+                        && approvals::refresh(&handle, locale, &decisions, cards.as_array().map_or(&[], Vec::as_slice), &mut seen).is_ok() {
                         previous_cards = cards;
                     }
                     if let Some(tray) = handle.tray_by_id("node") {
                         let _ = tray.set_tooltip(Some(cranibox_node_desktop::notify::tooltip(
-                            status, held,
+                            locale, status, held,
                         )));
                         // Linux tray hosts ignore tooltips; show the count next to the icon.
-                        let _ = tray.set_title(cranibox_node_desktop::notify::title(held));
+                        let _ = tray.set_title(cranibox_node_desktop::notify::title(locale, held));
                     }
                     #[cfg(windows)]
                     let _ = console_item.set_enabled(console_handoff::available());
                     let _ = status_item.set_text(status);
-                    let _ = held_menu.set_text(cranibox_node_desktop::notify::menu_label(held));
+                    let _ = held_menu.set_text(cranibox_node_desktop::notify::menu_label(locale, held));
                     tokio::select! {
                         _ = status_state.stop.cancelled() => break,
                         _ = tokio::time::sleep(std::time::Duration::from_secs(3)) => {},

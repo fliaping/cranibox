@@ -494,6 +494,25 @@ test('unattended settings guide checks Windows, macOS FileVault, and Linux displ
   await expect(card.getByLabel('Prevent sleep command')).toHaveCount(0);
 });
 
+test('language setting supports system, Chinese and English and notifies the desktop tray', async ({ page }) => {
+  await page.addInitScript(() => {
+    let value: any;
+    Object.defineProperty(window, 'workspaceWeb', { configurable: true, get: () => value, set: next => { value = { ...next, edition: 'node', shell: true }; } });
+  });
+  const shellOps: any[] = [];
+  await page.route('**/api/shell', route => {
+    const body = route.request().postDataJSON();
+    shellOps.push(body);
+    if (body.operation === 'status') return route.fulfill({ json: { autostart: true, version: '1.2.2', platform: 'macos' } });
+    return route.fulfill({ json: {} });
+  });
+  await ready(page, '/app/settings');
+  const select = page.getByRole('combobox', { name: 'Language' });
+  await expect(select.locator('option')).toHaveText(['System', '简体中文', 'English']);
+  await select.selectOption('zh-cn');
+  await expect.poll(() => shellOps.some(op => op.operation === 'set_language' && op.language === 'zh-cn')).toBe(true);
+});
+
 for (const embedded of [true, false]) {
   test(`Computer Use explains the ${embedded ? 'Cranibox' : 'CuaDriver'} permission owner and restart`, async ({ page }) => {
     await page.addInitScript(() => {

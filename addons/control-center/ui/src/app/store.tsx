@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Account, Agent, Api, Approval, Device, Model, Pill, Preset } from "../personal/api";
+import { inShell, shellCall } from "./shell";
 import type { Translate } from "./ui";
 import type { Preferences } from "../types";
 import type { AccessView } from "../access/types";
@@ -111,9 +112,16 @@ export function AppProvider({ api, language, openExternal, onLocale, children }:
     finally { setBusy(false); }
   }, [refresh]);
   const setLocale = useCallback((next: string) => {
-    store("cranibox.language", next);
-    setLocaleState(next);
-    void savePreferences(api, { language: next === "en" ? "en" : "zh-cn" }).finally(() => onLocale?.(next));
+    const system = next === "system";
+    if (system) {
+      try { localStorage.removeItem("cranibox.language"); } catch {}
+    } else {
+      store("cranibox.language", next);
+      setLocaleState(next);
+    }
+    const pref = system ? null : (next === "en" ? "en" : "zh-cn");
+    const syncTray = inShell() ? shellCall("set_language", { language: pref ?? "system" }).catch(() => undefined) : Promise.resolve();
+    void Promise.allSettled([savePreferences(api, { language: pref }), syncTray]).finally(() => onLocale?.(next));
   }, [api, onLocale]);
   const setTheme = useCallback((next: Theme) => {
     setThemeState(next);

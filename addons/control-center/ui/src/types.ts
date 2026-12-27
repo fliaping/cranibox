@@ -30,7 +30,7 @@ export interface Metrics { rss_bytes?: number; cpu_percent?: number; uptime_seco
 export interface Operation { id: string; title?: string; node?: string; program?: string; args?: string[]; outcome: string; created_at: number; finished_at?: number; output?: string; stdout?: string; stderr?: string; exit_code?: number; error?: string; truncated?: boolean }
 export interface PollState { cursor: number; snapshot?: Snapshot | null; snapshotAt?: number; busy: boolean; refreshing?: boolean; output?: string; prompt?: Prompt | null; forceWelcome?: boolean; error?: string; outputDelta?: string; outputReset?: boolean; events?: { type: string; message?: string; url?: string }[] }
 export interface BootConfig { csrf: string; language: string; cursor: number; workspaceUrl: string; desktopUrl: string; /** "node": CLI node or desktop app; "workspace": Docker container server with its consoles. */ edition?: 'workspace' | 'node'; /** This device's node ID. */ node?: string; /** True only inside the desktop app, which serves /api/shell. */ shell?: boolean; /** @deprecated alias of edition. */ mode?: 'workspace' | 'node'; /** Saved beside the node configuration (the desktop app's origin changes per launch). */ preferences?: Preferences }
-export interface Preferences { language?: 'en' | 'zh-cn'; theme?: 'light' | 'dark' | 'system'; onboarded?: boolean }
+export interface Preferences { language?: 'en' | 'zh-cn' | null; theme?: 'light' | 'dark' | 'system'; onboarded?: boolean }
 export type UpdateChannel = 'latest' | 'next' | 'dev';
 export type UpdatePhase = 'resolving' | 'downloading' | 'verifying' | 'staged' | 'activated' | 'done' | 'failed' | 'rolled_back';
 export interface UpdateStatus {

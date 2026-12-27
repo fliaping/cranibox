@@ -1,5 +1,6 @@
 //! Native surfaces share the App API's expiry and decision checks.
 use crate::{AppState, show_at};
+use cranibox_node_desktop::i18n::Locale;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -36,7 +37,12 @@ fn remote_window(app: &tauri::AppHandle) {
 
 /// Requests waiting on the owner's other devices. The notification only says that
 /// something waits; deciding needs the recovery passphrase in the approvals page.
-pub fn remote_refresh(app: &tauri::AppHandle, view: &Value, seen: &mut BTreeSet<String>) {
+pub fn remote_refresh(
+    app: &tauri::AppHandle,
+    locale: Locale,
+    view: &Value,
+    seen: &mut BTreeSet<String>,
+) {
     let waiting: BTreeSet<String> = view["devices"]
         .as_array()
         .into_iter()
@@ -52,14 +58,25 @@ pub fn remote_refresh(app: &tauri::AppHandle, view: &Value, seen: &mut BTreeSet<
     let _ = app
         .notification()
         .builder()
-        .title("Cranibox · 其他设备待批准 / Approval on another device")
-        .body("另一台设备上有请求等你批准 / A request on another device needs your approval")
+        .title(locale.text(
+            "Cranibox · 其他设备待批准",
+            "Cranibox · Approval on another device",
+        ))
+        .body(locale.text(
+            "另一台设备上有请求等你批准",
+            "A request on another device needs your approval",
+        ))
         .extra("remote_request", new)
         .show();
 }
 
 /// Access requests use the existing notification plugin; decisions stay in the local dialog.
-pub fn access_refresh(app: &tauri::AppHandle, pending: &[Value], seen: &mut BTreeSet<String>) {
+pub fn access_refresh(
+    app: &tauri::AppHandle,
+    locale: Locale,
+    pending: &[Value],
+    seen: &mut BTreeSet<String>,
+) {
     let active: BTreeSet<_> = pending
         .iter()
         .filter_map(|r| r["id"].as_str().map(str::to_owned))
@@ -73,26 +90,32 @@ pub fn access_refresh(app: &tauri::AppHandle, pending: &[Value], seen: &mut BTre
             continue;
         }
         let capability = match request["capability"].as_str().unwrap_or("") {
-            "messages" => "消息与任务 / Messages & tasks",
-            "terminals" => "终端 / Terminal",
-            "exec" => "执行命令 / Run commands",
-            "projects" => "项目 / Projects",
-            "desktop" => "远程桌面 / Remote desktop",
+            "messages" => locale.text("消息与任务", "Messages & tasks"),
+            "terminals" => locale.text("终端", "Terminal"),
+            "exec" => locale.text("执行命令", "Run commands"),
+            "projects" => locale.text("项目", "Projects"),
+            "desktop" => locale.text("远程桌面", "Remote desktop"),
             "computer" => "Computer Use",
-            "browser" => "浏览器 / Browser",
-            "update" => "远程更新 / Remote update",
-            "spaces" => "虚拟空间 / Virtual spaces",
-            "activity" => "活动与同步 / Activity & sync",
-            "llm" => "模型调用 / Model access",
-            "vault" => "凭据同步 / Credential sync",
-            _ => "设备功能 / Device access",
+            "browser" => locale.text("浏览器", "Browser"),
+            "update" => locale.text("远程更新", "Remote update"),
+            "spaces" => locale.text("虚拟空间", "Virtual spaces"),
+            "activity" => locale.text("活动与同步", "Activity & sync"),
+            "llm" => locale.text("模型调用", "Model access"),
+            "vault" => locale.text("凭据同步", "Credential sync"),
+            _ => locale.text("设备功能", "Device access"),
         };
-        let name = request["name"].as_str().unwrap_or("设备 / Device");
+        let name = request["name"]
+            .as_str()
+            .unwrap_or_else(|| locale.text("设备", "Device"));
+        let body = match locale {
+            Locale::Zh => format!("{name} 请求使用{capability}"),
+            Locale::En => format!("{name} requests {capability}"),
+        };
         let _ = app
             .notification()
             .builder()
-            .title("Cranibox · 访问请求 / Access request")
-            .body(format!("{name} 请求使用 / requests {capability}"))
+            .title(locale.text("Cranibox · 访问请求", "Cranibox · Access request"))
+            .body(body)
             .extra("access_request", id)
             .show();
         // Notification permission can be denied; the local approval window must still open.
@@ -120,14 +143,14 @@ pub fn decide(app: &tauri::AppHandle, id: String, decision: String) {
     });
 }
 
-pub fn setup(app: &tauri::AppHandle) -> tauri_plugin_notification::Result<()> {
+pub fn setup(app: &tauri::AppHandle, locale: Locale) -> tauri_plugin_notification::Result<()> {
     app.notification().register_action_types(vec![
         ActionType::builder("approval")
             .actions(vec![
-                Action::builder("allow_once", "允许一次 / Allow once")
+                Action::builder("allow_once", locale.text("允许一次", "Allow once"))
                     .requires_authentication(true)
                     .build(),
-                Action::builder("deny", "拒绝 / Deny")
+                Action::builder("deny", locale.text("拒绝", "Deny"))
                     .requires_authentication(true)
                     .destructive(true)
                     .build(),
@@ -171,6 +194,7 @@ pub fn setup(app: &tauri::AppHandle) -> tauri_plugin_notification::Result<()> {
 
 pub fn refresh(
     app: &tauri::AppHandle,
+    locale: Locale,
     menu: &Submenu<tauri::Wry>,
     cards: &[Value],
     seen: &mut BTreeSet<String>,
@@ -192,8 +216,11 @@ pub fn refresh(
             if app
                 .notification()
                 .builder()
-                .title("Cranibox · 待审批 / Approval needed")
-                .body("有新的请求等待你的决定 / A new request needs your decision")
+                .title(locale.text("Cranibox · 待审批", "Cranibox · Approval needed"))
+                .body(locale.text(
+                    "有新的请求等待你的决定",
+                    "A new request needs your decision",
+                ))
                 .action_type_id("approval")
                 .extra("approval_id", id)
                 .show()
@@ -205,15 +232,14 @@ pub fn refresh(
         if index >= 5 {
             continue;
         }
-        let entry = Submenu::with_id(
-            app,
-            format!("request:{id}"),
-            format!("请求 / Request {}", index + 1),
-            true,
-        )?;
+        let title = match locale {
+            Locale::Zh => format!("请求 {}", index + 1),
+            Locale::En => format!("Request {}", index + 1),
+        };
+        let entry = Submenu::with_id(app, format!("request:{id}"), title, true)?;
         for (decision, label) in [
-            ("allow_once", "允许一次 / Allow once"),
-            ("deny", "拒绝 / Deny"),
+            ("allow_once", locale.text("允许一次", "Allow once")),
+            ("deny", locale.text("拒绝", "Deny")),
         ] {
             if card["actions"]
                 .as_array()

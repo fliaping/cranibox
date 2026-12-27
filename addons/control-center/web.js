@@ -11096,7 +11096,13 @@ function Cr({ api: e, language: t, openExternal: n, onLocale: r, children: i }) 
 			T(!1);
 		}
 	}, [F]), L = (0, y.useCallback)((t) => {
-		vr("cranibox.language", t), o(t), yr(e, { language: t === "en" ? "en" : "zh-cn" }).finally(() => r?.(t));
+		let n = t === "system";
+		if (n) try {
+			localStorage.removeItem("cranibox.language");
+		} catch {}
+		else vr("cranibox.language", t), o(t);
+		let i = n ? null : t === "en" ? "en" : "zh-cn", a = Kn() ? qn("set_language", { language: i ?? "system" }).catch(() => void 0) : Promise.resolve();
+		Promise.allSettled([yr(e, { language: i }), a]).finally(() => r?.(t));
 	}, [e, r]), ne = (0, y.useCallback)((t) => {
 		c(t), yr(e, { theme: t });
 	}, [e]), R = (0, y.useMemo)(() => {
@@ -32149,7 +32155,7 @@ function rb() {
 	});
 }
 function ib() {
-	let { t: e, theme: t, setTheme: n, locale: r, setLocale: i } = W(), a = [
+	let { t: e, theme: t, setTheme: n, setLocale: r } = W(), i = [
 		[
 			"system",
 			e("跟随系统", "System"),
@@ -32191,7 +32197,7 @@ function ib() {
 							className: "cx-segment",
 							role: "group",
 							"aria-label": e("外观", "Appearance"),
-							children: a.map(([e, r, i]) => /* @__PURE__ */ (0, H.jsxs)("button", {
+							children: i.map(([e, r, i]) => /* @__PURE__ */ (0, H.jsxs)("button", {
 								"aria-pressed": t === e,
 								onClick: () => n(e),
 								children: [
@@ -32217,22 +32223,29 @@ function ib() {
 							e("语言", "Language")
 						] }), /* @__PURE__ */ (0, H.jsx)("p", {
 							className: "cx-muted cx-small",
-							children: e("所有页面都会切换。", "Applies to every page.")
+							children: e("所有页面与系统托盘都会切换。", "Applies to every page and the system tray.")
 						})] }), /* @__PURE__ */ (0, H.jsxs)("label", { children: [/* @__PURE__ */ (0, H.jsx)("span", {
 							className: "cx-sr",
 							children: e("语言", "Language")
 						}), /* @__PURE__ */ (0, H.jsxs)("select", {
 							className: "cx-select",
 							"aria-label": e("语言", "Language"),
-							value: r.startsWith("zh") ? "zh-cn" : "en",
-							onChange: (e) => i(e.target.value),
-							children: [/* @__PURE__ */ (0, H.jsx)("option", {
-								value: "zh-cn",
-								children: "简体中文"
-							}), /* @__PURE__ */ (0, H.jsx)("option", {
-								value: "en",
-								children: "English"
-							})]
+							value: window.workspaceWeb?.preferences?.language ?? _r("cranibox.language", "system"),
+							onChange: (e) => r(e.target.value),
+							children: [
+								/* @__PURE__ */ (0, H.jsx)("option", {
+									value: "system",
+									children: e("跟随系统", "System")
+								}),
+								/* @__PURE__ */ (0, H.jsx)("option", {
+									value: "zh-cn",
+									children: "简体中文"
+								}),
+								/* @__PURE__ */ (0, H.jsx)("option", {
+									value: "en",
+									children: "English"
+								})
+							]
 						})] })]
 					}),
 					/* @__PURE__ */ (0, H.jsxs)("section", {
