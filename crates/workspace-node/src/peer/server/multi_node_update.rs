@@ -361,6 +361,63 @@ async fn exercise_nodes(root: &FsPath, full: bool) {
         assert_eq!(layout.pointer().unwrap().unwrap().current, "1.0.0");
         assert!(!root.join("install-requested").exists());
         fs::write(file, original).unwrap();
+
+        // A viewer starts after the initial check, while the signed release is
+        // being transferred. The same version must be retryable once idle.
+        use agent_workspace_runtime::peers::config::{Desktop, DesktopProtocol};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        Config::update(&paths[1], |config| {
+            config.desktop = Some(Desktop {
+                address: listener.local_addr()?,
+                protocol: DesktopProtocol::Tailremote,
+            });
+            Ok(())
+        })
+        .unwrap();
+        let busy = Arc::new(AtomicBool::new(false));
+        let status = Router::new().route(
+            "/api/status",
+            get(move || {
+                let connections = u32::from(busy.swap(true, Ordering::SeqCst));
+                async move { axum::Json(json!({"connections":connections})) }
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, status).await.unwrap() });
+        let paused = a.post(b, &path, body.clone()).await.unwrap();
+        let progress = format!("{path}/{}", paused["id"].as_str().unwrap());
+        tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                let state = a.get(b, &progress).await.unwrap();
+                assert_ne!(state["phase"], "activated");
+                if state["phase"] == "failed" {
+                    assert!(
+                        state["error"]
+                            .as_str()
+                            .unwrap()
+                            .contains("Active remote sessions"),
+                        "{state}"
+                    );
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(40)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(layout.pointer().unwrap().unwrap().current, "1.0.0");
+        assert!(
+            !layout
+                .version_dir(&Version::parse("1.0.1").unwrap())
+                .exists()
+        );
+        assert!(!root.join("install-requested").exists());
+        Config::update(&paths[1], |config| {
+            config.desktop = None;
+            Ok(())
+        })
+        .unwrap();
+        server.abort();
     }
     let started = a.post(b, &path, body).await.unwrap();
     let id = started["id"].as_str().unwrap();

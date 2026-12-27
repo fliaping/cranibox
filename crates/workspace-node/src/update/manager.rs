@@ -460,6 +460,7 @@ impl Updater {
                     .version_dir(&version)
                     .join(npm::executable_relative_path()),
             )?;
+            self.require_idle().await?;
         } else {
             let staging = layout.begin_stage(&version)?;
             let _stage = Stage {
@@ -493,11 +494,13 @@ impl Updater {
             fs::remove_dir(&staging)?;
             npm::extract(&tarball, &staging, MAX_FILES, MAX_EXTRACTED)?;
             platform::verify_runtime(&staging.join(npm::executable_relative_path()))?;
+            // A new session can start during download. Keep the stage guard alive
+            // until the last asynchronous check so a busy target can retry the
+            // same signed release without trusting a previously installed binary.
+            self.require_idle().await?;
             layout.commit_stage(&version)?;
         }
         self.phase(status, Phase::Staged)?;
-        // A session may have started while the package was downloading.
-        self.require_idle().await?;
         // Persist activation intent first so a restarted healthy runtime can finish it.
         // A failed pointer switch is recorded as Failed by apply.
         self.phase(status, Phase::Activated)?;
