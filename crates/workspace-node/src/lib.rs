@@ -19,3 +19,4 @@ pub mod app;
 pub mod app_mcp;
 pub mod login_path;
 pub mod web;
+pub mod windows_session;

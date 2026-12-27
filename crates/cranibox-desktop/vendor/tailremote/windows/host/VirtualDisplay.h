@@ -45,6 +45,9 @@ bool isProcessElevated();
 // Offline package supplied by the local tray. The elevated process verifies it again.
 InstallResult installBundledDriver(const uint8_t* archive, size_t length, bool checkOnly);
 
+// Silent direct install when the caller is already elevated (machine-wide NSIS setup or Windows Service).
+InstallResult installBundledDriverElevated(const uint8_t* archive, size_t length);
+
 int runInstallVdd(const std::vector<std::wstring>& args);
 
 } // namespace tv::vdd

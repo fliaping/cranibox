@@ -46,9 +46,9 @@ struct TrayItems {
     #[cfg(windows)]
     console_item: MenuItem<tauri::Wry>,
     #[cfg(windows)]
-    recovery_item: MenuItem<tauri::Wry>,
+    recovery_item: Option<MenuItem<tauri::Wry>>,
     #[cfg(windows)]
-    driver_item: MenuItem<tauri::Wry>,
+    service_client: bool,
 }
 
 impl TrayItems {
@@ -57,9 +57,21 @@ impl TrayItems {
         let _ = self
             .pause_screen
             .set_text(locale.text("暂停共享屏幕", "Pause screen sharing"));
-        let _ = self
-            .exit
-            .set_text(locale.text("退出并结束本机 Shell", "Quit Cranibox"));
+        let exit_label = {
+            #[cfg(windows)]
+            {
+                if self.service_client {
+                    locale.text("关闭托盘界面", "Close Tray")
+                } else {
+                    locale.text("退出并结束本机 Shell", "Quit Cranibox")
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                locale.text("退出并结束本机 Shell", "Quit Cranibox")
+            }
+        };
+        let _ = self.exit.set_text(exit_label);
         let _ = self
             .decisions
             .set_text(locale.text("处理审批", "Decide requests"));
@@ -68,12 +80,9 @@ impl TrayItems {
             let _ = self
                 .console_item
                 .set_text(locale.text("断开 RDP 并保留桌面…", "Return to console…"));
-            let _ = self
-                .recovery_item
-                .set_text(locale.text("登录后自动恢复…", "Session recovery…"));
-            let _ = self
-                .driver_item
-                .set_text(locale.text("安装虚拟显示驱动…", "Virtual display driver…"));
+            if let Some(ref item) = self.recovery_item {
+                let _ = item.set_text(locale.text("登录后自动恢复…", "Session recovery…"));
+            }
         }
     }
 }
@@ -518,10 +527,6 @@ impl Shell for NativeShell {
                         })
                         .await?;
                     }
-                    #[cfg(windows)]
-                    "setup_virtual_display" => {
-                        tauri::async_runtime::spawn_blocking(console_handoff::setup_driver).await?;
-                    }
                     _ => {
                         cranibox_node_desktop::unattended::run_system_action(action).await?;
                     }
@@ -560,22 +565,58 @@ async fn quit(app: tauri::AppHandle, state: State<'_, Arc<AppState>>) -> Result<
 
 fn main() -> anyhow::Result<()> {
     #[cfg(windows)]
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--cranibox-recovery-status")) {
-        cranibox_node_desktop::console::attach();
-        println!("Session recovery: {}", console_handoff::recovery("status")?);
-        return Ok(());
-    }
-    #[cfg(windows)]
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--cranibox-check-vdd")) {
-        cranibox_node_desktop::console::attach();
-        cranibox_node::desktop_service::tailremote::setup_display_driver(true)?;
-        println!("Bundled MttVDD: SHA-256, extraction, DLL and CAT signatures verified");
-        return Ok(());
-    }
-    #[cfg(windows)]
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--cranibox-install-vdd")) {
-        let package = std::env::args_os().nth(2).ok_or_else(|| anyhow::anyhow!("Missing driver package"))?;
-        std::process::exit(cranibox_node::desktop_service::tailremote::install_display_driver(&package));
+    match std::env::args_os().nth(1).as_deref().and_then(|s| s.to_str()) {
+        Some("--windows-service") => {
+            return cranibox_node_desktop::windows_service::run_service_main(VERSION);
+        }
+        Some("--windows-service-install") => {
+            cranibox_node_desktop::console::attach();
+            cranibox_node_desktop::windows_service::install_service()?;
+            println!("CraniBox Windows Service installed and started");
+            return Ok(());
+        }
+        Some("--windows-service-uninstall") => {
+            cranibox_node_desktop::console::attach();
+            cranibox_node_desktop::windows_service::uninstall_service()?;
+            println!("CraniBox Windows Service uninstalled");
+            return Ok(());
+        }
+        Some("--windows-desktop-host") => {
+            let mut state_dir = settings::machine_state_dir();
+            let args: Vec<_> = std::env::args_os().collect();
+            for pair in args.windows(2) {
+                if pair[0] == std::ffi::OsStr::new("--state-dir") {
+                    state_dir = std::path::PathBuf::from(&pair[1]);
+                }
+            }
+            return cranibox_node_desktop::windows_service::run_desktop_host_child(&state_dir);
+        }
+        Some("--cranibox-install-bundled-vdd") => {
+            cranibox_node_desktop::console::attach();
+            cranibox_node::desktop_service::tailremote::install_bundled_vdd_elevated()?;
+            println!("Bundled MttVDD installed");
+            return Ok(());
+        }
+        Some("--cranibox-recovery-status") => {
+            cranibox_node_desktop::console::attach();
+            println!("Session recovery: {}", console_handoff::recovery("status")?);
+            return Ok(());
+        }
+        Some("--cranibox-check-vdd") => {
+            cranibox_node_desktop::console::attach();
+            cranibox_node::desktop_service::tailremote::setup_display_driver(true)?;
+            println!("Bundled MttVDD: SHA-256, extraction, DLL and CAT signatures verified");
+            return Ok(());
+        }
+        Some("--cranibox-install-vdd") => {
+            let package = std::env::args_os()
+                .nth(2)
+                .ok_or_else(|| anyhow::anyhow!("Missing driver package"))?;
+            std::process::exit(cranibox_node::desktop_service::tailremote::install_display_driver(
+                &package,
+            ));
+        }
+        _ => {}
     }
     let argv: Vec<String> = std::env::args().collect();
     let args = &argv[1..];
@@ -641,8 +682,14 @@ fn main() -> anyhow::Result<()> {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             approvals::setup(app.handle(), locale)?;
-            if let Err(error) = default_autostart(app.handle()) {
-                eprintln!("start at login: {error:#}");
+            #[cfg(windows)]
+            let service_client = cranibox_node_desktop::windows_service::is_installed();
+            #[cfg(not(windows))]
+            let service_client = false;
+            if !service_client {
+                if let Err(error) = default_autostart(app.handle()) {
+                    eprintln!("start at login: {error:#}");
+                }
             }
             let open = MenuItem::with_id(app, "open", locale.text("打开 Cranibox", "Open Cranibox"), true, None::<&str>)?;
             let held_item = MenuItem::with_id(
@@ -654,7 +701,12 @@ fn main() -> anyhow::Result<()> {
             )?;
             let status_item = MenuItem::with_id(app, "status", locale.text("正在启动", "Starting"), false, None::<&str>)?;
             let pause_screen = MenuItem::with_id(app, "pause-screen", locale.text("暂停共享屏幕", "Pause screen sharing"), true, None::<&str>)?;
-            let exit = MenuItem::with_id(app, "quit", locale.text("退出并结束本机 Shell", "Quit Cranibox"), true, None::<&str>)?;
+            let exit_label = if service_client {
+                locale.text("关闭托盘界面", "Close Tray")
+            } else {
+                locale.text("退出并结束本机 Shell", "Quit Cranibox")
+            };
+            let exit = MenuItem::with_id(app, "quit", exit_label, true, None::<&str>)?;
             let decisions = Submenu::with_id(app, "decisions", locale.text("处理审批", "Decide requests"), false)?;
             let menu = Menu::with_items(app, &[&status_item, &held_item, &decisions, &open, &pause_screen, &exit])?;
             #[cfg(windows)]
@@ -662,13 +714,13 @@ fn main() -> anyhow::Result<()> {
             #[cfg(windows)]
             menu.insert(&console_item, 5)?;
             #[cfg(windows)]
-            let recovery_item = MenuItem::with_id(app, "session-recovery", locale.text("登录后自动恢复…", "Session recovery…"), true, None::<&str>)?;
-            #[cfg(windows)]
-            menu.insert(&recovery_item, 5)?;
-            #[cfg(windows)]
-            let driver_item = MenuItem::with_id(app, "virtual-driver", locale.text("安装虚拟显示驱动…", "Virtual display driver…"), true, None::<&str>)?;
-            #[cfg(windows)]
-            menu.insert(&driver_item, 5)?;
+            let recovery_item = if service_client {
+                None
+            } else {
+                let item = MenuItem::with_id(app, "session-recovery", locale.text("登录后自动恢复…", "Session recovery…"), true, None::<&str>)?;
+                menu.insert(&item, 5)?;
+                Some(item)
+            };
             *setup_state
                 .tray_items
                 .lock()
@@ -682,7 +734,7 @@ fn main() -> anyhow::Result<()> {
                 #[cfg(windows)]
                 recovery_item,
                 #[cfg(windows)]
-                driver_item,
+                service_client,
             });
             // macOS menu bars take a monochrome template that follows light and dark
             // mode; other trays show the colored app icon.
@@ -715,8 +767,6 @@ fn main() -> anyhow::Result<()> {
                             });
                         });
                     }
-                    #[cfg(windows)]
-                    "virtual-driver" => { tauri::async_runtime::spawn_blocking(console_handoff::setup_driver); }
                     "held" => approvals::inbox(app),
                     "pause-screen" => {
                         let state = app.state::<Arc<AppState>>().inner().clone();
@@ -758,6 +808,22 @@ fn main() -> anyhow::Result<()> {
                 state: setup_state.clone(),
             });
             let url = tauri::async_runtime::block_on(async {
+                #[cfg(windows)]
+                if service_client {
+                    setup_state.service.lock().await.managed = true;
+                    if let Err(error) = managed::attach_service(
+                        handle.clone(),
+                        setup_state.clone(),
+                        path.clone(),
+                        shell,
+                    )
+                    .await
+                    {
+                        setup_state.service.lock().await.error =
+                            Some(format!("Attach CraniBox service: {error:#}"));
+                    }
+                    return None;
+                }
                 let root = cranibox_node::update::runtime_root(path.parent().unwrap_or(&path));
                 // Remote updates are on by default: the first start makes this program the first
                 // managed version, and a newly installed newer app replaces an older managed

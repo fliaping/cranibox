@@ -17,6 +17,12 @@ impl Engine {
     }
     /// Keep standalone shells outside the node's shutdown and update boundary.
     pub async fn hosted(home: PathBuf, state: PathBuf) -> Self {
+        #[cfg(all(windows, not(test)))]
+        if crate::hosted::is_windows_session_zero() {
+            // Never fall back to in-process SYSTEM shells inside Windows Session 0:
+            // keep a lazy hosted client that attaches/spawns in the signed-in user session on demand.
+            return Self::Hosted(crate::hosted::Client::lazy(state, home));
+        }
         if std::env::var_os("CRANIBOX_TERMINAL_HOST").is_some_and(|v| v == "0") {
             return Self::new(home);
         }

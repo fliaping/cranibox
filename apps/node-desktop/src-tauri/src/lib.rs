@@ -6,3 +6,4 @@ pub mod launch;
 pub mod notify;
 pub mod shell_server;
 pub mod unattended;
+pub mod windows_service;

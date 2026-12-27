@@ -19,7 +19,7 @@ impl Desktop {
 }
 
 #[cfg(windows)]
-pub use native::{available, configure_recovery, confirm, recovery, setup_driver};
+pub use native::{available, configure_recovery, confirm, recovery};
 
 #[cfg(windows)]
 mod native {
@@ -201,56 +201,6 @@ mod native {
             .creation_flags(0x08000000) // CREATE_NO_WINDOW
             .status()
             .is_ok_and(|s| s.success())
-    }
-
-    pub fn setup_driver() {
-        use std::sync::Mutex;
-        static SETUP: Mutex<()> = Mutex::new(());
-        let Ok(_guard) = SETUP.try_lock() else {
-            return;
-        };
-        let locale = cranibox_node_desktop::i18n::resolve(
-            &cranibox_node::peer::config::path_for(&cranibox_node::settings::default_path()),
-        );
-        if dialog(
-            locale.text(
-                "安装内置虚拟显示驱动 MttVDD 26.12.3？Windows 将请求管理员确认。安装后可在远程桌面的显示器菜单中添加虚拟屏。",
-                "Install the verified MttVDD 26.12.3 driver? Windows may ask for administrator approval. Afterward you can add virtual displays in the remote desktop menu.",
-            ),
-            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
-        ) != IDYES
-        {
-            return;
-        }
-        match cranibox_node::desktop_service::tailremote::setup_display_driver(false) {
-            Ok(0) => {
-                dialog(
-                    locale.text(
-                        "虚拟显示驱动已就绪。请重新打开显示器菜单。",
-                        "Driver ready. Reopen the display menu.",
-                    ),
-                    MB_ICONINFORMATION,
-                );
-            }
-            Ok(1) => {}
-            Ok(2) => {
-                dialog(
-                    locale.text(
-                        "请在设备管理器中启用 MttVDD。",
-                        "Enable MttVDD in Device Manager.",
-                    ),
-                    MB_ICONWARNING,
-                );
-            }
-            result => {
-                let reason = match result {
-                    Err(err) => err.to_string(),
-                    Ok(code) => format!("Installer exit code {code}"),
-                };
-                let heading = locale.text("虚拟显示驱动安装失败", "MttVDD installation failed");
-                dialog(&format!("{heading}\n\n{reason}"), MB_ICONERROR);
-            }
-        }
     }
 
     pub fn confirm() {

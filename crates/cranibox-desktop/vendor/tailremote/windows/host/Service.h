@@ -24,6 +24,8 @@ struct ServiceStartResult {
 void wakeDisplay();
 bool syncInputDesktop();
 bool triggerRemoteSas();
+bool ensureSoftwareSasPolicy();
+void invokeSendSas();
 bool serviceInstalled();
 bool serviceManaged();
 ServiceChildExit lastServiceChildExit();

@@ -7,9 +7,9 @@
 在桌面版 CraniBox 的 **设置 → 通用 → 无人值守（重启自动上线）** 面板中，CraniBox 会以只读方式自动检测当前系统状态并提供对应引导（不会读取或保存你的系统登录密码）：
 
 - **Windows**：
-  1. 在 CraniBox 中开启「登录时自动启动」（建议同时开启「登录后自动恢复」计划任务，异常退出时自动拉起）。
-  2. 使用微软官方 [Sysinternals Autologon](https://learn.microsoft.com/sysinternals/downloads/autologon)（将凭据加密保存在本机 Windows LSA Secret 中）或在 `netplwiz` 中配置自动登录。
-  3. 在电源设置中将接通电源设为「永不休眠」（`powercfg /change standby-timeout-ac 0`），并在登录选项中关闭自动锁屏；无物理显示器的虚拟机可顺手安装内置虚拟显示驱动 MttVDD。
+  1. Windows 安装包默认执行系统级安装（`C:\Program Files\Cranibox`），在安装阶段自动静默安装内置并校验签名的虚拟显示驱动 `MttVDD 26.12.3`（用户无感知，无物理显示器时自动按需拉起虚拟屏），并注册开机自启的 `CraniBox` Windows 系统服务。
+  2. `CraniBox` 系统服务在任何用户登录前即可开机上线，在活动控制台会话中运行内置 TailRemote 采集，支持远程直接操作 Windows 登录界面、锁屏界面、`Ctrl+Alt+Del` 与 UAC 弹窗；即使关闭 RDP，查看端也会自动回到控制台画面，不再依赖 RDP，也不需要独立安装包或二次配对。
+  3. 远程 `exec` 与交互式终端在系统服务模式下仍通过 `WTSQueryUserToken` 以当前已登录用户的身份和环境变量运行（绝不以 `SYSTEM` 运行用户 Shell）；只需在电源设置中将接通电源设为「永不休眠」（`powercfg /change standby-timeout-ac 0`）即可保持长期在线。
 - **macOS**：
   1. 开启 CraniBox「登录时自动启动」。
   2. 在「系统设置 → 用户与群组 → 自动登录」中选择当前账户（若已开启 FileVault 全盘加密，macOS 会禁止自动登录，需先在「隐私与安全性 → FileVault」关闭）。
@@ -21,12 +21,12 @@
 
 ## CraniBox 内置的 Windows 桌面
 
-Windows 桌面由用户会话中的 CraniBox 提供。安装包包含嵌入的 TailRemote 代码。当前版本没有登录前的 Windows 桌面服务。节点能响应状态查询时，用户桌面仍可能被锁定或断开。虚拟显示驱动只能增加显示器，无法创建或解锁登录会话。
+Windows 安装包（`perMachine`）将程序安装在 `C:\Program Files\Cranibox`，配置与配对数据统一保存在 `C:\ProgramData\CraniBox`（首次从旧版用户态升级时自动迁移，保留原有 `NodeID` 与配对关系；可执行运行时与服务私密状态存放在仅限 `SYSTEM` 与管理员可写的子目录中）：
 
-- 看到「Windows 用户会话已断开」时，在 Windows 主机登录，或使用 Windows App 重新连接原来的用户会话。看到锁屏提示时，通过 Windows 正常解锁。查看器每四秒重新查询状态，恢复后再协商视频。
-- 已通过 RDP 登录且控制台空闲时，可从 Windows 托盘选择「断开 RDP 并保留桌面…」。这会把已解锁的桌面交给本机控制台，能接触控制台的人也能操作它。原有锁屏策略继续生效。
-- 可在本机托盘启用「登录后自动恢复」。该选项为当前用户注册登录、解锁和重新连接时的计划任务。重启后仍需先登录 Windows。
-- 记录故障时分别检查页面打开、状态请求和视频协商。单独的超时信息不能证明 Windows 已锁屏。自 1.2.2-dev.387 起，嵌入模式锁屏或断开时仅返回会话状态等必要信息，跳过显示器及网络枚举。此时驱动字段缺失代表未查询。
+- **开机即上线、无视 RDP**：`CraniBox` Windows 系统服务随系统开机启动，监听控制台会话切换事件（`WTS_CONSOLE_CONNECT` / `LOGON` / `LOGOFF` / `UNLOCK`），始终在当前活动控制台会话（`WTSGetActiveConsoleSessionId`）中托管内置 TailRemote 桌面采集，支持登录页、锁屏页、`Ctrl+Alt+Del`（`SendSAS`）与 UAC 弹窗。
+- **静默内置虚拟显示驱动**：安装器和系统服务会自动校验并静默安装内置的 `MttVDD 26.12.3` 驱动，不向用户暴露托盘或设置页安装按钮；有物理/虚拟机显卡时保持隐藏（0 块虚拟屏），无显示器或远程请求添加虚拟屏时自动启用。
+- **用户态托盘自动接入**：用户登录桌面后，托盘应用自动以轻量界面客户端模式连接到已在后台运行的 `CraniBox` 系统服务；关闭托盘界面不会停止后台系统服务。
+- **权限隔离与静默远程升级**：远程 `exec` 和 `terminal-host` 仅在有交互用户登录时以该用户令牌启动，未登录前明确拒绝，绝不以 `SYSTEM` 运行用户 Shell；由已验证 Owner 设备发起的签名完整更新由 `CraniBox` 服务直接静默应用，无需人工确认 UAC。
 
 ## 内置 TailRemote 双向剪贴板（文字、图片、文件）
 

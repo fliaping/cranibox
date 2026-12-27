@@ -363,7 +363,8 @@ async function startViewer() {
     if (status.platform !== 'windows') return false;
     const disconnected = status.sessionDisconnected ||
       (status.displays?.length === 1 && status.displays[0].id === 'WinDisc');
-    if (!disconnected && !status.sessionLocked) return false;
+    const locked = Boolean(status.sessionLocked && !status.remoteUnlock);
+    if (!disconnected && !locked) return false;
     overlay.showConnection(t(disconnected ? 'conn.sessionDisconnected' : 'conn.windowsLocked'), true);
     retryDesktop = setTimeout(() => {
       if (isSelectionCurrent(generation)) load();
@@ -396,7 +397,7 @@ async function startViewer() {
       if (!isSelectionCurrent(generation)) return;
       host = status;
       if (waitForWindowsDesktop(host, generation)) return;
-      if (host.sessionLocked) { overlay.showLocked(); return; }
+      if (host.sessionLocked && !host.remoteUnlock) { overlay.showLocked(); return; }
       if (host.sameDevice) {
         overlay.showConnection(t('conn.sameDevice'), true);
         $('reconnect').hidden = true;
@@ -561,7 +562,7 @@ async function startViewer() {
         const status = await api('/api/status');
         if (getCurrent() !== activeSession || !isSelectionCurrent(gen)) return;
         host = status;
-        if (status.platform === 'windows' && (status.sessionDisconnected || status.sessionLocked)) {
+        if (status.platform === 'windows' && (status.sessionDisconnected || (status.sessionLocked && !status.remoteUnlock))) {
           await load();
           return;
         }

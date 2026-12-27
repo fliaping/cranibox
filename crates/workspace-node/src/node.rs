@@ -87,6 +87,10 @@ async fn execute_process(
     cancel: CancellationToken,
     tx: mpsc::Sender<Wire>,
 ) -> Result<(Option<i32>, Outcome)> {
+    #[cfg(windows)]
+    if crate::windows_session::is_service_session() {
+        return crate::windows_session::execute_as_user(id, request, cancel, tx).await;
+    }
     let mut command = Command::new(&request.program);
     command
         .args(&request.args)

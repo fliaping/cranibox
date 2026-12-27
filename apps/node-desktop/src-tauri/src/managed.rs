@@ -117,6 +117,93 @@ pub async fn start(
     Ok(())
 }
 
+/// Attach the user-session tray and window to an already running Windows `CraniBox`
+/// system service instead of spawning a duplicate node process.
+#[cfg(windows)]
+pub async fn attach_service(
+    app: tauri::AppHandle,
+    state: Arc<AppState>,
+    settings: PathBuf,
+    shell: Arc<dyn Shell>,
+) -> Result<()> {
+    let mut task = state.managed_task.lock().await;
+    if state.stop.is_cancelled() {
+        return Ok(());
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let shell_url = format!("http://{}", listener.local_addr()?);
+    let shell_token = agent_workspace_runtime::config::token();
+    let peers = cranibox_node::peer::config::path_for(&settings);
+    let stop = state.stop.child_token();
+    let mut server = tokio::spawn(cranibox_node_desktop::shell_server::serve(
+        listener,
+        shell_token.clone(),
+        shell,
+        stop.clone(),
+    ));
+    let running = state.clone();
+    *task = Some(tokio::spawn(async move {
+        let mut attached_url: Option<String> = None;
+        loop {
+            tokio::select! {
+                _ = stop.cancelled() => break,
+                _ = &mut server => break,
+                _ = tokio::time::sleep(Duration::from_secs(1)) => {
+                    match refresh(&app, &running, &peers).await {
+                        Ok(()) => {
+                            let (cur_url, cur_iface) = {
+                                let service = running.service.lock().await;
+                                (service.url.clone(), service.interface.clone())
+                            };
+                            if cur_url != attached_url
+                                && let Some(iface) = cur_iface
+                            {
+                                let _ = iface
+                                    .request(
+                                        "POST",
+                                        "/api/shell",
+                                        serde_json::json!({
+                                            "operation": "attach_user_shell",
+                                            "url": shell_url,
+                                            "token": shell_token,
+                                        }),
+                                    )
+                                    .await;
+                                attached_url = cur_url;
+                            }
+                        }
+                        Err(error) => {
+                            attached_url = None;
+                            let mut service = running.service.lock().await;
+                            service.url = None;
+                            service.interface = None;
+                            service.error = Some(format!("Waiting for CraniBox Windows Service: {error:#}"));
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(iface) = running.service.lock().await.interface.clone() {
+            let _ = iface
+                .request(
+                    "POST",
+                    "/api/shell",
+                    serde_json::json!({
+                        "operation": "detach_user_shell",
+                        "token": shell_token,
+                    }),
+                )
+                .await;
+        }
+        stop.cancel();
+        server.abort();
+        let mut service = running.service.lock().await;
+        service.url = None;
+        service.interface = None;
+    }));
+    Ok(())
+}
+
 async fn refresh(app: &tauri::AppHandle, state: &AppState, peers: &Path) -> Result<()> {
     let url = endpoint::ui_url(peers, None).await?;
     {

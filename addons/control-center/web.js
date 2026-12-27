@@ -31263,7 +31263,7 @@ function Hy({ autostartOn: e, onEnableAutostart: t }) {
 	}, m = (() => {
 		let { platform: e, autologin: t } = r, i = t.current_user || n("当前账户", "your account");
 		if (e === "macos") return t.blocker === "filevault" ? n("已开启 FileVault 全盘加密，macOS 会阻止自动登录。请先在「隐私与安全性 → FileVault」关闭加密，再到「用户与群组」开启自动登录。", "FileVault is enabled, which prevents macOS automatic login. Turn off FileVault in Privacy & Security, then enable automatic login in Users & Groups.") : t.state === "ready" ? n(`已为账户 ${t.user || i} 开启系统自动登录。`, `macOS automatic login is enabled for ${t.user || i}.`) : t.blocker === "other_user" ? n(`当前自动登录账户是 ${t.user}，不是当前用户 ${i}；请在「系统设置 → 用户与群组」中切换为 ${i}。`, `Automatic login is currently set to ${t.user} instead of ${i}. Switch it to ${i} in System Settings → Users & Groups.`) : n("请在「系统设置 → 用户与群组 → 自动登录」中选择当前账户，重启后会自动进入桌面。", "Choose your account under System Settings → Users & Groups → Automatically log in so this Mac signs in after a reboot.");
-		if (e === "windows") return t.state === "ready" ? n(`已为账户 ${t.user || i} 启用 Windows 自动登录（AutoAdminLogon）。`, `Windows automatic sign-in (AutoAdminLogon) is enabled for ${t.user || i}.`) : t.blocker === "other_user" ? n(`当前自动登录账户是 ${t.user}，不是当前用户 ${i}。请用微软官方 Sysinternals Autologon 改为 ${i}。`, `Automatic sign-in is set to ${t.user} instead of ${i}. Use Microsoft Sysinternals Autologon to switch it to ${i}.`) : t.blocker === "passwordless" ? n("当前系统开启了 Windows Hello 无密码登录，netplwiz 可能隐藏自动登录勾选框。请使用微软官方 Sysinternals Autologon（凭据由 Windows LSA 加密保存）配置自动登录。", "Windows Hello passwordless sign-in hides the netplwiz checkbox. Use Microsoft Sysinternals Autologon (stores credentials encrypted in Windows LSA) to configure automatic sign-in.") : n("推荐使用微软官方 Sysinternals Autologon（由 Windows LSA 加密保存凭据），或在 netplwiz 中取消「要使用本计算机，用户必须输入用户名和密码」。", "Use Microsoft Sysinternals Autologon (stores credentials encrypted in Windows LSA), or uncheck “Users must enter a user name and password” in netplwiz.");
+		if (e === "windows") return t.manager === "windows_service" ? n("已由 CraniBox 系统服务托管：开机无需登录即可在线，远程桌面直接支持登录界面、锁屏、UAC 及无显示器自动虚拟屏（不依赖 RDP）。", "Managed by the CraniBox Windows Service: online at boot before sign-in, with login screen, lock screen, UAC, and automatic virtual display support (no RDP required).") : t.state === "ready" ? n(`已为账户 ${t.user || i} 启用 Windows 自动登录（AutoAdminLogon）。`, `Windows automatic sign-in (AutoAdminLogon) is enabled for ${t.user || i}.`) : t.blocker === "other_user" ? n(`当前自动登录账户是 ${t.user}，不是当前用户 ${i}。请用微软官方 Sysinternals Autologon 改为 ${i}。`, `Automatic sign-in is set to ${t.user} instead of ${i}. Use Microsoft Sysinternals Autologon to switch it to ${i}.`) : t.blocker === "passwordless" ? n("当前系统开启了 Windows Hello 无密码登录，netplwiz 可能隐藏自动登录勾选框。请使用微软官方 Sysinternals Autologon（凭据由 Windows LSA 加密保存）配置自动登录。", "Windows Hello passwordless sign-in hides the netplwiz checkbox. Use Microsoft Sysinternals Autologon (stores credentials encrypted in Windows LSA) to configure automatic sign-in.") : n("推荐使用微软官方 Sysinternals Autologon（由 Windows LSA 加密保存凭据），或在 netplwiz 中取消「要使用本计算机，用户必须输入用户名和密码」。", "Use Microsoft Sysinternals Autologon (stores credentials encrypted in Windows LSA), or uncheck “Users must enter a user name and password” in netplwiz.");
 		let a = zy(t.manager);
 		return t.state === "ready" ? n(`已在 ${a} 中为账户 ${t.user || i} 配置自动登录。`, `Automatic login is configured in ${a} for ${t.user || i}.`) : t.blocker === "other_user" ? n(`${a} 当前自动登录账户是 ${t.user}，不是当前用户 ${i}。请改为 ${i}。`, `${a} is currently set to auto-login ${t.user} instead of ${i}. Update it to ${i}.`) : t.manager === "sddm" ? n("请在 KDE「系统设置 → 登录屏幕 (SDDM) → 行为」中开启自动登录，或在终端执行下方命令写入配置。", "Enable automatic login in KDE System Settings → Login Screen (SDDM) → Behavior, or run the command below.") : t.manager === "gdm" ? n("请在 GNOME「系统设置 → 系统 → 用户」中开启「自动登录」，或将下方配置加入 GDM 配置文件。", "Turn on Automatic Login in GNOME Settings → System → Users, or add the snippet below to GDM’s config.") : t.manager === "lightdm" ? n("请在 LightDM 配置中设置 autologin-user，或在终端运行下方命令。", "Configure autologin-user in LightDM, or run the command below.") : n("未检测到常见的桌面显示管理器（SDDM / GDM / LightDM）。如为无桌面 Linux 服务器，可运行下方命令启用 systemd 用户常驻。", "No SDDM, GDM or LightDM display manager was detected. On headless Linux servers, enable systemd user lingering with the command below.");
 	})(), h = (() => {
@@ -31341,7 +31341,7 @@ function Hy({ autostartOn: e, onEnableAutostart: t }) {
 									className: "cx-between",
 									children: [/* @__PURE__ */ (0, H.jsx)("strong", { children: n("1. CraniBox 登录自启", "1. Start CraniBox at login") }), Ry(r.autostart.state, n)]
 								}),
-								/* @__PURE__ */ (0, H.jsx)("small", { children: r.autostart.state === "ready" ? r.autostart.recovery_task ? n("已开启，且已启用 Windows 任务计划自动恢复（异常退出自动拉起）。", "Enabled with Windows Task Scheduler recovery.") : n("已开启，进入桌面后 CraniBox 会在后台自动启动。", "Enabled. CraniBox starts automatically in the background after sign-in.") : n("请先开启登录时自动启动，否则自动登录桌面后 CraniBox 不会运行。", "Enable start at login so CraniBox launches automatically after sign-in.") }),
+								/* @__PURE__ */ (0, H.jsx)("small", { children: r.autostart.state === "ready" ? r.autologin.manager === "windows_service" ? n("已由 CraniBox Windows 系统服务开机自启，并在异常退出时自动重启。", "Started automatically at boot by the CraniBox Windows Service with automatic crash recovery.") : r.autostart.recovery_task ? n("已开启，且已启用 Windows 任务计划自动恢复（异常退出自动拉起）。", "Enabled with Windows Task Scheduler recovery.") : n("已开启，进入桌面后 CraniBox 会在后台自动启动。", "Enabled. CraniBox starts automatically in the background after sign-in.") : n("请先开启登录时自动启动，否则自动登录桌面后 CraniBox 不会运行。", "Enable start at login so CraniBox launches automatically after sign-in.") }),
 								/* @__PURE__ */ (0, H.jsxs)("div", {
 									className: "cx-actions",
 									style: { marginTop: 8 },
@@ -31414,16 +31414,6 @@ function Hy({ autostartOn: e, onEnableAutostart: t }) {
 												size: 13,
 												"aria-hidden": "true"
 											}), r.platform === "windows" ? n("打开 netplwiz", "Open netplwiz") : n("打开自动登录设置", "Open login settings")]
-										}),
-										f("setup_virtual_display") && /* @__PURE__ */ (0, H.jsxs)("button", {
-											type: "button",
-											className: "cx-btn small",
-											disabled: !!a,
-											onClick: () => void p("setup_virtual_display"),
-											children: [/* @__PURE__ */ (0, H.jsx)(vo, {
-												size: 13,
-												"aria-hidden": "true"
-											}), n("虚拟显示驱动…", "Virtual display driver…")]
 										})
 									]
 								}),

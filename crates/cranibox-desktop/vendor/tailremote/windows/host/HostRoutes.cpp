@@ -8,10 +8,12 @@
 #include "media/VirtualDisplayPolicy.h"
 #include "WakeOnLAN.h"
 #include "WinFs.h"
+#include "tailrtc.h"
 #include <objbase.h>
 #include <wincodec.h>
 #include <wrl/client.h>
 #include <algorithm>
+#include <charconv>
 
 namespace tv::host_detail {
 namespace {
@@ -198,7 +200,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         // The DXGI monitor list can stall or expose WinDisc during an RDP
         // transition. Query Windows before touching the display provider.
         const bool disconnected = isCurrentProcessSessionDisconnected();
-        const bool sessionLocked = isCurrentProcessSessionLocked();
+        const bool sessionLocked = state.consoleService ? false : isCurrentProcessSessionLocked();
         if (state.embedded && (disconnected || sessionLocked)) {
             // The viewer needs only WTS state until the desktop returns. Do not
             // block this poll on DXGI, driver setup, LAN enumeration or a media
@@ -208,7 +210,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
                    .set("sameDevice", false)
                    .set("sessionDisconnected", disconnected)
                    .set("sessionLocked", sessionLocked)
-                   .set("remoteUnlock", false)
+                   .set("remoteUnlock", state.consoleService)
                    .set("virtualDisplays", false)
                    .set("screenRecording", false)
                    .set("accessibility", false);
@@ -221,7 +223,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         const auto vddState = vdd::queryDriverState();
         // The standalone TailRemote installation does not manage CraniBox.
         const bool loginLaunch = !state.embedded && launchAtLogin();
-        const bool hasService = !state.embedded && serviceInstalled();
+        const bool hasService = state.consoleService || (!state.embedded && serviceInstalled());
         const auto childExit = hasService ? lastServiceChildExit() : ServiceChildExit{};
         const auto localLans = wol::activeLanInterfaces();
         const auto cachedPeers =
@@ -399,6 +401,27 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         auto doc = buildStatusDoc(r);
         reply(res, doc);
     });
+    if (!state.internalKey.empty()) {
+        srv.Get("/api/internal/udp-port", [&](const Req& r, Res& res) {
+            const std::string key = r.get_header_value("X-CraniBox-Internal-Key");
+            if (key.empty() || !constantTimeEqual(key, state.internalKey)) {
+                return replyError(res, "Forbidden", 403);
+            }
+            if (!r.has_param("port")) {
+                return replyError(res, "Missing port", 400);
+            }
+            const std::string raw = r.get_param_value("port");
+            uint32_t port = 0;
+            auto [end, ec] = std::from_chars(raw.data(), raw.data() + raw.size(), port);
+            if (ec != std::errc{} || end != raw.data() + raw.size() || port == 0 || port > 65535) {
+                return replyError(res, "Invalid port", 400);
+            }
+            const bool active = tailrtc_is_active_local_port(static_cast<uint16_t>(port)) != 0;
+            auto doc = MutJsonDoc::object();
+            doc.root().set("active", active);
+            reply(res, doc, active ? 200 : 404);
+        });
+    }
     srv.Post("/api/wake", [&, isDirect](const Req& r, Res& res) {
         if (isDirect) return replyError(res, "Tailnet access required.", 403);
         auto bodyDoc = parseBody(r.body);
@@ -495,7 +518,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         if (d == list.end()) return replyError(res, "Display unavailable", 404);
         const bool isVirt = vdd::isVirtualOutput(d->name);
         if (!physicalModes && !isVirt) return replyError(res, "Physical display modes unavailable", 404);
-        if (state.embedded && (isCurrentProcessSessionDisconnected() || isCurrentProcessSessionLocked()))
+        if (state.embedded && (isCurrentProcessSessionDisconnected() || (!state.consoleService && isCurrentProcessSessionLocked())))
             return replyError(res, "Windows desktop session unavailable", 409);
         if (body.boolean("autoResize", false)) {
             std::lock_guard lock(mutex);
@@ -617,7 +640,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         std::unique_lock modeLock(state.displayModeMutex);
         if (state.embedded) {
             // Loopback gateway traffic must never authorize driver installation.
-            if (isCurrentProcessSessionDisconnected() || isCurrentProcessSessionLocked())
+            if (isCurrentProcessSessionDisconnected() || (!state.consoleService && isCurrentProcessSessionLocked()))
                 return replyError(res, "Windows desktop session unavailable", 409);
             if (body.boolean("ifEmpty", false) && !available().empty())
                 return replyError(res, "A display is already available.", 409);

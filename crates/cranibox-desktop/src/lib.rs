@@ -18,6 +18,95 @@ use std::{
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
+pub const WINDOWS_SERVICE_ENV: &str = "CRANIBOX_WINDOWS_SERVICE";
+pub const SERVICE_PRIVATE_DIR: &str = "service-private";
+pub const DESKTOP_HOST_RECORD: &str = "desktop-host.json";
+pub const DESKTOP_HOST_KEY_FILE: &str = "desktop-host.key";
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ConsoleHostRecord {
+    pub port: u16,
+    pub pid: u32,
+    pub session_id: u32,
+    pub internal_key: String,
+}
+
+/// True when the node runs inside the Windows Session 0 SCM service, which supervises
+/// an out-of-process TailRemote console desktop host in the active console session.
+pub fn windows_service_mode() -> bool {
+    cfg!(windows) && std::env::var_os(WINDOWS_SERVICE_ENV).is_some()
+}
+
+pub fn console_host_record_path(state_dir: &Path) -> PathBuf {
+    state_dir.join(SERVICE_PRIVATE_DIR).join(DESKTOP_HOST_RECORD)
+}
+
+pub fn console_host_key_path(state_dir: &Path) -> PathBuf {
+    state_dir
+        .join(SERVICE_PRIVATE_DIR)
+        .join(DESKTOP_HOST_KEY_FILE)
+}
+
+pub fn read_console_host(state_dir: &Path) -> Option<ConsoleHostRecord> {
+    let bytes = std::fs::read(console_host_record_path(state_dir)).ok()?;
+    let record: ConsoleHostRecord = serde_json::from_slice(&bytes).ok()?;
+    (record.port > 0 && !record.internal_key.is_empty()).then_some(record)
+}
+
+/// Resolve the live loopback HTTP address of the Windows console desktop host child,
+/// retrying briefly if a session switch is in progress.
+pub async fn resolve_service_tailremote_addr(state_dir: &Path) -> Option<SocketAddr> {
+    for attempt in 0..15 {
+        if let Some(record) = read_console_host(state_dir) {
+            let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, record.port));
+            if check_tailremote(addr).await.is_ok() {
+                return Some(addr);
+            }
+        }
+        if attempt + 1 < 15 {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+    None
+}
+
+/// Verify via the authenticated internal loopback route that `udp_port` belongs to an
+/// active TailRTC WebRTC session in the supervised Windows console desktop host child.
+pub async fn verify_service_udp_port(state_dir: &Path, udp_port: u16) -> bool {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    if udp_port == 0 {
+        return false;
+    }
+    let Some(record) = read_console_host(state_dir) else {
+        return false;
+    };
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, record.port));
+    let Ok(Ok(mut tcp)) = tokio::time::timeout(
+        Duration::from_secs(2),
+        tokio::net::TcpStream::connect(addr),
+    )
+    .await
+    else {
+        return false;
+    };
+    let req = format!(
+        "GET /api/internal/udp-port?port={udp_port} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nX-CraniBox-Internal-Key: {}\r\nConnection: close\r\n\r\n",
+        record.port, record.internal_key
+    );
+    if tokio::time::timeout(Duration::from_secs(2), tcp.write_all(req.as_bytes()))
+        .await
+        .is_err()
+    {
+        return false;
+    }
+    let mut buf = [0u8; 256];
+    let Ok(Ok(n)) = tokio::time::timeout(Duration::from_secs(2), tcp.read(&mut buf)).await else {
+        return false;
+    };
+    let head = String::from_utf8_lossy(&buf[..n]);
+    head.starts_with("HTTP/1.1 200") || head.starts_with("HTTP/1.0 200")
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Provider {
@@ -213,7 +302,12 @@ impl Manager {
     fn status(&self) -> Value {
         let provider = Provider::current();
         let configured = Config::read(&self.peers).ok().and_then(|c| c.desktop);
-        let running_addr = self.active.addr();
+        let running_addr = if windows_service_mode() {
+            read_console_host(&self.state_dir())
+                .map(|record| SocketAddr::from((Ipv4Addr::LOCALHOST, record.port)))
+        } else {
+            self.active.addr()
+        };
         let running = running_addr.is_some();
         json!({
             "platform": std::env::consts::OS,
@@ -231,6 +325,25 @@ impl Manager {
     }
 
     async fn start_tailremote(&mut self, port: u16) -> Result<SocketAddr> {
+        if windows_service_mode() {
+            let state_dir = self.state_dir();
+            let addr = resolve_service_tailremote_addr(&state_dir)
+                .await
+                .context("Windows console desktop host is not ready yet; retry shortly")?;
+            self.error = None;
+            Config::update(&self.peers, |config| {
+                config.desktop = Some(Desktop {
+                    address: addr,
+                    protocol: DesktopProtocol::Tailremote,
+                });
+                config.desktop_epoch = config
+                    .desktop_epoch
+                    .checked_add(1)
+                    .context("desktop generation exhausted")?;
+                Ok(())
+            })?;
+            return Ok(addr);
+        }
         if let Some(addr) = self.active.addr() {
             return Ok(addr);
         }

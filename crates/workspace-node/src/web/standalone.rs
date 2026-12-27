@@ -616,6 +616,13 @@ async fn handle(ExtractState(state): ExtractState<State>, request: Request) -> R
         if matches!(operation.as_str(), "open_desktop" | "focus_desktop") {
             return error(StatusCode::BAD_REQUEST, "Use the desktop page endpoint");
         }
+        if matches!(
+            operation.as_str(),
+            "attach_user_shell" | "detach_user_shell"
+        ) && !loopback(&headers)
+        {
+            return error(StatusCode::FORBIDDEN, "Loopback access required");
+        }
         return match shell.call(&operation, body).await {
             Ok(value) => Json(value).into_response(),
             Err(e) => error(StatusCode::BAD_REQUEST, format!("{e:#}")),

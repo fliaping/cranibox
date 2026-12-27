@@ -429,7 +429,7 @@ test('unattended settings guide checks Windows, macOS FileVault, and Linux displ
     autostart: { state: 'action_needed', recovery_task: false },
     autologin: { state: 'action_needed', current_user: 'fliaping', blocker: 'passwordless', manager: 'windows' },
     sleep: { state: 'action_needed', minutes: 30 },
-    actions: ['open_autologon_download', 'open_autologin_settings', 'open_sleep_settings', 'open_lock_settings', 'configure_recovery', 'setup_virtual_display'],
+    actions: ['open_autologon_download', 'open_autologin_settings', 'open_sleep_settings', 'open_lock_settings', 'configure_recovery'],
     commands: { sleep: 'powercfg /change standby-timeout-ac 0' },
   };
   const actions: string[] = [];
@@ -458,6 +458,21 @@ test('unattended settings guide checks Windows, macOS FileVault, and Linux displ
   await card.getByRole('button', { name: 'Enable now' }).click();
   await expect.poll(() => actions).toEqual(['open_autologon_download']);
   await expect(card).toContainText('Enabled. CraniBox starts automatically');
+  await expect(card.getByRole('button', { name: /Virtual display driver/i })).toHaveCount(0);
+
+  // Windows Service mode marks unattended access ready without requiring OS auto-login or RDP.
+  unattended = {
+    platform: 'windows',
+    ready: true,
+    autostart: { state: 'ready', recovery_task: true },
+    autologin: { state: 'ready', current_user: 'fliaping', manager: 'windows_service' },
+    sleep: { state: 'ready', minutes: 0 },
+    actions: ['open_sleep_settings', 'open_lock_settings'],
+    commands: { sleep: 'powercfg /change standby-timeout-ac 0' },
+  };
+  await card.getByRole('button', { name: 'Check again' }).click();
+  await expect(card).toContainText('Managed by the CraniBox Windows Service');
+  await expect(card.getByRole('button', { name: 'Open Microsoft Autologon' })).toHaveCount(0);
 
   // macOS FileVault blocker surfaces the FileVault settings action.
   unattended = {

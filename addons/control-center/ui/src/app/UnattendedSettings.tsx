@@ -1,4 +1,4 @@
-import { Check, CircleAlert, Copy, ExternalLink, Monitor, Power, RefreshCw, ShieldAlert } from "lucide-react";
+import { Check, CircleAlert, Copy, ExternalLink, Power, RefreshCw, ShieldAlert } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { shellCall, type UnattendedCheckState, type UnattendedStatus } from "./shell";
 import { useApp } from "./store";
@@ -130,6 +130,12 @@ export function UnattendedSettings({
     }
 
     if (platform === "windows") {
+      if (autologin.manager === "windows_service") {
+        return t(
+          "已由 CraniBox 系统服务托管：开机无需登录即可在线，远程桌面直接支持登录界面、锁屏、UAC 及无显示器自动虚拟屏（不依赖 RDP）。",
+          "Managed by the CraniBox Windows Service: online at boot before sign-in, with login screen, lock screen, UAC, and automatic virtual display support (no RDP required).",
+        );
+      }
       if (autologin.state === "ready") {
         return t(
           `已为账户 ${autologin.user || cur} 启用 Windows 自动登录（AutoAdminLogon）。`,
@@ -257,9 +263,11 @@ export function UnattendedSettings({
           </div>
           <small>
             {report.autostart.state === "ready"
-              ? (report.autostart.recovery_task
-                ? t("已开启，且已启用 Windows 任务计划自动恢复（异常退出自动拉起）。", "Enabled with Windows Task Scheduler recovery.")
-                : t("已开启，进入桌面后 CraniBox 会在后台自动启动。", "Enabled. CraniBox starts automatically in the background after sign-in."))
+              ? (report.autologin.manager === "windows_service"
+                ? t("已由 CraniBox Windows 系统服务开机自启，并在异常退出时自动重启。", "Started automatically at boot by the CraniBox Windows Service with automatic crash recovery.")
+                : report.autostart.recovery_task
+                  ? t("已开启，且已启用 Windows 任务计划自动恢复（异常退出自动拉起）。", "Enabled with Windows Task Scheduler recovery.")
+                  : t("已开启，进入桌面后 CraniBox 会在后台自动启动。", "Enabled. CraniBox starts automatically in the background after sign-in."))
               : t("请先开启登录时自动启动，否则自动登录桌面后 CraniBox 不会运行。", "Enable start at login so CraniBox launches automatically after sign-in.")}
           </small>
           <div className="cx-actions" style={{ marginTop: 8 }}>
@@ -304,11 +312,6 @@ export function UnattendedSettings({
             {has("open_autologin_settings") && (
               <button type="button" className={"cx-btn small" + (report.autologin.state !== "ready" && !has("open_filevault_settings") && !has("open_autologon_download") ? " primary" : "")} disabled={!!busy} onClick={() => void runAction("open_autologin_settings")}>
                 <ExternalLink size={13} aria-hidden="true" />{report.platform === "windows" ? t("打开 netplwiz", "Open netplwiz") : t("打开自动登录设置", "Open login settings")}
-              </button>
-            )}
-            {has("setup_virtual_display") && (
-              <button type="button" className="cx-btn small" disabled={!!busy} onClick={() => void runAction("setup_virtual_display")}>
-                <Monitor size={13} aria-hidden="true" />{t("虚拟显示驱动…", "Virtual display driver…")}
               </button>
             )}
           </div>

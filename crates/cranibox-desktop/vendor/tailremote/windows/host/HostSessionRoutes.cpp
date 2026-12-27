@@ -142,7 +142,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
             doc.root().set("code", "session-disconnected").set("error", "No active Windows desktop session.");
             return reply(res, doc, 409);
         }
-        if (state.embedded && isCurrentProcessSessionLocked()) {
+        if (state.embedded && !state.consoleService && isCurrentProcessSessionLocked()) {
             auto doc = MutJsonDoc::object();
             doc.root().set("code", "session-locked").set("error", "Windows session is locked.");
             return reply(res, doc, 409);

@@ -87,6 +87,84 @@ pub fn setup_display_driver(check_only: bool) -> Result<i32> {
 }
 
 #[cfg(windows)]
+pub fn install_bundled_vdd_elevated() -> Result<()> {
+    #[cfg(all(has_tailremote_native, target_arch = "x86_64"))]
+    {
+        unsafe extern "C" {
+            fn tr_embedded_install_bundled_vdd_elevated(
+                zip: *const u8,
+                len: usize,
+                err: *mut c_char,
+                cap: usize,
+            ) -> i32;
+        }
+        const DRIVER: &[u8] =
+            include_bytes!("../vendor/tailremote/windows/driver/MttVDD-26.12.3-x64.zip");
+        let mut error = [0 as c_char; 1024];
+        // SAFETY: the static archive and bounded error buffer live through the call.
+        let code = unsafe {
+            tr_embedded_install_bundled_vdd_elevated(
+                DRIVER.as_ptr(),
+                DRIVER.len(),
+                error.as_mut_ptr(),
+                error.len(),
+            )
+        };
+        if code != 0 {
+            let detail = unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy();
+            bail!(
+                "{}",
+                if detail.is_empty() {
+                    format!("Bundled MttVDD installation failed (code {code})")
+                } else {
+                    detail.into_owned()
+                }
+            );
+        }
+        Ok(())
+    }
+    #[cfg(not(all(has_tailremote_native, target_arch = "x86_64")))]
+    bail!("Bundled MttVDD requires the Windows x64 desktop build.")
+}
+
+#[cfg(windows)]
+pub fn vdd_state() -> i32 {
+    #[cfg(has_tailremote_native)]
+    {
+        unsafe extern "C" {
+            fn tr_embedded_vdd_state() -> i32;
+        }
+        unsafe { tr_embedded_vdd_state() }
+    }
+    #[cfg(not(has_tailremote_native))]
+    0
+}
+
+#[cfg(windows)]
+pub fn ensure_sas_policy() -> bool {
+    #[cfg(has_tailremote_native)]
+    {
+        unsafe extern "C" {
+            fn tr_embedded_ensure_sas_policy() -> i32;
+        }
+        unsafe { tr_embedded_ensure_sas_policy() != 0 }
+    }
+    #[cfg(not(has_tailremote_native))]
+    false
+}
+
+#[cfg(windows)]
+pub fn invoke_send_sas() {
+    #[cfg(has_tailremote_native)]
+    {
+        unsafe extern "C" {
+            fn tr_embedded_invoke_send_sas();
+        }
+        unsafe { tr_embedded_invoke_send_sas() };
+    }
+}
+
+#[cfg(windows)]
 pub fn install_display_driver(package: &std::ffi::OsStr) -> i32 {
     #[cfg(has_tailremote_native)]
     {
@@ -143,28 +221,7 @@ impl EmbeddedHost {
             let handle = unsafe {
                 tr_embedded_start(port, web_c.as_ptr(), err_buf.as_mut_ptr(), err_buf.len())
             };
-            if handle.is_null() {
-                let msg = unsafe { CStr::from_ptr(err_buf.as_ptr()) }
-                    .to_string_lossy()
-                    .into_owned();
-                bail!(
-                    "{}",
-                    if msg.is_empty() {
-                        "Failed to start embedded TailRemote host".to_owned()
-                    } else {
-                        msg
-                    }
-                );
-            }
-            let bound_port = unsafe { tr_embedded_http_port(handle) };
-            if bound_port == 0 {
-                unsafe { tr_embedded_stop(handle) };
-                bail!("Embedded TailRemote host reported invalid HTTP port 0");
-            }
-            Ok(Self {
-                handle,
-                addr: SocketAddr::from((Ipv4Addr::LOCALHOST, bound_port)),
-            })
+            Self::finish_start(handle, &err_buf)
         }
         #[cfg(not(has_tailremote_native))]
         {
@@ -174,6 +231,69 @@ impl EmbeddedHost {
                 std::env::consts::OS
             )
         }
+    }
+
+    /// Start the embedded TailRemote host in Windows SYSTEM console-service mode
+    /// (supports login screen, lock screen, UAC prompts, SendSAS, and internal UDP port checks).
+    #[cfg(windows)]
+    pub fn start_console(port: u16, state_dir: &Path, internal_key: &str) -> Result<Self> {
+        #[cfg(has_tailremote_native)]
+        {
+            unsafe extern "C" {
+                fn tr_embedded_start_console(
+                    port: u16,
+                    web_dir: *const c_char,
+                    internal_key: *const c_char,
+                    err_buf: *mut c_char,
+                    err_cap: usize,
+                ) -> *mut c_void;
+            }
+            let web_dir = crate::web_assets::materialize(state_dir)?;
+            let web_c = CString::new(web_dir.to_string_lossy().as_bytes())?;
+            let key_c = CString::new(internal_key.as_bytes())?;
+            let mut err_buf = [0 as c_char; 512];
+            let handle = unsafe {
+                tr_embedded_start_console(
+                    port,
+                    web_c.as_ptr(),
+                    key_c.as_ptr(),
+                    err_buf.as_mut_ptr(),
+                    err_buf.len(),
+                )
+            };
+            Self::finish_start(handle, &err_buf)
+        }
+        #[cfg(not(has_tailremote_native))]
+        {
+            let _ = (port, state_dir, internal_key);
+            bail!("This Cranibox build does not include the native TailRemote static engine for windows")
+        }
+    }
+
+    #[cfg(has_tailremote_native)]
+    fn finish_start(handle: *mut c_void, err_buf: &[c_char; 512]) -> Result<Self> {
+        if handle.is_null() {
+            let msg = unsafe { CStr::from_ptr(err_buf.as_ptr()) }
+                .to_string_lossy()
+                .into_owned();
+            bail!(
+                "{}",
+                if msg.is_empty() {
+                    "Failed to start embedded TailRemote host".to_owned()
+                } else {
+                    msg
+                }
+            );
+        }
+        let bound_port = unsafe { tr_embedded_http_port(handle) };
+        if bound_port == 0 {
+            unsafe { tr_embedded_stop(handle) };
+            bail!("Embedded TailRemote host reported invalid HTTP port 0");
+        }
+        Ok(Self {
+            handle,
+            addr: SocketAddr::from((Ipv4Addr::LOCALHOST, bound_port)),
+        })
     }
 
     pub fn addr(&self) -> SocketAddr {

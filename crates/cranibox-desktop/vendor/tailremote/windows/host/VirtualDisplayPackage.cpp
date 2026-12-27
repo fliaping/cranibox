@@ -322,4 +322,39 @@ InstallResult installBundledDriver(const uint8_t* archive, size_t length, bool c
     return res;
 }
 
+InstallResult installBundledDriverElevated(const uint8_t* archive, size_t length) {
+    InstallResult res;
+    if (queryDriverState() == DriverState::Installed) {
+        res.ok = true;
+        return res;
+    }
+    if (!isProcessElevated()) {
+        res.error = "Administrator approval is required.";
+        return res;
+    }
+    auto prep = prepareVerifiedDriverPackage(archive, length);
+    if (!prep.ok) {
+        res.error = prep.error;
+        res.detail = prep.detail;
+        return res;
+    }
+    std::string detail;
+    const int code = detail::runInstallVddDetailed(
+        {L"--install-vdd", prep.zipPath, L"0", L"1920", L"1080"}, &detail);
+    fs::removeAll(prep.workDir);
+    if (code != 0) {
+        switch (code) {
+        case 2: res.error = "Administrator approval is required."; break;
+        case 3: res.error = "Elevated driver extraction or verification failed."; break;
+        case 4: res.error = "Cannot create or write the driver configuration directory."; break;
+        default: res.error = policy::formatInstallExitError(static_cast<uint32_t>(code)); break;
+        }
+        res.detail = !detail.empty() ? detail : policy::formatInstallExitDetail(static_cast<uint32_t>(code));
+        return res;
+    }
+    res.ok = queryDriverState() == DriverState::Installed || isDriverInstalled();
+    if (!res.ok) res.error = "Driver installed, but virtual display adapter was not detected.";
+    return res;
+}
+
 } // namespace tv::vdd

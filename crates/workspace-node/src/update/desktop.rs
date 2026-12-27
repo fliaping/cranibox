@@ -91,6 +91,11 @@ fn install_support_for(exe: &Path) -> Result<(), String> {
             .map(drop)
             .map_err(|_| format!("{} is not writable", parent.display()))
     } else if cfg!(windows) {
+        if std::env::var_os(cranibox_desktop::WINDOWS_SERVICE_ENV).is_some() {
+            // The CraniBox Windows Service runs elevated as LocalSystem and can silently
+            // apply a signed machine-wide installer update without prompting for UAC.
+            return Ok(());
+        }
         let roots = ["ProgramFiles", "ProgramFiles(x86)"]
             .into_iter()
             .filter_map(std::env::var_os)
@@ -279,6 +284,15 @@ fn designated(output: &str) -> Option<&str> {
 #[cfg(windows)]
 fn install_staged(staged: &Path) -> Result<Relaunch> {
     let mut command = Command::new("powershell.exe");
+    let script = if std::env::var_os(cranibox_desktop::WINDOWS_SERVICE_ENV).is_some() {
+        // Under the Windows Service, NSIS stops and restarts the CraniBox service cleanly.
+        "Start-Sleep -Milliseconds 500; \
+         Start-Process -Wait -FilePath $env:CRANIBOX_UPDATE_SETUP -ArgumentList '/S','/UPDATE'"
+    } else {
+        "Wait-Process -Id $env:CRANIBOX_UPDATE_PID -ErrorAction SilentlyContinue; \
+         Start-Process -Wait -FilePath $env:CRANIBOX_UPDATE_SETUP -ArgumentList '/S','/UPDATE'; \
+         Start-Process -FilePath $env:CRANIBOX_UPDATE_APP"
+    };
     command
         .args([
             "-NoProfile",
@@ -286,9 +300,7 @@ fn install_staged(staged: &Path) -> Result<Relaunch> {
             "-ExecutionPolicy",
             "Bypass",
             "-Command",
-            "Wait-Process -Id $env:CRANIBOX_UPDATE_PID -ErrorAction SilentlyContinue; \
-             Start-Process -Wait -FilePath $env:CRANIBOX_UPDATE_SETUP -ArgumentList '/S','/UPDATE'; \
-             Start-Process -FilePath $env:CRANIBOX_UPDATE_APP",
+            script,
         ])
         .env("CRANIBOX_UPDATE_PID", std::process::id().to_string())
         .env("CRANIBOX_UPDATE_SETUP", staged)

@@ -68,9 +68,19 @@ pub(super) async fn page(app: &App, caller: Option<Caller>, direct: bool) -> Res
         DesktopProtocol::Tailremote => "local TailRemote server is unavailable",
         DesktopProtocol::Selkies => "local Selkies server is unavailable",
     };
+    let target_address = if desktop.protocol == DesktopProtocol::Tailremote
+        && cranibox_desktop::windows_service_mode()
+    {
+        let state_dir = app.path.parent().unwrap_or(std::path::Path::new("."));
+        cranibox_desktop::resolve_service_tailremote_addr(state_dir)
+            .await
+            .unwrap_or(desktop.address)
+    } else {
+        desktop.address
+    };
     let tcp = tokio::time::timeout(
         Duration::from_secs(5),
-        tokio::net::TcpStream::connect(desktop.address),
+        tokio::net::TcpStream::connect(target_address),
     )
     .await
     .context("The local desktop provider did not accept a connection within 5 seconds")?
@@ -93,8 +103,15 @@ pub(super) async fn udp(
         desktop.protocol == DesktopProtocol::Tailremote,
         "UDP tunneling requires TailRemote desktop sharing"
     );
+    let udp_allowed = cranibox_desktop::tailremote::is_active_local_port(port)
+        || (cranibox_desktop::windows_service_mode()
+            && cranibox_desktop::verify_service_udp_port(
+                app.path.parent().unwrap_or(std::path::Path::new(".")),
+                port,
+            )
+            .await);
     anyhow::ensure!(
-        cranibox_desktop::tailremote::is_active_local_port(port),
+        udp_allowed,
         "UDP port is not owned by an active TailRemote session"
     );
     let permit = app

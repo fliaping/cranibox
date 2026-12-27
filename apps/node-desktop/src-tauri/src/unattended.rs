@@ -128,8 +128,8 @@ pub async fn inspect(autostart_on: bool, recovery_task: Option<bool>) -> Unatten
 }
 
 /// Open a fixed, allowlisted native settings screen or official download link.
-/// Windows tray actions (`configure_recovery`, `setup_virtual_display`) are
-/// handled directly in `main.rs` where Tauri handles live.
+/// Windows tray action (`configure_recovery`) is handled directly in `main.rs`
+/// where Tauri handles live.
 pub async fn run_system_action(action: &str) -> Result<()> {
     #[cfg(target_os = "macos")]
     {
@@ -316,16 +316,8 @@ async fn open_macos_url(urls: &[&str]) -> Result<()> {
 // ---------------------------------------------------------------------------
 
 #[cfg(target_os = "windows")]
-async fn inspect_windows(autostart: AutostartCheck) -> UnattendedStatus {
-    let current_user = std::env::var("USERNAME").ok().filter(|s| !s.is_empty());
-    let (auto_admin, default_user, passwordless) = read_windows_autologin_reg();
-    let autologin = classify_windows_autologin(
-        auto_admin.as_deref(),
-        default_user.as_deref(),
-        current_user.as_deref(),
-        passwordless,
-    );
-
+async fn inspect_windows(mut autostart: AutostartCheck) -> UnattendedStatus {
+    let service_running = crate::windows_service::is_running();
     let powercfg = run_capture(
         &windows_system_exe("powercfg.exe"),
         &["/query", "SCHEME_CURRENT", "SUB_SLEEP", "STANDBYIDLE"],
@@ -337,14 +329,39 @@ async fn inspect_windows(autostart: AutostartCheck) -> UnattendedStatus {
         .map(seconds_to_minutes);
     let sleep = classify_sleep(sleep_min, None);
 
-    let actions = vec![
-        "open_autologon_download",
-        "open_autologin_settings",
-        "open_sleep_settings",
-        "open_lock_settings",
-        "configure_recovery",
-        "setup_virtual_display",
-    ];
+    let (autologin, actions) = if service_running {
+        autostart.state = CheckState::Ready;
+        autostart.recovery_task = Some(true);
+        (
+            AutologinCheck {
+                state: CheckState::Ready,
+                user: None,
+                current_user: std::env::var("USERNAME").ok().filter(|s| !s.is_empty()),
+                blocker: None,
+                manager: Some("windows_service".into()),
+                session: None,
+            },
+            vec!["open_sleep_settings", "open_lock_settings"],
+        )
+    } else {
+        let current_user = std::env::var("USERNAME").ok().filter(|s| !s.is_empty());
+        let (auto_admin, default_user, passwordless) = read_windows_autologin_reg();
+        (
+            classify_windows_autologin(
+                auto_admin.as_deref(),
+                default_user.as_deref(),
+                current_user.as_deref(),
+                passwordless,
+            ),
+            vec![
+                "open_autologon_download",
+                "open_autologin_settings",
+                "open_sleep_settings",
+                "open_lock_settings",
+                "configure_recovery",
+            ],
+        )
+    };
     let commands = GuideCommands {
         autologin: None,
         sleep: Some("powercfg /change standby-timeout-ac 0".to_owned()),
@@ -1118,7 +1135,6 @@ pub fn ensure_valid_action(action: &str) -> Result<()> {
                 | "open_lock_settings"
                 | "open_autologon_download"
                 | "configure_recovery"
-                | "setup_virtual_display"
         ),
         "Unknown unattended action"
     );
@@ -1319,7 +1335,7 @@ Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)
         assert!(ensure_valid_action("open_sleep_settings").is_ok());
         assert!(ensure_valid_action("open_lock_settings").is_ok());
         assert!(ensure_valid_action("configure_recovery").is_ok());
-        assert!(ensure_valid_action("setup_virtual_display").is_ok());
+        assert!(ensure_valid_action("setup_virtual_display").is_err());
         assert!(ensure_valid_action("run_shell").is_err());
         assert!(ensure_valid_action("").is_err());
     }

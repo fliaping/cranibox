@@ -1,5 +1,6 @@
 #include <winsock2.h>
 #include "Host.h"
+#include "Service.h"
 #include "VirtualDisplay.h"
 #include "tailrtc.h"
 #include <atomic>
@@ -49,24 +50,55 @@ int tr_embedded_setup_display_driver(const uint8_t* archive, size_t length, int 
     return result.ok ? 0 : result.cancelled ? 1 : 3;
 }
 
+int tr_embedded_install_bundled_vdd_elevated(const uint8_t* archive, size_t length, char* error, size_t cap) {
+    using namespace tv::vdd;
+    auto result = installBundledDriverElevated(archive, length);
+    if (!result.ok) writeErr(result.error + (result.detail.empty() ? "" : "\n" + result.detail), error, cap);
+    return result.ok ? 0 : 3;
+}
+
+int tr_embedded_vdd_state() {
+    using namespace tv::vdd;
+    switch (queryDriverState()) {
+    case DriverState::Installed: return 1;
+    case DriverState::Disabled: return 2;
+    case DriverState::NotInstalled:
+    default: return 0;
+    }
+}
+
+int tr_embedded_ensure_sas_policy() {
+    return tv::ensureSoftwareSasPolicy() ? 1 : 0;
+}
+
+void tr_embedded_invoke_send_sas() {
+    tv::invokeSendSas();
+}
+
 int tr_embedded_install_display_driver(const wchar_t* package) {
     if (!package || !*package) return 2;
     // The elevated helper re-verifies the pinned archive and its signed payload.
     return tv::vdd::runInstallVdd({L"--install-vdd", package, L"0", L"1920", L"1080"});
 }
 
-void* tr_embedded_start(uint16_t port, const char* web_dir, char* err_buf, size_t err_cap) {
+static void* start_embedded_impl(uint16_t port, const char* web_dir, bool console_service, const char* internal_key, char* err_buf, size_t err_cap) {
     if (!web_dir || !*web_dir) {
         writeErr("web_dir is required", err_buf, err_cap);
         return nullptr;
     }
+    if (console_service) {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
     auto* h = new EmbeddedHandle();
     std::wstring webWide = utf8ToWide(web_dir);
+    std::string keyCopy = (internal_key && *internal_key) ? std::string(internal_key) : std::string{};
 
-    h->worker = std::thread([h, port, webWide = std::move(webWide)]() {
+    h->worker = std::thread([h, port, webWide = std::move(webWide), console_service, keyCopy = std::move(keyCopy)]() {
         tv::HostTestOptions opts;
         opts.embedded = true;
+        opts.consoleService = console_service;
         opts.port = static_cast<int>(port);
+        opts.internalKey = keyCopy;
         opts.webDirOverride = webWide;
         opts.listening = [h](int bound) {
             h->port.store(static_cast<uint16_t>(bound), std::memory_order_release);
@@ -110,6 +142,14 @@ void* tr_embedded_start(uint16_t port, const char* web_dir, char* err_buf, size_
         }
     }
     return h;
+}
+
+void* tr_embedded_start(uint16_t port, const char* web_dir, char* err_buf, size_t err_cap) {
+    return start_embedded_impl(port, web_dir, false, nullptr, err_buf, err_cap);
+}
+
+void* tr_embedded_start_console(uint16_t port, const char* web_dir, const char* internal_key, char* err_buf, size_t err_cap) {
+    return start_embedded_impl(port, web_dir, true, internal_key, err_buf, err_cap);
 }
 
 uint16_t tr_embedded_http_port(const void* handle) {

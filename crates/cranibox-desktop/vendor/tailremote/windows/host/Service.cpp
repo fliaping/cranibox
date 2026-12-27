@@ -24,7 +24,11 @@ constexpr wchar_t kServiceDesc[] = L"Allows TailRemote to stream and unlock the 
 constexpr wchar_t kServiceDeps[] = L"Tcpip\0";
 static_assert(sizeof(kServiceDeps) == 7 * sizeof(wchar_t));
 constexpr wchar_t kStopEventName[] = L"Global\\TailRemote.ServiceStop";
+#ifdef CRANIBOX_EMBEDDED
+constexpr wchar_t kSasEventName[] = L"Global\\CraniBox.SendSAS";
+#else
 constexpr wchar_t kSasEventName[] = L"Global\\TailRemote.SendSAS";
+#endif
 constexpr wchar_t kServiceDiagKey[] = L"SOFTWARE\\TailRemote\\ServiceDiag";
 
 struct ScHandle {
@@ -158,26 +162,6 @@ void stopChild(HANDLE& child, HANDLE stopEvent) {
     if (stopEvent) ResetEvent(stopEvent);
 }
 
-bool ensureSoftwareSasPolicy() {
-    constexpr wchar_t kPolicyKey[] = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System";
-    constexpr wchar_t kValueName[] = L"SoftwareSASGeneration";
-    DWORD current = 0;
-    DWORD size = sizeof(current);
-    const LSTATUS st = RegGetValueW(
-        HKEY_LOCAL_MACHINE, kPolicyKey, kValueName,
-        RRF_RT_REG_DWORD, nullptr, &current, &size);
-    if (st == ERROR_SUCCESS && size == sizeof(current)) {
-        return (current & 1u) != 0;
-    }
-    if (st != ERROR_FILE_NOT_FOUND) {
-        return false;
-    }
-    const DWORD desired = 1;
-    return RegSetKeyValueW(
-        HKEY_LOCAL_MACHINE, kPolicyKey, kValueName,
-        REG_DWORD, &desired, sizeof(desired)) == ERROR_SUCCESS;
-}
-
 HANDLE createSystemOnlyEvent(const wchar_t* name) {
     PSECURITY_DESCRIPTOR sd = nullptr;
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -193,16 +177,6 @@ HANDLE createSystemOnlyEvent(const wchar_t* name) {
         return nullptr;
     }
     return h;
-}
-
-void invokeSendSas() {
-    HMODULE mod = LoadLibraryExW(L"sas.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (!mod) return;
-    using SendSasFn = VOID (WINAPI*)(BOOL);
-    if (auto fn = reinterpret_cast<SendSasFn>(GetProcAddress(mod, "SendSAS"))) {
-        fn(FALSE);
-    }
-    FreeLibrary(mod);
 }
 
 VOID WINAPI serviceMain(DWORD, LPWSTR*) {
@@ -381,6 +355,36 @@ void wakeDisplay() {
 
 bool syncInputDesktop() {
     return syncThreadInputDesktop();
+}
+
+bool ensureSoftwareSasPolicy() {
+    constexpr wchar_t kPolicyKey[] = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System";
+    constexpr wchar_t kValueName[] = L"SoftwareSASGeneration";
+    DWORD current = 0;
+    DWORD size = sizeof(current);
+    const LSTATUS st = RegGetValueW(
+        HKEY_LOCAL_MACHINE, kPolicyKey, kValueName,
+        RRF_RT_REG_DWORD, nullptr, &current, &size);
+    if (st == ERROR_SUCCESS && size == sizeof(current)) {
+        return (current & 1u) != 0;
+    }
+    if (st != ERROR_FILE_NOT_FOUND) {
+        return false;
+    }
+    const DWORD desired = 1;
+    return RegSetKeyValueW(
+        HKEY_LOCAL_MACHINE, kPolicyKey, kValueName,
+        REG_DWORD, &desired, sizeof(desired)) == ERROR_SUCCESS;
+}
+
+void invokeSendSas() {
+    HMODULE mod = LoadLibraryExW(L"sas.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!mod) return;
+    using SendSasFn = VOID (WINAPI*)(BOOL);
+    if (auto fn = reinterpret_cast<SendSasFn>(GetProcAddress(mod, "SendSAS"))) {
+        fn(FALSE);
+    }
+    FreeLibrary(mod);
 }
 
 bool triggerRemoteSas() {

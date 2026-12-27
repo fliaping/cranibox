@@ -560,6 +560,12 @@ async fn serve(path: &Path) -> Result<()> {
 }
 
 pub(crate) fn home() -> Result<PathBuf> {
+    #[cfg(windows)]
+    if crate::windows_session::is_service_session()
+        && let Some(dir) = crate::windows_session::owner_profile_dir()
+    {
+        return Ok(dir);
+    }
     Ok(std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)

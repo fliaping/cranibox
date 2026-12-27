@@ -178,12 +178,15 @@ pub struct Client {
     starting: Arc<Mutex<()>>,
 }
 impl Client {
-    pub async fn new(state: PathBuf, home: PathBuf) -> Result<Self> {
-        let client = Self {
+    pub fn lazy(state: PathBuf, home: PathBuf) -> Self {
+        Self {
             state,
             home,
             starting: Arc::default(),
-        };
+        }
+    }
+    pub async fn new(state: PathBuf, home: PathBuf) -> Result<Self> {
+        let client = Self::lazy(state, home);
         client.connection().await?;
         Ok(client)
     }
@@ -372,7 +375,230 @@ impl Drop for Attachment {
     }
 }
 
+#[cfg(windows)]
+pub(crate) fn is_windows_session_zero() -> bool {
+    use windows_sys::Win32::System::{
+        RemoteDesktop::ProcessIdToSessionId, Threading::GetCurrentProcessId,
+    };
+    let mut session_id = u32::MAX;
+    unsafe {
+        ProcessIdToSessionId(GetCurrentProcessId(), &mut session_id) != 0 && session_id == 0
+    }
+}
+
+#[cfg(windows)]
+fn spawn_in_signed_in_user_session(state: &Path, default_home: &Path) -> Result<Option<()>> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, GetLastError, HANDLE, INVALID_HANDLE_VALUE},
+        Security::{
+            DuplicateTokenEx, SecurityImpersonation, TOKEN_ALL_ACCESS, TOKEN_ASSIGN_PRIMARY,
+            TOKEN_DUPLICATE, TOKEN_QUERY, TokenPrimary,
+        },
+        System::{
+            Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock},
+            RemoteDesktop::{
+                WTS_CURRENT_SERVER_HANDLE, WTS_SESSION_INFOW, WTSActive, WTSDisconnected,
+                WTSEnumerateSessionsW, WTSFreeMemory, WTSGetActiveConsoleSessionId,
+                WTSQueryUserToken,
+            },
+            Threading::{
+                CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW,
+                CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW, PROCESS_INFORMATION,
+                STARTUPINFOW,
+            },
+        },
+        UI::Shell::GetUserProfileDirectoryW,
+    };
+
+    if !is_windows_session_zero() {
+        return Ok(None);
+    }
+
+    let query_primary = |sid: u32| -> Option<HANDLE> {
+        if sid == 0 || sid == u32::MAX {
+            return None;
+        }
+        let mut raw: HANDLE = null_mut();
+        if unsafe { WTSQueryUserToken(sid, &mut raw) } == 0
+            || raw.is_null()
+            || raw == INVALID_HANDLE_VALUE
+        {
+            return None;
+        }
+        let mut primary: HANDLE = null_mut();
+        let ok = unsafe {
+            DuplicateTokenEx(
+                raw,
+                TOKEN_ALL_ACCESS | TOKEN_ASSIGN_PRIMARY | TOKEN_DUPLICATE | TOKEN_QUERY,
+                null(),
+                SecurityImpersonation,
+                TokenPrimary,
+                &mut primary,
+            )
+        };
+        unsafe {
+            CloseHandle(raw);
+        }
+        if ok != 0 && !primary.is_null() && primary != INVALID_HANDLE_VALUE {
+            Some(primary)
+        } else {
+            None
+        }
+    };
+
+    let console = unsafe { WTSGetActiveConsoleSessionId() };
+    let mut token = query_primary(console);
+    if token.is_none() {
+        let mut ptr: *mut WTS_SESSION_INFOW = null_mut();
+        let mut count: u32 = 0;
+        if unsafe { WTSEnumerateSessionsW(WTS_CURRENT_SERVER_HANDLE, 0, 1, &mut ptr, &mut count) }
+            != 0
+            && !ptr.is_null()
+        {
+            let sessions = unsafe { std::slice::from_raw_parts(ptr, count as usize) };
+            let mut fallback = None;
+            for info in sessions {
+                if info.SessionId == 0 || info.SessionId == u32::MAX {
+                    continue;
+                }
+                if info.State == WTSActive {
+                    if let Some(tok) = query_primary(info.SessionId) {
+                        token = Some(tok);
+                        break;
+                    }
+                } else if info.State == WTSDisconnected && fallback.is_none() {
+                    fallback = query_primary(info.SessionId);
+                }
+            }
+            unsafe {
+                WTSFreeMemory(ptr.cast());
+            }
+            if token.is_none() {
+                token = fallback;
+            } else if let Some(fb) = fallback {
+                unsafe {
+                    CloseHandle(fb);
+                }
+            }
+        }
+    }
+
+    let Some(token) = token else {
+        bail!("No Windows user is currently signed in. Sign in via Remote Desktop first.");
+    };
+
+    let user_home = {
+        let mut len: u32 = 0;
+        unsafe {
+            GetUserProfileDirectoryW(token, null_mut(), &mut len);
+        }
+        if len > 0 && len <= 32768 {
+            let mut buf = vec![0u16; len as usize];
+            if unsafe { GetUserProfileDirectoryW(token, buf.as_mut_ptr(), &mut len) } != 0 {
+                let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+                if end > 0 {
+                    PathBuf::from(OsString::from_wide(&buf[..end]))
+                } else {
+                    default_home.to_path_buf()
+                }
+            } else {
+                default_home.to_path_buf()
+            }
+        } else {
+            default_home.to_path_buf()
+        }
+    };
+
+    let exe = std::env::current_exe()?;
+    let quote = |s: &str| {
+        if !s.is_empty() && !s.chars().any(|c| matches!(c, ' ' | '\t' | '"')) {
+            s.to_owned()
+        } else {
+            format!("\"{}\"", s.replace('"', "\\\""))
+        }
+    };
+    let cmd = format!(
+        "{} terminal-host --state {} --home {}",
+        quote(&exe.to_string_lossy()),
+        quote(&state.to_string_lossy()),
+        quote(&user_home.to_string_lossy())
+    );
+    let mut cmd_wide: Vec<u16> = cmd.encode_utf16().chain([0]).collect();
+    let cwd_wide: Vec<u16> = user_home
+        .to_string_lossy()
+        .encode_utf16()
+        .chain([0])
+        .collect();
+
+    let mut env_block: *mut core::ffi::c_void = null_mut();
+    let has_env = unsafe { CreateEnvironmentBlock(&mut env_block, token, 0) } != 0
+        && !env_block.is_null();
+
+    let mut si: STARTUPINFOW = unsafe { std::mem::zeroed() };
+    si.cb = size_of::<STARTUPINFOW>() as u32;
+    let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+    let base_flags = CREATE_NO_WINDOW
+        | CREATE_NEW_PROCESS_GROUP
+        | if has_env { CREATE_UNICODE_ENVIRONMENT } else { 0 };
+    let mut ok = unsafe {
+        CreateProcessAsUserW(
+            token,
+            null(),
+            cmd_wide.as_mut_ptr(),
+            null(),
+            null(),
+            0,
+            base_flags | CREATE_BREAKAWAY_FROM_JOB,
+            if has_env { env_block } else { null() },
+            cwd_wide.as_ptr(),
+            &si,
+            &mut pi,
+        )
+    };
+    if ok == 0 {
+        ok = unsafe {
+            CreateProcessAsUserW(
+                token,
+                null(),
+                cmd_wide.as_mut_ptr(),
+                null(),
+                null(),
+                0,
+                base_flags,
+                if has_env { env_block } else { null() },
+                cwd_wide.as_ptr(),
+                &si,
+                &mut pi,
+            )
+        };
+    }
+    let last_err = unsafe { GetLastError() };
+    if has_env {
+        unsafe {
+            DestroyEnvironmentBlock(env_block);
+        }
+    }
+    unsafe {
+        CloseHandle(token);
+    }
+    if ok == 0 {
+        bail!("spawn terminal host in signed-in user session failed (Win32 error {last_err})");
+    }
+    unsafe {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    Ok(Some(()))
+}
+
 fn spawn(state: &Path, home: &Path) -> Result<()> {
+    #[cfg(all(windows, not(test)))]
+    if spawn_in_signed_in_user_session(state, home)?.is_some() {
+        return Ok(());
+    }
     let mut command = Command::new(std::env::current_exe()?);
     #[cfg(not(test))]
     command
