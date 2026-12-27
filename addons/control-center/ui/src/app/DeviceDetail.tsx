@@ -63,6 +63,9 @@ function Overview({ device }: { device: Device }) {
   const { t } = useApp();
   const navigate = useNavigate(), openDesktop = useOpenDesktop();
   const local = isThis(device), reachable = local || device.online;
+  const desktopOnly = !local && reachable && relationOf(device) === "host" &&
+    device.caps.desktop === true && device.caps.terminals === false && device.caps.browser === false &&
+    Object.entries(device.caps).every(([key, enabled]) => key === "desktop" || !enabled);
   // The terminal is the header's primary action; these are what the device offers beyond it.
   const rows: { cap: (typeof deviceCaps)[number]; detail: string; action: string; to: string }[] = [
     { cap: "desktop", detail: local ? t("让其他设备查看和操作这块屏幕。", "Let your other devices see and control this screen.") : t("查看并操作它的屏幕。", "See and control its screen."), action: t("连接", "Connect"), to: devicePath(device, "desktop") },
@@ -70,6 +73,10 @@ function Overview({ device }: { device: Device }) {
     { cap: "computer", detail: local ? t("让 Agent 看到屏幕并使用鼠标和键盘。", "Let agents see the screen and use the mouse and keyboard.") : t("Agent 可以看到它的屏幕并使用鼠标和键盘。", "Agents can see its screen and use the mouse and keyboard."), action: t("权限", "Access"), to: devicePath(device, "access") },
   ];
   return <div className="cx-stack loose">
+    {desktopOnly && <p className="cx-muted cx-small">{t(
+      "对方只向本机共享了桌面。需要使用终端或浏览器时，请在对方设备上单独授权。",
+      "This device shares only its desktop with you. Terminal and browser access must be granted separately on that device.",
+    )}</p>}
     <div className="cx-grouped-list" aria-label={t("能力", "Capabilities")}>
       {rows.map(({ cap, detail, action, to }) => {
         const Icon = capabilityIcons[cap], on = device.caps[cap] !== false;
@@ -164,7 +171,7 @@ function BrowserTab({ device }: { device: Device }) {
   if (isThis(device)) return <Card className="cx-stack"><div className="cx-card-head"><span className="cx-card-icon"><Globe size={20} aria-hidden="true" /></span><div className="cx-grow"><h3>{t("本机浏览器", "This device's browser")}</h3>
     <p className="cx-muted">{t("Agent 可以使用你正在用的 Chrome（保留登录状态，每次连接由 Chrome 请你允许），或一个独立配置的托管浏览器。", "Agents can use the Chrome you already use (signed in; Chrome asks you to allow each connection), or a separate managed browser.")}</p></div></div>
     <div className="cx-actions"><Link className="cx-btn primary" to="/app/this">{t("管理浏览器共享", "Manage browser sharing")}</Link></div></Card>;
-  if (device.caps.browser === false) return <Alert tone="warn">{t("这台设备没有共享浏览器给你。", "This device does not share its browser with you.")}</Alert>;
+  if (device.caps.browser === false) return <Alert tone="warn">{t("这台设备没有共享浏览器给你。请在对方设备上开启浏览器共享，并授权本机访问。", "This device does not share its browser with you. Enable browser sharing on that device and grant this device access.")}</Alert>;
   return <Card><BrowserTargetPanel client={directClient} node={device.node_id} language={locale} /></Card>;
 }
 function AccessTab({ device }: { device: Device }) { return <DeviceAccess device={device} />; }

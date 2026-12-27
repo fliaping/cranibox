@@ -39,6 +39,29 @@ test('device filters, topology and the two sides of pairing', async ({ page }) =
   await expect(sheet.getByRole('button', { name: 'Continue to verification' })).toBeDisabled();
 });
 
+test('a desktop-only host explains where to grant terminal and browser access', async ({ page }) => {
+  let terminals = false;
+  await page.route('**/api/v1/app/devices', async route => {
+    const response = await route.fetch();
+    const devices = await response.json();
+    const host = devices.find((device: { node_id: string }) => device.node_id === server);
+    Object.assign(host, { relation: 'host', same_identity: false, caps: { desktop: true, terminals, browser: false } });
+    await route.fulfill({ response, json: devices });
+  });
+  await visit(page, 'device/' + server);
+  const reason = page.getByText(/shares only its desktop/);
+  await expect(reason).toBeVisible();
+  const terminal = page.getByRole('button', { name: 'Open terminal', exact: true });
+  await expect(terminal).toBeDisabled();
+  await page.getByRole('navigation', { name: 'Device sections' }).getByRole('link', { name: 'Browser' }).click();
+  await expect(page.getByText(/Enable browser sharing on that device/)).toBeVisible();
+  terminals = true;
+  await page.reload();
+  await page.getByRole('navigation', { name: 'Device sections' }).getByRole('link', { name: 'Overview' }).click();
+  await expect(terminal).toBeEnabled();
+  await expect(reason).toHaveCount(0);
+});
+
 test('remote agent launch explicitly targets a fresh session with a draft command', async ({ page }) => {
   await visit(page, 'agents');
   const launches = await captureLaunches(page);

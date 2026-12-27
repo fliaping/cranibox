@@ -1,58 +1,3 @@
-/*!
-herdr-web-ui: https://github.com/devswha/herdr-web-ui
-Reference revision: b76aebefded791d3416d1df64337e2b76543b217
-
-Cranibox adapts workspace navigation, pane tools, and IME-aware terminal input.
-Transport and session management use the Cranibox Rust API.
-
-MIT License
-
-Copyright (c) 2026 devswha
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-
-Agent icons from @lobehub/icons-static-svg 1.107.0 (https://github.com/lobehub/lobe-icons)
-
-MIT License
-
-Copyright (c) 2023 LobeHub
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-*/
 //#region \0rolldown/runtime.js
 var e = Object.create, t = Object.defineProperty, n = Object.getOwnPropertyDescriptor, r = Object.getOwnPropertyNames, i = Object.getPrototypeOf, a = Object.prototype.hasOwnProperty, o = (e, t) => () => (t || (e((t = { exports: {} }).exports, t), e = null), t.exports), s = (e, i, o, s) => {
 	if (i && typeof i == "object" || typeof i == "function") for (var c = r(i), l = 0, u = c.length, d; l < u; l++) d = c[l], !a.call(e, d) && d !== o && t(e, d, {
@@ -33206,7 +33151,7 @@ function bb() {
 	] });
 }
 function xb({ device: e }) {
-	let { t } = G(), n = st(), r = wr(), i = Ec(e), a = i || e.online, o = [
+	let { t } = G(), n = st(), r = wr(), i = Ec(e), a = i || e.online, o = !i && a && Js(e) === "host" && e.caps.desktop === !0 && e.caps.terminals === !1 && e.caps.browser === !1 && Object.entries(e.caps).every(([e, t]) => e === "desktop" || !t), s = [
 		{
 			cap: "desktop",
 			detail: i ? t("让其他设备查看和操作这块屏幕。", "Let your other devices see and control this screen.") : t("查看并操作它的屏幕。", "See and control its screen."),
@@ -33229,10 +33174,14 @@ function xb({ device: e }) {
 	return /* @__PURE__ */ (0, U.jsxs)("div", {
 		className: "cx-stack loose",
 		children: [
+			o && /* @__PURE__ */ (0, U.jsx)("p", {
+				className: "cx-muted cx-small",
+				children: t("对方只向本机共享了桌面。需要使用终端或浏览器时，请在对方设备上单独授权。", "This device shares only its desktop with you. Terminal and browser access must be granted separately on that device.")
+			}),
 			/* @__PURE__ */ (0, U.jsx)("div", {
 				className: "cx-grouped-list",
 				"aria-label": t("能力", "Capabilities"),
-				children: o.map(({ cap: o, detail: s, action: c, to: l }) => {
+				children: s.map(({ cap: o, detail: s, action: c, to: l }) => {
 					let u = bc[o], d = e.caps[o] !== !1;
 					return /* @__PURE__ */ (0, U.jsxs)("section", {
 						className: "cx-grouped-row",
@@ -33500,7 +33449,7 @@ function Eb({ device: e }) {
 		})]
 	}) : e.caps.browser === !1 ? /* @__PURE__ */ (0, U.jsx)(q, {
 		tone: "warn",
-		children: t("这台设备没有共享浏览器给你。", "This device does not share its browser with you.")
+		children: t("这台设备没有共享浏览器给你。请在对方设备上开启浏览器共享，并授权本机访问。", "This device does not share its browser with you. Enable browser sharing on that device and grant this device access.")
 	}) : /* @__PURE__ */ (0, U.jsx)(dc, { children: /* @__PURE__ */ (0, U.jsx)(By, {
 		client: Tb,
 		node: e.node_id,
