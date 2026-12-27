@@ -721,7 +721,34 @@ impl Api {
                 .headers_mut()
                 .insert("x-cranibox-target", target.parse()?);
         }
-        crate::peers::desktop::Stream::connect_request(request, cipher).await
+        // A restarted host loses its in-memory sessions. Only a rejected encrypted
+        // upgrade is safe to repeat. Never replay traffic or downgrade to bearer auth.
+        let session_id = request
+            .headers()
+            .get(crate::peers::e2e::STREAM_AUTH_HEADER)
+            .and_then(|v| v.to_str().ok()?.split_once('.'))
+            .map(|(id, _)| id.to_owned());
+        let result = crate::peers::desktop::Stream::connect_request(request, cipher).await;
+        let (Some(id), Err(error)) = (session_id, &result) else {
+            return result;
+        };
+        if !matches!(error.downcast_ref::<tokio_tungstenite::tungstenite::Error>(),
+            Some(tokio_tungstenite::tungstenite::Error::Http(response)) if response.status() == 401)
+        {
+            return result;
+        }
+        SESSIONS.lock().unwrap().retain(|_, s| s.id != id);
+        let Some((proof, cipher)) = self.stream_auth(endpoint, url.path()).await? else {
+            return result;
+        };
+        let mut retry = url.as_str().into_client_request()?;
+        retry
+            .headers_mut()
+            .insert(crate::peers::e2e::STREAM_AUTH_HEADER, proof.parse()?);
+        retry
+            .headers_mut()
+            .insert("x-cranibox-target", node.parse()?);
+        crate::peers::desktop::Stream::connect_request(retry, Some(cipher)).await
     }
     /// Browser CDP is only available on an explicitly bound direct target.
     pub async fn browser(&self, node: &str) -> Result<crate::peers::browser::Socket> {

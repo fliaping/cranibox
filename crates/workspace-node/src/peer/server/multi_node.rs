@@ -313,6 +313,67 @@ mod access_policy {
     }
 
     #[tokio::test]
+    async fn desktop_reconnects_after_host_session_loss_and_respects_revocation() {
+        use agent_workspace_runtime::{
+            client::{Api, ApiOptions},
+            peers::config::{Desktop, DesktopProtocol},
+        };
+        let f = Fixture::new().await;
+        let app = &f.running.app;
+        let desktop = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let token_file = f._root.path().join("caller/route.token");
+        let token = "a1".repeat(32);
+        agent_workspace_runtime::config::write_private(&token_file, token.as_bytes(), false)
+            .unwrap();
+        Config::update(&app.path, |c| {
+            let previous = c.grants.get(&f.caller).unwrap();
+            let mut grant = Grant::issue(&token, previous.permissions.clone());
+            grant.peer = previous.peer.clone();
+            grant.require_verified = true;
+            c.grants.insert(f.caller.clone(), grant);
+            c.desktop = Some(Desktop {
+                address: desktop.local_addr()?,
+                protocol: DesktopProtocol::Tailremote,
+            });
+            Ok(())
+        })
+        .unwrap();
+        f.store
+            .change(&f.caller, [(Capability::Desktop, Mode::Allow)].into())
+            .unwrap();
+        let listener = f
+            .running
+            .network_endpoint()
+            .listen("127.0.0.1:0".parse().unwrap())
+            .await
+            .unwrap();
+        let api = Api::direct(
+            ApiOptions {
+                url: format!("http://{}", listener.address()),
+                token_file,
+                allow_insecure: false,
+            },
+            app.node.clone(),
+        )
+        .unwrap()
+        .with_identity(
+            f._root.path().join("caller/peers.json"),
+            Some(Pinned::new(app.identity.public().clone())),
+        );
+        drop(api.desktop_page(&app.node).await.unwrap());
+        *app.sessions.lock().unwrap() = Default::default();
+        drop(api.desktop_page(&app.node).await.unwrap());
+        Config::update(&app.path, |c| {
+            c.grants.remove(&f.caller);
+            Ok(())
+        })
+        .unwrap();
+        assert!(api.desktop_page(&app.node).await.is_err());
+        listener.shutdown().await;
+        f.running.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn default_off_and_nested_routes_are_enforced() {
         let f = Fixture::new().await;
         // The caller is one of the owner's devices, which start at "ask": turn everything
