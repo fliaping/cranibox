@@ -180,6 +180,9 @@ const EN_DICT = {
   "transfer.etaMinutes": "{m}m {s}s left",
   "transfer.folderProgress": "{name}/ ({done}/{total} files)",
   "transfer.multiProgress": "{count} items ({done}/{total} files)",
+  "transfer.imageSynced": "Image synced to clipboard",
+  "transfer.filesSynced": "Synced {count} file(s) to clipboard — ready to paste",
+  "transfer.copyToLocalClipboard": "Copy to clipboard",
 };
 
 const packs = Object.create(null);

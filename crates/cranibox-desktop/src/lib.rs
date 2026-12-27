@@ -1,5 +1,6 @@
 //! Desktop host lifecycle: source-embedded native TailRemote on supported platforms
 //! (macOS, Windows, Linux Wayland) and Selkies fallback on other Linux environments.
+pub mod clipboard;
 pub mod sdp_bridge;
 pub mod tailremote;
 pub mod web_assets;

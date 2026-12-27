@@ -197,14 +197,14 @@ int tr_clipboard_read(char *mime_out, size_t mime_cap, uint8_t **data_out, size_
         if (mime_out && mime_cap > 0 && mime_out[0] != '\0' &&
             mime_list_contains(types_str, mime_out)) {
             chosen_mime = mime_out;
+        } else if (mime_list_contains(types_str, "image/png")) {
+            chosen_mime = "image/png";
         } else if (mime_list_contains(types_str, "text/plain;charset=utf-8")) {
             chosen_mime = "text/plain;charset=utf-8";
         } else if (mime_list_contains(types_str, "text/plain")) {
             chosen_mime = "text/plain";
         } else if (mime_list_contains(types_str, "UTF8_STRING")) {
             chosen_mime = "UTF8_STRING";
-        } else if (mime_list_contains(types_str, "image/png")) {
-            chosen_mime = "image/png";
         }
     }
 

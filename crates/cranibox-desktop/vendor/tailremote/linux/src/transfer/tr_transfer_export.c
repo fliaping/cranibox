@@ -132,12 +132,55 @@ static bool snapshot(tr_transfer_t *t, uint8_t **data, size_t *len, char mime[12
     return changed;
 }
 
+static size_t image_frame(tr_transfer_t *t, const uint8_t *data, size_t len, uint8_t *frame) {
+    if (!data || len < 8 || len > 32 * 1024 * 1024) return 0;
+    const char *dir = getenv("XDG_RUNTIME_DIR");
+    if (!dir || dir[0] != '/') dir = "/tmp";
+    char subdir[PATH_MAX];
+    int sn = snprintf(subdir, sizeof(subdir), "%s/tailremote-clipboard-%u", dir, (unsigned)getuid());
+    if (sn < 0 || (size_t)sn >= sizeof(subdir)) return 0;
+    (void)mkdir(subdir, 0700);
+    tr_download_t entry = {0};
+    if (!make_token(entry.token)) return 0;
+    int pn = snprintf(entry.path, sizeof(entry.path), "%s/tailremote-clipboard-%u/img-%s.png",
+                      dir, (unsigned)getuid(), entry.token);
+    if (pn < 0 || (size_t)pn >= sizeof(entry.path)) return 0;
+    snprintf(entry.name, sizeof(entry.name), "%s", "clipboard.png");
+    int fd = open(entry.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (fd < 0) return 0;
+    size_t off = 0;
+    while (off < len) {
+        ssize_t w = write(fd, data + off, len - off);
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) { close(fd); unlink(entry.path); return 0; }
+        off += (size_t)w;
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0) { close(fd); unlink(entry.path); return 0; }
+    close(fd);
+    entry.dev = st.st_dev;
+    entry.ino = st.st_ino;
+    pthread_mutex_lock(&t->mu);
+    t->downloads[t->download_next++ % 64] = entry;
+    pthread_mutex_unlock(&t->mu);
+    const size_t nl = strlen(entry.name);
+    size_t pos = 0;
+    frame[pos++] = 0x16;
+    put_le(frame + pos, (uint64_t)len, 8); pos += 8;
+    put_le(frame + pos, 64, 2); pos += 2;
+    memcpy(frame + pos, entry.token, 64); pos += 64;
+    put_le(frame + pos, nl, 2); pos += 2;
+    memcpy(frame + pos, entry.name, nl); pos += nl;
+    return pos;
+}
+
 uint8_t *tr_transfer_encode_clipboard(tr_transfer_t *t, const char *mime,
                                       const uint8_t *data, size_t len, size_t *size) {
     *size = 0;
     uint8_t *frame = malloc(65542);
     if (frame) {
         if (!strcmp(mime, "text/uri-list")) *size = files_frame(t, data, len, frame);
+        if (!*size && !strcmp(mime, "image/png")) *size = image_frame(t, data, len, frame);
         if (!*size && len && (!strncmp(mime, "text/plain", 10) || !strcmp(mime, "UTF8_STRING"))) {
             frame[0] = 0x12;
             frame[1] = len > 65536 ? 1 : 0;

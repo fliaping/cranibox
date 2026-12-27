@@ -648,5 +648,6 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
     syncClipboardBeforePaste: clipboard.syncClipboardBeforePaste,
     noteRemoteClipboardAction: clipboard.noteRemoteClipboardAction,
     handleRemoteMessage: clipboard.handleRemoteMessage,
+    hasNativeClipboard: clipboard.hasNativeClipboard,
   };
 }

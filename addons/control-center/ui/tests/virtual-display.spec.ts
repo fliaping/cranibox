@@ -32,6 +32,10 @@ async function viewer(page: Page, status: Record<string, unknown>, race = false)
       return route.fulfill({ json: virtual });
     }
     if (path === 'api/offer' && status.holdOffer) return route.fallback();
+    if (path.startsWith('__cranibox/clipboard/')) {
+      if (status.nativeClipboard) return route.fallback();
+      return route.fulfill({ json: { native: false } });
+    }
     if (path.startsWith('api/')) return route.fulfill({ status: 400, json: { error: 'No media in fixture' } });
     await route.fulfill({ path: fileURLToPath(new URL(path || 'index.html', root)) });
   });
@@ -225,3 +229,111 @@ for (const state of ['locked', 'disconnected']) {
     expect(errors).toEqual([]);
   });
 }
+
+test('native clipboard bridge syncs remote text, images, files and local paste without browser clipboard permission', async ({ page }) => {
+  await page.addInitScript(() => {
+    // Simulate a restricted WKWebView / iframe where navigator.clipboard always throws.
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: () => Promise.reject(new DOMException('Blocked', 'NotAllowedError')),
+        write: () => Promise.reject(new DOMException('Blocked', 'NotAllowedError')),
+        read: () => Promise.reject(new DOMException('Blocked', 'NotAllowedError')),
+        readText: () => Promise.reject(new DOMException('Blocked', 'NotAllowedError')),
+      },
+    });
+    const create = RTCPeerConnection.prototype.createDataChannel;
+    RTCPeerConnection.prototype.createDataChannel = function(label, options) {
+      const channel = create.call(this, label, options);
+      if (label === 'input') (window as any).testInput = channel;
+      return channel;
+    };
+  });
+
+  const bridgeCalls: Array<{ path: string; body: any }> = [];
+  await page.route(base + '__cranibox/clipboard/**', async route => {
+    const path = route.request().url().slice((base + '__cranibox/clipboard/').length);
+    if (path === 'capabilities') {
+      return route.fulfill({ json: { native: true, autoFileMaxBytes: 200 * 1024 * 1024 } });
+    }
+    const body = route.request().postDataJSON();
+    bridgeCalls.push({ path, body });
+    return route.fulfill({ json: { ok: true, seq: 'os:42', kind: 'text' } });
+  });
+
+  let releaseOffer!: () => void;
+  const pendingOffer = new Promise<void>(resolve => { releaseOffer = resolve; });
+  await page.route(base + 'api/offer', async route => {
+    await pendingOffer;
+    await route.fulfill({ status: 409, json: { error: 'done' } });
+  });
+
+  const requested = page.waitForRequest(base + 'api/offer');
+  const { errors } = await viewer(page, {
+    platform: 'windows',
+    displays: [virtual],
+    connections: 1,
+    holdOffer: true,
+    nativeClipboard: true,
+  });
+  await requested;
+
+  // 1. Remote text copy (0x12) writes directly via native bridge without falling back to toast.
+  await page.evaluate(() => {
+    const text = new TextEncoder().encode('hello from windows');
+    const buf = new ArrayBuffer(6 + text.length);
+    const bytes = new Uint8Array(buf);
+    const view = new DataView(buf);
+    bytes[0] = 0x12;
+    bytes[1] = 0;
+    view.setUint32(2, text.length, true);
+    bytes.set(text, 6);
+    (window as any).testInput.onmessage({ data: buf });
+  });
+  await expect.poll(() => bridgeCalls.some(c => c.path === 'write' && c.body?.text === 'hello from windows')).toBe(true);
+
+  // 2. Remote image copy (0x16) pulls PNG directly to viewer OS clipboard.
+  await page.evaluate(() => {
+    const token = new TextEncoder().encode('imgtok123');
+    const name = new TextEncoder().encode('clipboard.png');
+    const buf = new ArrayBuffer(13 + token.length + name.length);
+    const bytes = new Uint8Array(buf);
+    const view = new DataView(buf);
+    bytes[0] = 0x16;
+    view.setUint32(1, 2048, true);
+    view.setUint32(5, 0, true);
+    view.setUint16(9, token.length, true);
+    bytes.set(token, 11);
+    view.setUint16(11 + token.length, name.length, true);
+    bytes.set(name, 13 + token.length);
+    (window as any).testInput.onmessage({ data: buf });
+  });
+  await expect.poll(() => bridgeCalls.some(c => c.path === 'pull-image' && c.body?.token === 'imgtok123')).toBe(true);
+
+  // 3. Remote file copy (0x13) pulls files directly onto viewer OS clipboard.
+  await page.evaluate(() => {
+    const token = new TextEncoder().encode('filetok456');
+    const name = new TextEncoder().encode('report.pdf');
+    const buf = new ArrayBuffer(3 + 12 + token.length + name.length);
+    const bytes = new Uint8Array(buf);
+    const view = new DataView(buf);
+    bytes[0] = 0x13;
+    view.setUint16(1, 1, true);
+    view.setUint32(3, 4096, true);
+    view.setUint32(7, 0, true);
+    view.setUint16(11, token.length, true);
+    bytes.set(token, 13);
+    view.setUint16(13 + token.length, name.length, true);
+    bytes.set(name, 15 + token.length);
+    (window as any).testInput.onmessage({ data: buf });
+  });
+  await expect.poll(() => bridgeCalls.some(c => c.path === 'pull-files' && c.body?.files?.[0]?.token === 'filetok456')).toBe(true);
+
+  // 4. Local paste shortcut pushes native OS clipboard (text/images/files) before remote KeyV.
+  await page.locator('#stage').focus();
+  await page.keyboard.press('Control+KeyV');
+  await expect.poll(() => bridgeCalls.some(c => c.path === 'push' && c.body?.allowFiles === true)).toBe(true);
+
+  releaseOffer();
+  expect(errors).toEqual([]);
+});

@@ -317,6 +317,7 @@ impl Gateway {
 
     /// A shared desktop's own web page; the URL works once, in any local browser.
     pub async fn open_desktop(&self, page: crate::web::desktop_page::Page) -> Result<String> {
+        page.enable_native_clipboard();
         self.hub.retain(&HashSet::from(["native".into()])).await;
         let invitation = self.hub.issue_desktop("native".into(), page).await?;
         Ok(format!(

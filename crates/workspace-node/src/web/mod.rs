@@ -2,6 +2,7 @@
 //! desktop window and the Workspace container; each host only supplies sessions.
 pub mod app_api;
 pub mod desktop;
+pub mod desktop_clipboard;
 pub mod desktop_page;
 pub mod endpoint;
 pub mod http_shell;

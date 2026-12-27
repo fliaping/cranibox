@@ -75,6 +75,7 @@ private:
                            const std::string& rawDestinationPath) const;
 
     std::optional<std::vector<uint8_t>> registerClipboardFiles(const std::vector<std::wstring>& paths);
+    std::optional<std::vector<uint8_t>> registerClipboardImage(const std::vector<uint8_t>& png);
 
     std::wstring fixtureDirectory_;
     mutable std::mutex clipboardMutex_;

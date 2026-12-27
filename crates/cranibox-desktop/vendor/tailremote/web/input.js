@@ -9,7 +9,7 @@ export { canSwapCtrlCmd };
 const buttonBits = [1, 4, 2, 8, 16];
 const clamp = (n) => Math.max(0, Math.min(1, n));
 
-export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, send, cancelPending, mode, getHost, getSwapCtrlCmd, onBeforePaste, onRemoteClipboardAction, pasteTimeoutMs = 10000 }) {
+export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, send, cancelPending, mode, getHost, getSwapCtrlCmd, onBeforePaste, onRemoteClipboardAction, hasNativeClipboard, pasteTimeoutMs = 10000 }) {
   const rawTransmit = send;
   let wireButtons = 0;
   let flushPendingTapRef = null;
@@ -502,9 +502,9 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
     }
     const clipAction = down && !event.repeat ? isClipboardShortcut(code, rawMods) : null;
     if (clipAction === 'paste' && onBeforePaste) {
-      const isNativePaste = isMacClient
+      const isNativePaste = !hasNativeClipboard?.() && (isMacClient
         ? (event.metaKey && !event.ctrlKey && !event.shiftKey)
-        : (event.ctrlKey && !event.metaKey);
+        : (event.ctrlKey && !event.metaKey));
       held.add(code);
       clearPendingPaste();
       if (!isNativePaste) {

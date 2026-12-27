@@ -63,6 +63,44 @@ export function installClipboard({
   let lastSessionKey = null;
   let clipboardToastActive = false;
   let pasteHintShown = false;
+  let nativeCap = null;
+  const nativeProbe = (async () => {
+    try {
+      const res = await fetch(resolveUrl('/__cranibox/clipboard/capabilities'), { cache: 'no-store' });
+      if (!res.ok) { nativeCap = false; return false; }
+      const data = await res.json();
+      nativeCap = data?.native === true ? data : false;
+      return Boolean(nativeCap);
+    } catch {
+      nativeCap = false;
+      return false;
+    }
+  })();
+
+  async function nativeClipboardCall(subpath, body = {}, { signal, timeoutMs = 15000 } = {}) {
+    const { controller, isTimedOut, cleanup } = linkAbort(signal, timeoutMs);
+    try {
+      const res = await fetch(resolveUrl('/__cranibox/clipboard/' + subpath), {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || t('transfer.networkError'));
+      return data;
+    } catch (err) {
+      if (isTimedOut()) throw Object.assign(new Error(t('transfer.networkError')), { timedOut: true });
+      throw err;
+    } finally {
+      cleanup();
+    }
+  }
+
+  function hasNativeClipboard() {
+    return Boolean(nativeCap && nativeCap.native === true);
+  }
 
   function clearActiveClipboardToast(restoreFocus = false) {
     if (!clipboardToastActive) return;
@@ -154,7 +192,7 @@ export function installClipboard({
 
   function sessionKey(sess) {
     if (!sess) return null;
-    return sess.id !== undefined ? sess.id : sess;
+    return sess.id ?? sess;
   }
 
   function abortClipboardGet() {
@@ -203,6 +241,13 @@ export function installClipboard({
   window.addEventListener('blur', () => {
     pasteHintShown = false;
     if (remoteOwnsClipboard) leftSinceRemoteOwnership = true;
+  });
+  window.addEventListener('focus', () => {
+    if (!hasNativeClipboard()) return;
+    const cur = activeSessionKey();
+    if (!cur || isPostInFlightFor(cur)) return;
+    // Passively push changed text/images when returning to the remote desktop so right-click Paste works too.
+    void nativeClipboardCall('push', { force: false, allowFiles: false }, { timeoutMs: 10000 }).catch(() => {});
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
@@ -309,6 +354,50 @@ export function installClipboard({
   async function syncClipboardBeforePaste(pastedPayload, { force = false, signal, keepAlive } = {}) {
     const sessKey = activeSessionKey();
     if (!sessKey || signal?.aborted) return false;
+    if (nativeCap === null) await nativeProbe;
+    if (signal?.aborted || activeSessionKey() !== sessKey) return false;
+    if (hasNativeClipboard()) {
+      const pushLink = linkAbort(signal, 60000);
+      const runNativePush = async () => {
+        if (signal?.aborted || activeSessionKey() !== sessKey) return false;
+        const postVersion = ++remoteClipboardVersion;
+        cancelPendingClipboardWrite();
+        pendingRemoteAfterPost = false;
+        pendingRemoteAfterPostSessionKey = null;
+        abortClipboardGet();
+        clipboardPostSessionKey = sessKey;
+        clipboardPostInFlight++;
+        const keep = setInterval(() => keepAlive?.(), 3000);
+        try {
+          keepAlive?.();
+          const res = await nativeClipboardCall(
+            'push',
+            { force, allowFiles: true },
+            { signal: pushLink.controller.signal, timeoutMs: 60000 },
+          );
+          if (signal?.aborted || pushLink.controller.signal.aborted || activeSessionKey() !== sessKey) return false;
+          if (postVersion === remoteClipboardVersion && !res?.skipped) {
+            remoteOwnsClipboard = false;
+            leftSinceRemoteOwnership = false;
+          }
+          return true;
+        } catch (err) {
+          const silentCancel = !err?.timedOut && (err?.aborted || err?.name === 'AbortError' || signal?.aborted);
+          if (!silentCancel && activeSessionKey() === sessKey) {
+            showTransferToast(err.message || t('transfer.networkError'), { autoHideMs: 4000 });
+          }
+          return false;
+        } finally {
+          clearInterval(keep);
+          pushLink.cleanup();
+          clipboardPostInFlight--;
+          if (clipboardPostInFlight === 0) clipboardPostSessionKey = null;
+        }
+      };
+      const next = clipboardPostChain.then(runNativePush, runNativePush);
+      clipboardPostChain = next.then(() => {}, () => {});
+      return next;
+    }
     if (typeof pastedPayload?.then === 'function') {
       pastedPayload = await pastedPayload;
       if (signal?.aborted || activeSessionKey() !== sessKey) return false;
@@ -631,6 +720,8 @@ export function installClipboard({
   async function handleRemoteMessage(msg) {
     const sessKey = activeSessionKey();
     if (!sessKey) return;
+    if (nativeCap === null) await nativeProbe;
+    if (activeSessionKey() !== sessKey) return;
     if (msg.type === 'clipboard-rich') {
       claimRemoteOwnership({ clearEchoes: true });
       return;
@@ -647,6 +738,23 @@ export function installClipboard({
       cancelPendingClipboardWrite();
       clearActiveClipboardToast(true);
       const version = ++remoteClipboardVersion;
+      if (hasNativeClipboard()) {
+        abortClipboardGet();
+        try {
+          const payload = (msg.fetch === true && typeof msg.text !== 'string')
+            ? { fetchText: true }
+            : { text: msg.text };
+          await nativeClipboardCall('write', payload, { timeoutMs: CLIPBOARD_GET_TIMEOUT_MS });
+          if (activeSessionKey() === sessKey && version === remoteClipboardVersion) {
+            remoteOwnsClipboard = false;
+            leftSinceRemoteOwnership = false;
+            if (typeof msg.text === 'string') lastLocalSig = textSig(msg.text);
+          }
+          return;
+        } catch {
+          // Fall back to browser clipboard handling if the local native write fails.
+        }
+      }
       if (msg.fetch === true && typeof msg.text !== 'string') {
         await scheduleClipboardGet(sessKey);
         return;
@@ -655,14 +763,103 @@ export function installClipboard({
       scheduleRemoteClipboardWrite(msg.text, version, sessKey);
       return;
     }
-    if (msg.type === 'clipboard-file') {
+    if (msg.type === 'clipboard-image') {
+      if (!msg.token) return;
+      const version = ++remoteClipboardVersion;
+      cancelPendingClipboardWrite();
+      abortClipboardGet();
+      if (hasNativeClipboard()) {
+        try {
+          await nativeClipboardCall('pull-image', { token: msg.token, name: msg.name || 'clipboard.png' }, { timeoutMs: 25000 });
+          if (activeSessionKey() === sessKey && version === remoteClipboardVersion) {
+            remoteOwnsClipboard = false;
+            leftSinceRemoteOwnership = false;
+            showTransferToast(t('transfer.imageSynced'), { autoHideMs: 2200 });
+          }
+          return;
+        } catch {}
+      }
       claimRemoteOwnership({ clearEchoes: true });
+      const downloadUrl = resolveUrl('/api/files/download?token=' + encodeURIComponent(msg.token));
+      try {
+        if (navigator.clipboard?.write && typeof ClipboardItem === 'function') {
+          const res = await fetch(downloadUrl, { cache: 'no-store' });
+          if (res.ok) {
+            const blob = await res.blob();
+            await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+            if (activeSessionKey() === sessKey && version === remoteClipboardVersion) {
+              remoteOwnsClipboard = false;
+              leftSinceRemoteOwnership = false;
+              showTransferToast(t('transfer.imageSynced'), { autoHideMs: 2200 });
+            }
+            return;
+          }
+        }
+      } catch {}
+      clipboardToastActive = true;
+      showTransferToast(t('transfer.downloadLabel', { name: msg.name || 'clipboard.png', size: formatBytes(msg.size) }), {
+        actionLabel: t('transfer.download'),
+        onAction: () => {
+          clipboardToastActive = false;
+          hideTransferToast();
+          if (activeSessionKey() !== sessKey) return;
+          const link = document.createElement('a');
+          link.href = downloadUrl;
+          link.download = msg.name || 'clipboard.png';
+          document.body.append(link);
+          link.click();
+          link.remove();
+        },
+        autoHideMs: 12000,
+      });
+      return;
+    }
+    if (msg.type === 'clipboard-file') {
       const rawFiles = Array.isArray(msg.files) && msg.files.length > 0 ? msg.files : [msg];
       const files = rawFiles
         .filter((f) => f && typeof f.token === 'string' && f.token && typeof f.name === 'string' && f.name)
         .slice(0, 32);
       if (!files.length) return;
       const totalSize = files.reduce((sum, f) => sum + (Number(f.size) || 0), 0);
+      if (hasNativeClipboard()) {
+        const autoMax = Number(nativeCap?.autoFileMaxBytes) || (200 * 1024 * 1024);
+        const pullToLocalClipboard = async (manual = false) => {
+          const version = ++remoteClipboardVersion;
+          try {
+            await nativeClipboardCall('pull-files', { files, manual }, { timeoutMs: 120000 });
+            if (activeSessionKey() === sessKey && version === remoteClipboardVersion) {
+              remoteOwnsClipboard = false;
+              leftSinceRemoteOwnership = false;
+              showTransferToast(t('transfer.filesSynced', { count: files.length }), { autoHideMs: 3200 });
+            }
+          } catch (err) {
+            if (activeSessionKey() === sessKey) {
+              showTransferToast(err?.message || t('transfer.networkError'), { autoHideMs: 4000 });
+            }
+          }
+        };
+        if (totalSize <= autoMax) {
+          void pullToLocalClipboard(false);
+          return;
+        }
+        claimRemoteOwnership({ clearEchoes: true });
+        const label = files.length === 1
+          ? `${files[0].name} (${formatBytes(files[0].size)})`
+          : `${t('transfer.fileCount', { count: files.length })} (${formatBytes(totalSize)})`;
+        clipboardToastActive = true;
+        showTransferToast(label, {
+          actionLabel: t('transfer.copyToLocalClipboard'),
+          onAction: () => {
+            clipboardToastActive = false;
+            hideTransferToast();
+            if (activeSessionKey() !== sessKey) return;
+            void pullToLocalClipboard(true);
+          },
+          autoHideMs: 12000,
+        });
+        return;
+      }
+      claimRemoteOwnership({ clearEchoes: true });
       const label = files.length === 1
         ? t('transfer.downloadLabel', { name: files[0].name, size: formatBytes(files[0].size) })
         : `${t('transfer.download')} · ${t('transfer.fileCount', { count: files.length })} (${formatBytes(totalSize)})`;
@@ -692,5 +889,5 @@ export function installClipboard({
     claimRemoteOwnership();
   }
 
-  return { activeSessionKey, resetSession, commitDroppedFiles, syncClipboardBeforePaste, noteRemoteClipboardAction, handleRemoteMessage };
+  return { activeSessionKey, resetSession, commitDroppedFiles, syncClipboardBeforePaste, noteRemoteClipboardAction, handleRemoteMessage, hasNativeClipboard };
 }

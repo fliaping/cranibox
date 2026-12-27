@@ -17,7 +17,10 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use tokio_tungstenite::{
@@ -102,6 +105,8 @@ struct Inner {
     /// Maps remote TailRTC UDP port -> local viewer loopback UDP bridge port.
     udp_bridges: Mutex<std::collections::HashMap<u16, u16>>,
     ancestors: String,
+    native_clipboard: AtomicBool,
+    clipboard_state: tokio::sync::Mutex<super::desktop_clipboard::BridgeState>,
     stop: CancellationToken,
 }
 
@@ -137,8 +142,185 @@ impl Page {
             idle,
             udp_bridges: Mutex::default(),
             ancestors,
+            native_clipboard: AtomicBool::new(false),
+            clipboard_state: tokio::sync::Mutex::default(),
             stop: CancellationToken::new(),
         })))
+    }
+
+    pub fn enable_native_clipboard(&self) {
+        if self.0.protocol == "tailremote"
+            && matches!(self.0.source, Source::Peer { .. })
+            && cranibox_desktop::clipboard::supported()
+        {
+            self.0.native_clipboard.store(true, Ordering::Release);
+        }
+    }
+
+    pub(crate) fn native_clipboard_enabled(&self) -> bool {
+        self.0.native_clipboard.load(Ordering::Acquire)
+    }
+
+    pub(crate) async fn clipboard_seq(&self) -> Option<String> {
+        self.0.clipboard_state.lock().await.last_seq.clone()
+    }
+
+    pub(crate) async fn set_clipboard_seq(&self, seq: String) {
+        self.0.clipboard_state.lock().await.last_seq = Some(seq);
+    }
+
+    pub(crate) async fn remote_json(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+        cancel: CancellationToken,
+    ) -> Result<Value> {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", "localhost")
+            .header("origin", "http://localhost");
+        let payload = if let Some(json_body) = body {
+            let bytes = serde_json::to_vec(&json_body)?;
+            builder = builder
+                .header("content-type", "application/json")
+                .header("content-length", bytes.len().to_string());
+            Body::from(bytes)
+        } else {
+            Body::empty()
+        };
+        let req = builder.body(payload)?;
+        let mut sender = self.idle().await?;
+        let response = tokio::select! {
+            _ = cancel.cancelled() => bail!("Desktop page closed"),
+            result = tokio::time::timeout(Duration::from_secs(15), async {
+                sender.ready().await?;
+                sender.send_request(req).await
+            }) => result.context("Remote clipboard timed out")?.context("Remote clipboard failed")?,
+        };
+        let (head, incoming) = response.into_parts();
+        let raw = axum::body::to_bytes(Body::new(incoming), 4 * 1024 * 1024)
+            .await
+            .context("Read remote clipboard response")?;
+        self.release(sender);
+        ensure!(
+            head.status.is_success(),
+            "Remote clipboard returned {}",
+            head.status
+        );
+        if raw.is_empty() {
+            Ok(Value::Object(Default::default()))
+        } else {
+            Ok(serde_json::from_slice(&raw).unwrap_or_else(|_| Value::Object(Default::default())))
+        }
+    }
+
+    pub(crate) async fn remote_upload(
+        &self,
+        mut headers: HeaderMap,
+        body: Body,
+        cancel: CancellationToken,
+    ) -> Result<Value> {
+        headers.insert("host", HeaderValue::from_static("localhost"));
+        headers.insert("origin", HeaderValue::from_static("http://localhost"));
+        let mut req = Request::builder()
+            .method("POST")
+            .uri("/api/files/upload")
+            .body(body)?;
+        *req.headers_mut() = headers;
+        let mut sender = self.idle().await?;
+        let response = tokio::select! {
+            _ = cancel.cancelled() => bail!("Desktop page closed"),
+            result = tokio::time::timeout(Duration::from_secs(120), async {
+                sender.ready().await?;
+                sender.send_request(req).await
+            }) => result.context("Remote upload timed out")?.context("Remote upload failed")?,
+        };
+        let (head, incoming) = response.into_parts();
+        let raw = axum::body::to_bytes(Body::new(incoming), 256 * 1024)
+            .await
+            .context("Read upload response")?;
+        self.release(sender);
+        ensure!(
+            head.status.is_success(),
+            "Remote upload returned {}: {}",
+            head.status,
+            String::from_utf8_lossy(&raw)
+        );
+        Ok(serde_json::from_slice(&raw)?)
+    }
+
+    pub(crate) async fn remote_bytes(
+        &self,
+        path: &str,
+        max_bytes: usize,
+        cancel: CancellationToken,
+    ) -> Result<Vec<u8>> {
+        let req = Request::builder()
+            .method("GET")
+            .uri(path)
+            .header("host", "localhost")
+            .body(Body::empty())?;
+        let mut sender = self.idle().await?;
+        let response = tokio::select! {
+            _ = cancel.cancelled() => bail!("Desktop page closed"),
+            result = tokio::time::timeout(Duration::from_secs(30), async {
+                sender.ready().await?;
+                sender.send_request(req).await
+            }) => result.context("Remote download timed out")?.context("Remote download failed")?,
+        };
+        let (head, incoming) = response.into_parts();
+        let raw = axum::body::to_bytes(Body::new(incoming), max_bytes)
+            .await
+            .context("Read remote clipboard payload")?;
+        self.release(sender);
+        ensure!(
+            head.status.is_success(),
+            "Remote download returned {}",
+            head.status
+        );
+        Ok(raw.to_vec())
+    }
+
+    pub(crate) async fn remote_download_stream(
+        &self,
+        path: &str,
+        cancel: CancellationToken,
+    ) -> Result<
+        std::pin::Pin<
+            Box<dyn futures_util::Stream<Item = Result<axum::body::Bytes, axum::Error>> + Send>,
+        >,
+    > {
+        let req = Request::builder()
+            .method("GET")
+            .uri(path)
+            .header("host", "localhost")
+            .body(Body::empty())?;
+        let mut sender = self.connection().await?;
+        let response = tokio::select! {
+            _ = cancel.cancelled() => bail!("Desktop page closed"),
+            result = tokio::time::timeout(Duration::from_secs(30), async {
+                sender.ready().await?;
+                sender.send_request(req).await
+            }) => result.context("Remote file download timed out")?.context("Remote file download failed")?,
+        };
+        let (head, incoming) = response.into_parts();
+        ensure!(
+            head.status.is_success(),
+            "Remote file download returned {}",
+            head.status
+        );
+        let lease = Lease(self.clone(), Some(sender));
+        let mut body = Body::new(incoming).into_data_stream();
+        let stream = futures_util::stream::poll_fn(move |cx| {
+            let _ = &lease;
+            if cancel.is_cancelled() {
+                return std::task::Poll::Ready(None);
+            }
+            body.poll_next_unpin(cx)
+        });
+        Ok(Box::pin(stream))
     }
 
     pub fn protocol(&self) -> &'static str {
@@ -165,6 +347,15 @@ impl Page {
             .strip_prefix(prefix)
             .context("Invalid desktop page path")?
             .to_owned();
+        if let Some(subpath) = relative.strip_prefix("__cranibox/clipboard/") {
+            let mut response =
+                super::desktop_clipboard::handle(self, request, subpath, cancel).await?;
+            response.headers_mut().append(
+                "content-security-policy",
+                HeaderValue::from_str(&format!("frame-ancestors {}", self.0.ancestors))?,
+            );
+            return Ok(response);
+        }
         let mut response = self.proxy_http(request, prefix, &relative, cancel).await?;
         response.headers_mut().append(
             "content-security-policy",

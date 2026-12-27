@@ -13,6 +13,7 @@ const BIN_CLIPBOARD_TEXT = 0x12;
 const BIN_CLIPBOARD_FILE = 0x13;
 const BIN_SAS_RESULT = 0x14;
 const BIN_CLIPBOARD_RICH = 0x15;
+const BIN_CLIPBOARD_IMAGE = 0x16;
 const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder();
 
@@ -78,6 +79,22 @@ export function decodeHostMessage(data) {
   }
   if (op === BIN_CLIPBOARD_RICH) {
     return { type: 'clipboard-rich' };
+  }
+  if (op === BIN_CLIPBOARD_IMAGE) {
+    if (len < 13) return null;
+    const sizeLo = view.getUint32(1, true);
+    const sizeHi = view.getUint32(5, true);
+    const size = sizeHi * 0x100000000 + sizeLo;
+    const tokenLen = view.getUint16(9, true);
+    let off = 11;
+    if (off + tokenLen + 2 > len) return null;
+    const token = utf8Decoder.decode(bytes.subarray(off, off + tokenLen));
+    off += tokenLen;
+    const nameLen = view.getUint16(off, true);
+    off += 2;
+    if (off + nameLen > len) return null;
+    const name = utf8Decoder.decode(bytes.subarray(off, off + nameLen));
+    return token ? { type: 'clipboard-image', size, token, name: name || 'clipboard.png' } : null;
   }
   return null;
 }

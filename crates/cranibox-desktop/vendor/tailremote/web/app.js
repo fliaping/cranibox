@@ -733,6 +733,7 @@ async function startViewer() {
     cancelPending: () => getCurrent()?.sendInput.cancelPending?.(),
     onBeforePaste: transfer.syncClipboardBeforePaste,
     onRemoteClipboardAction: transfer.noteRemoteClipboardAction,
+    hasNativeClipboard: transfer.hasNativeClipboard,
   });
   panels = installPanels({
     panel,

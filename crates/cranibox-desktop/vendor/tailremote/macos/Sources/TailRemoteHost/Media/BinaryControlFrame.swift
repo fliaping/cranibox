@@ -11,6 +11,7 @@ enum BinaryControlFrame: Equatable {
     case cursorShape(String)
     case clipboardText(fetch: Bool, text: String)
     case clipboardFile([ClipboardFileRecord])
+    case clipboardImage(ClipboardFileRecord)
     case sasResult(Bool)
     case clipboardRich
 
@@ -107,6 +108,21 @@ enum BinaryControlFrame: Equatable {
         Data([0x15])
     }
 
+    static func encodeClipboardImage(_ file: ClipboardFileRecord) -> Data? {
+        let tokenBytes = Array(file.token.utf8)
+        let nameBytes = Array(file.name.utf8)
+        guard !tokenBytes.isEmpty, !nameBytes.isEmpty,
+              tokenBytes.count <= Int(UInt16.max), nameBytes.count <= Int(UInt16.max) else { return nil }
+        var data = Data(capacity: 13 + tokenBytes.count + nameBytes.count)
+        data.append(0x16)
+        appendUInt64LE(file.size, to: &data)
+        appendUInt16LE(UInt16(tokenBytes.count), to: &data)
+        data.append(contentsOf: tokenBytes)
+        appendUInt16LE(UInt16(nameBytes.count), to: &data)
+        data.append(contentsOf: nameBytes)
+        return data
+    }
+
     static func decode(_ data: Data) -> BinaryControlFrame? {
         guard !data.isEmpty else { return nil }
         return data.withUnsafeBytes { raw -> BinaryControlFrame? in
@@ -164,6 +180,22 @@ enum BinaryControlFrame: Equatable {
                 return .sasResult(base[1] != 0)
             case 0x15:
                 return .clipboardRich
+            case 0x16:
+                var pos = 1
+                guard pos + 10 <= count else { return nil }
+                let size = readUInt64LE(base, at: pos); pos += 8
+                let tokenLen = Int(readUInt16LE(base, at: pos)); pos += 2
+                guard pos + tokenLen + 2 <= count else { return nil }
+                guard let token = String(bytes: UnsafeBufferPointer(start: base + pos, count: tokenLen), encoding: .utf8) else {
+                    return nil
+                }
+                pos += tokenLen
+                let nameLen = Int(readUInt16LE(base, at: pos)); pos += 2
+                guard pos + nameLen <= count else { return nil }
+                guard let name = String(bytes: UnsafeBufferPointer(start: base + pos, count: nameLen), encoding: .utf8) else {
+                    return nil
+                }
+                return .clipboardImage(ClipboardFileRecord(size: size, token: token, name: name))
             default:
                 return nil
             }

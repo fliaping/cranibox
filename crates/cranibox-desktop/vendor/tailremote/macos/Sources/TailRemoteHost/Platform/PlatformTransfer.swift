@@ -535,7 +535,7 @@ final class PlatformTransfer {
         downloads[token]
     }
 
-    static func htmlContainsMedia(_ html: String) -> Bool {
+    nonisolated static func htmlContainsMedia(_ html: String) -> Bool {
         html.range(
             of: #"<(?:img|svg|picture|canvas|video|object)\b|data:image/"#,
             options: [.regularExpression, .caseInsensitive]
@@ -597,6 +597,31 @@ final class PlatformTransfer {
             type == .png || type == .tiff || type == .pdf || type == .rtfd ||
             UTType(type.rawValue)?.conforms(to: .image) == true
         }
+        if hasImageOrAttachment, let png = Self.extractPasteboardPng(pb), !png.isEmpty, png.count <= 32 * 1024 * 1024 {
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("TailRemoteClipboard", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let token = UUID().uuidString
+            let fileURL = dir.appendingPathComponent("img-\(token).png")
+            if (try? png.write(to: fileURL, options: .atomic)) != nil {
+                let maxDownloadEntries = 64
+                while downloadOrder.count >= maxDownloadEntries {
+                    let oldest = downloadOrder.removeFirst()
+                    downloads.removeValue(forKey: oldest)
+                }
+                let entry = DownloadEntry(url: fileURL, name: "clipboard.png", size: Int64(png.count))
+                downloads[token] = entry
+                downloadOrder.append(token)
+                let record = BinaryControlFrame.ClipboardFileRecord(
+                    size: UInt64(png.count),
+                    token: token,
+                    name: entry.name
+                )
+                if let frame = BinaryControlFrame.encodeClipboardImage(record) {
+                    onClipboardEvent?(frame)
+                    return
+                }
+            }
+        }
         let htmlHasMedia = !hasImageOrAttachment && (pb.string(forType: .html).map(Self.htmlContainsMedia) == true)
         let text = pb.string(forType: .string)
         let hasNonEmptyText = text.map { !$0.isEmpty } ?? false
@@ -612,6 +637,27 @@ final class PlatformTransfer {
                 onClipboardEvent?(BinaryControlFrame.encodeClipboardTextFetch())
             }
         }
+    }
+
+    nonisolated static func extractPasteboardPng(_ pb: NSPasteboard) -> Data? {
+        if let png = pb.data(forType: .png), !png.isEmpty {
+            return png
+        }
+        if let image = NSImage(pasteboard: pb) {
+            var rect = NSRect(origin: .zero, size: image.size)
+            if let cg = image.cgImage(forProposedRect: &rect, context: nil, hints: nil) {
+                let rep = NSBitmapImageRep(cgImage: cg)
+                if let png = rep.representation(using: .png, properties: [:]), !png.isEmpty {
+                    return png
+                }
+            }
+            if let tiff = image.tiffRepresentation,
+               let rep = NSBitmapImageRep(data: tiff),
+               let png = rep.representation(using: .png, properties: [:]), !png.isEmpty {
+                return png
+            }
+        }
+        return nil
     }
 
     private nonisolated static func pruneOldClipboardFiles() {
