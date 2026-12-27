@@ -1,6 +1,7 @@
+import { NodeIcon } from '../app/DeviceIcon';
 import { NodeName } from '../app/store';
 import { useEffect, useId, useRef, useState } from 'react';
-import { ArrowUpRight, Bot, Copy, Laptop, RefreshCw, Search } from 'lucide-react';
+import { ArrowUpRight, Bot, Copy, RefreshCw, Search } from 'lucide-react';
 import type { DirectCatalog, DirectClient } from '../devices/DirectDevicesView';
 import { agentCatalog, agentRegistrationInstructions, currentAgent, type AgentReport, type AgentSnapshot } from './agent-session-catalog';
 import { ProjectSync } from '../projects/ProjectSync';
@@ -86,7 +87,7 @@ export function FederatedAgentSessions({ client, devices, owner, language, pause
       const offline = snapshot?.catalog.sync?.state === 'offline';
       const reports = snapshot?.catalog.sessions.filter(report => (includeInactive || currentAgent(report, snapshot, clock) || snapshot.catalog.sync?.state === 'offline' && report.status !== 'ended') && (!query || [source.owner, report.name, report.harness].some(value => value.toLocaleLowerCase().includes(query)))) || [];
       return <article className="agent-federation-source" key={source.owner} aria-label={t('设备 ', 'Device ') + source.owner}>
-        <div className="agent-federation-device"><div><Laptop size={17} aria-hidden="true" /><strong>{source.local ? t('本机', 'This device') : <NodeName id={source.owner} />}</strong></div><span>{view?.error ? t('无法读取', 'Unavailable') : !snapshot ? t('正在读取…', 'Reading…') : offline ? t('离线快照', 'Offline snapshot') : reports.length + ' ' + t('条登记', 'registrations')}</span></div>
+        <div className="agent-federation-device"><div><NodeIcon node={source.local ? "" : source.owner} size={17} /><strong>{source.local ? t('本机', 'This device') : <NodeName id={source.owner} />}</strong></div><span>{view?.error ? t('无法读取', 'Unavailable') : !snapshot ? t('正在读取…', 'Reading…') : offline ? t('离线快照', 'Offline snapshot') : reports.length + ' ' + t('条登记', 'registrations')}</span></div>
         {offline && <p className="direct-note" role="status">{t('设备暂时无法连接。以下为上次读取的登记，当前状态未确认；恢复连接后可委托。上次同步：', 'Device unreachable. These previously read registrations are unconfirmed; reconnect before delegating. Last synced: ')}<time dateTime={new Date(snapshot!.catalog.sync!.synced_at).toISOString()}>{new Date(snapshot!.catalog.sync!.synced_at).toLocaleString(language)}</time></p>}
         {snapshot?.catalog.sync?.warning && <p className="direct-note" role="status">{t('已读取目录，但本机离线快照保存失败。', 'Directory read succeeded, but its offline snapshot could not be saved.')}</p>}
         {view?.error ? <div className="agent-federation-unavailable"><p className="direct-error">{view.error}</p><button type="button" disabled={view.reading} onClick={() => read.current(source.owner)}>{t('重试读取', 'Retry directory')}</button></div> : snapshot && !reports.length ? <p className="direct-note">{query ? t('没有匹配的登记。', 'No matching registrations.') : includeInactive ? t('暂无登记会话。', 'No registered sessions.') : t('暂无有效登记。', 'No current registrations.')}</p> : <div className="agent-session-list">{reports.map(report => <article className="agent-session-card" key={report.id}>

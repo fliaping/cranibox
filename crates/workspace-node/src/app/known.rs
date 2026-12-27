@@ -23,6 +23,7 @@ pub struct Known {
     /// latest change wins, and a cleared name stays as a dated blank so it wins too.
     pub alias_at: Option<u64>,
     pub kind: Option<String>,
+    pub os: Option<String>,
     pub os_version: Option<String>,
     pub model: Option<String>,
     pub last_seen: Option<u64>,
@@ -69,6 +70,7 @@ impl Known {
             self.name = Some(name);
         }
         self.kind = text("kind").or(self.kind.take());
+        self.os = text("os").or(self.os.take());
         self.os_version = text("os_version").or(self.os_version.take());
         self.model = text("model").or(self.model.take());
         for key in [
@@ -307,7 +309,7 @@ mod tests {
     fn learns_real_names_and_keeps_the_owners_alias() {
         let dir = tempfile::tempdir().unwrap();
         let peers = dir.path().join("peers.json");
-        let answer = json!({"nodes":[{"id":"node-a","name":"Studio","kind":"laptop","os_version":"macOS 26.6","model":"Mac16,8"}]});
+        let answer = json!({"nodes":[{"id":"node-a","name":"Studio","kind":"laptop","os":"macos","os_version":"macOS 26.6","model":"Mac16,8"}]});
         update(&peers, "node-a", |k| k.learn(&answer, 10)).unwrap();
         let known = load(&peers)["node-a"].clone();
         assert_eq!(known.display("node-a"), "Studio");
@@ -322,6 +324,7 @@ mod tests {
         let known = load(&peers)["node-a"].clone();
         assert_eq!(known.display("node-a"), "Work Mac");
         assert_eq!(known.name.as_deref(), Some("Studio"), "an ID is not a name");
+        assert_eq!(known.os.as_deref(), Some("macos"));
         assert_eq!(known.os_version.as_deref(), Some("macOS 26.6"));
         assert_eq!(known.last_seen, Some(20));
     }

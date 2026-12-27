@@ -150,3 +150,22 @@ test('the network and primary pages fit across both themes and sidebar breakpoin
     }
   }
 });
+
+test('device list and map keep platform marks for aliases and offline devices', async ({ page }) => {
+  await page.route('**/api/v1/app/devices', async route => {
+    const response = await route.fetch();
+    const devices = await response.json();
+    const profiles = [
+      { os: 'macos', name: 'Desk' },
+      { os: 'windows', os_version: null, name: 'Server' },
+      { os: null, os_version: 'Ubuntu 26.04', name: 'Offline', online: false },
+    ];
+    await route.fulfill({ json: devices.map((d, i) => ({ ...d, ...profiles[i] })) });
+  });
+  await visit(page, 'home');
+  await page.getByRole('link', { name: 'Full map' }).click();
+  const systems = ['macos', 'windows', 'linux'];
+  for (const os of systems) await expect(page.locator('.cxg-icon [data-device-os="' + os + '"]').first()).toBeVisible();
+  await page.getByRole('button', { name: 'List', exact: true }).click();
+  for (const os of systems) await expect(page.locator('.cx-device-list [data-device-os="' + os + '"]').first()).toBeVisible();
+});

@@ -637,6 +637,11 @@ impl AppApi for Service {
                     relation: Relation::Peer,
                     same_identity: true,
                     caps,
+                    os: if own {
+                        Some(this.os.to_owned())
+                    } else {
+                        remembered.os
+                    },
                     os_version: if own {
                         this.os_version.clone()
                     } else {
@@ -706,6 +711,7 @@ impl AppApi for Service {
                 relation,
                 same_identity: false,
                 caps,
+                os: remembered.os,
                 os_version: remembered.os_version,
                 model: remembered.model,
                 last_seen: if online {
@@ -764,6 +770,7 @@ impl AppApi for Service {
                     spaces: false,
                     ..Default::default()
                 },
+                os: remembered.os,
                 os_version: remembered.os_version,
                 model: remembered.model,
                 last_seen: if online {

@@ -82,7 +82,7 @@ export function RemoteSpaces({ client, language, phaseName, onDevices }: {
     const termNode = terminalNodes.find(n => n.id === source.node);
     const rawName = appDevice?.name || source.name || (termNode?.name && termNode.name !== source.node ? termNode.name : source.node);
     const kind = appDevice?.kind || source.kind || 'server';
-    return { ...formatDeviceLabel(rawName, source.node, t), kind };
+    return { ...formatDeviceLabel(rawName, source.node, t), kind, device: appDevice };
   }
 
   /** Plain-language reason a remote device refused or could not be reached. */
@@ -121,7 +121,7 @@ export function RemoteSpaces({ client, language, phaseName, onDevices }: {
       return <article key={source.node} className="remote-space-source" aria-label={source.node}>
         <div className="remote-space-source-head">
           <div className="remote-device-identity">
-            <span className="remote-device-icon"><DeviceIcon device={{ kind: dev.kind, name: dev.label }} size={16} /></span>
+            <span className="remote-device-icon"><DeviceIcon device={dev.device ?? { kind: dev.kind, name: dev.label }} size={16} /></span>
             <strong>{dev.label}{dev.rawHidden && <span className="cx-sr"> {dev.rawHidden}</span>}</strong>
             {dev.shortId && <span className="cx-id-pill">{dev.shortId}</span>}
           </div>
@@ -147,7 +147,7 @@ export function RemoteSpaces({ client, language, phaseName, onDevices }: {
           return <article key={source.node} className="remote-space-issue" aria-label={source.node}>
             <div className="remote-space-issue-head">
               <div className="remote-device-identity">
-                <span className="remote-device-icon"><DeviceIcon device={{ kind: dev.kind, name: dev.label }} size={15} /></span>
+                <span className="remote-device-icon"><DeviceIcon device={dev.device ?? { kind: dev.kind, name: dev.label }} size={15} /></span>
                 <strong>{dev.label}{dev.rawHidden && <span className="cx-sr"> {dev.rawHidden}</span>}</strong>
                 {dev.shortId && <span className="cx-id-pill">{dev.shortId}</span>}
               </div>

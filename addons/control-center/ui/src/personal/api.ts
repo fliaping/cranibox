@@ -42,6 +42,7 @@ export type Device = {
   same_identity?: boolean;
   caps: Record<string, boolean>;
   /** e.g. "macOS 26.6". */
+  os?: string | null;
   os_version?: string | null;
   /** Hardware model, e.g. "Mac16,8". */
   model?: string | null;

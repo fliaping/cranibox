@@ -166,6 +166,9 @@ pub struct Device {
     #[serde(default)]
     pub same_identity: bool,
     pub caps: DeviceCaps,
+    /// OS family, independent of the localized version label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os: Option<String>,
     /// e.g. `macOS 26.6`, `Debian GNU/Linux 13 (trixie)`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os_version: Option<String>,

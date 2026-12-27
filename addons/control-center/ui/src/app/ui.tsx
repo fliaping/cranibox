@@ -7,12 +7,9 @@ import {
   SlidersHorizontal,
   Check,
   Globe,
-  Laptop,
   LoaderCircle,
   Monitor,
   MousePointerClick,
-  Server,
-  Smartphone,
   SquareTerminal,
   X,
   type LucideIcon,
@@ -129,18 +126,7 @@ export function AgentIcon({ id }: { id: string }) {
   </span>;
 }
 
-type DeviceDescription = Pick<Device, "kind" | "name">;
-export function deviceIcon(device: DeviceDescription) {
-  const { kind, name } = device;
-  if (/phone|mobile/i.test(kind)) return Smartphone;
-  if (/book|laptop|notebook/i.test(name + " " + kind)) return Laptop;
-  if (/server|nas|fnos/i.test(kind + " " + name)) return Server;
-  return Monitor;
-}
-export function DeviceIcon({ device, size = 22 }: { device?: DeviceDescription; size?: number }) {
-  const Icon = device ? deviceIcon(device) : Monitor;
-  return <Icon size={size} aria-hidden="true" />;
-}
+export { deviceIcon, DeviceIcon } from "./DeviceIcon";
 export function isThis(device: Device) { return device.badges.includes("this"); }
 /** One sentence about how this browser reaches the device. Never names a central server. */
 export function pathLabel(device: Device, t: Translate, deviceName?: (node: string) => string) {
