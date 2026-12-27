@@ -228,3 +228,41 @@ test('drop on a device without receive permission cannot start a transfer',async
  await visit(page,'devices');await page.getByRole('region',{name:'Home server',exact:true}).evaluate(el=>{const dataTransfer=new DataTransfer();dataTransfer.items.add(new File(['abc'],'file.txt'));el.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer}));});
  await expect(page.getByText('Receiving files is disabled on that device.')).toBeVisible();expect(actions).toEqual(['info']);
 });
+
+test('folder uploads preserve relative names and ZIP downloads include empty files and folders',async({page},info)=>{
+  const {mkdir,readFile,writeFile}=await import('node:fs/promises');
+  const {createHash}=await import('node:crypto');
+  const {unzipSync}=await import('fflate');
+  const dir=info.outputPath('folder');
+  await mkdir(dir+'/sub',{recursive:true});
+  await writeFile(dir+'/sub/empty.txt','');
+  await writeFile(dir+'/sub/file.txt','file');
+  const sent:string[]=[];
+  await page.route('**/api/v1/app/exchange',async route=>{
+    const b=route.request().postDataJSON();
+    const reply=(json:unknown)=>route.fulfill({json});
+    if(b.action==='info'||b.action==='policy')return reply({rights:{read:true,write:true},folder:'Downloads/CraniBox/test'});
+    if(b.action==='begin')return reply({received:0});
+    if(b.action==='chunk'){
+      const data=Buffer.from(b.data,'base64');
+      expect(createHash('sha256').update(data).digest('hex')).toEqual(b.sha256);
+      sent.push(b.path);return reply({received:data.length,done:true});
+    }
+    if(b.action==='list')return reply({entries:!b.path?[{name:'folder',size:0,folder:true}]:b.path==='folder'?[{name:'sub',size:0,folder:true},{name:'empty',size:0,folder:true}]:b.path==='folder/sub'?[{name:'file.txt',size:4,folder:false},{name:'empty.txt',size:0,folder:false}]:[]});
+    if(b.action==='read'){
+      const data=Buffer.from(b.path.endsWith('empty.txt')?'':'file');
+      return reply({data:data.toString('base64'),size:data.length,eof:true,sha256:createHash('sha256').update(data).digest('hex')});
+    }
+    return reply({});
+  });
+  await visit(page,'device/'+server+'/files');
+  await page.getByLabel('Choose folder').setInputFiles(dir);
+  await expect.poll(()=>sent.slice().sort()).toEqual(['folder/sub/empty.txt','folder/sub/file.txt']);
+  const downloaded=page.waitForEvent('download');
+  await page.getByRole('button',{name:'Download folder'}).click();
+  const zip=unzipSync(await readFile(await (await downloaded).path()));
+  expect(Buffer.from(zip['folder/sub/file.txt']).toString()).toEqual('file');
+  expect(zip['folder/sub/empty.txt']).toHaveLength(0);
+  expect(zip['folder/']).toBeUndefined();
+  expect(zip['folder/empty/']).toHaveLength(0);
+});
