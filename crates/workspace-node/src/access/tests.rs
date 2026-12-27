@@ -8,6 +8,60 @@ pub(super) fn fixture() -> (tempfile::TempDir, Store) {
     store.initialize().unwrap();
     (root, store)
 }
+
+#[tokio::test]
+async fn remote_restart_guard_tracks_live_work_not_the_update_itself() {
+    let (_root, store) = fixture();
+    store
+        .change(NODE, [(Capability::Desktop, Mode::Allow)].into())
+        .unwrap();
+    assert!(!store.update_busy().await.unwrap());
+    let desktop = store.start(NODE, Capability::Desktop, "display").unwrap();
+    assert!(store.update_busy().await.unwrap());
+    drop(desktop);
+    assert!(!store.update_busy().await.unwrap());
+}
+
+#[tokio::test]
+async fn remote_restart_uses_live_video_and_falls_back_to_signaling() {
+    use agent_workspace_runtime::peers::config::{Desktop, DesktopProtocol};
+    use axum::{Json, Router, routing::get};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (_root, store) = fixture();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    Config::update(&store.peers, |config| {
+        config.desktop = Some(Desktop {
+            address: listener.local_addr()?,
+            protocol: DesktopProtocol::Tailremote,
+        });
+        Ok(())
+    })
+    .unwrap();
+    let calls = std::sync::Arc::new(AtomicUsize::new(0));
+    let app = Router::new().route(
+        "/api/status",
+        get(move || {
+            let count = calls.fetch_add(1, Ordering::SeqCst);
+            async move {
+                Json(match count {
+                    0 => serde_json::json!({"connections":1}),
+                    1 => serde_json::json!({"connections":0}),
+                    _ => serde_json::json!({}),
+                })
+            }
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    assert!(store.update_busy().await.unwrap());
+    store
+        .change(NODE, [(Capability::Desktop, Mode::Allow)].into())
+        .unwrap();
+    let _desktop = store.start(NODE, Capability::Desktop, "display").unwrap();
+    assert!(!store.update_busy().await.unwrap());
+    assert!(store.update_busy().await.unwrap());
+    server.abort();
+}
+
 fn pending(store: &Store, key: &str, at: u64) -> String {
     match store
         .authorize_at(NODE, Capability::Terminals, key, at)

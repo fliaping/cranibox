@@ -1,6 +1,6 @@
 /** Both HTTP adapters use this flow. Retrying keeps the exact URL, body and session key. */
 export type AccessWait = {
-  id: number; target: string; route: string; session?: string; capability: string;
+  id: number; requestId?: string; target: string; route: string; session?: string; capability: string;
   state: 'pending' | 'denied' | 'expired' | 'off' | 'cooldown' | 'error'; hint?: string;
   retry: () => void; cancel: () => void;
 };
@@ -58,7 +58,7 @@ export async function accessFetch(route: string, init: RequestInit, options: Acc
       if (options.background && value?.error === 'capability_off') return response;
       const update = (state: AccessWait['state'], hint?: string) => {
         if (!item) item = { id: ++serial, ...targetOf(route, init.body), route, capability: value.capability, state, retry: () => wake?.(), cancel };
-        item = { ...item, state, hint };
+        item = { ...item, requestId: value.request_id, state, hint };
         waits = [...waits.filter(wait => wait.id !== item!.id), item]; publish(); options.waiting?.(true);
       };
       if (value.error !== 'approval_required') {

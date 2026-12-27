@@ -101,7 +101,7 @@ function Overview({ device }: { device: Device }) {
       </Card>
     </div>
     {!local && relationOf(device) === "peer" && device.same_identity === false && <OtherIdentity />}
-    {!local && <UpdatePanel node={device.node_id} />}
+    {!local && device.same_identity !== false && <UpdatePanel node={device.node_id} />}
     {!local && <RemoveDevice device={device} />}
   </div>;
 }

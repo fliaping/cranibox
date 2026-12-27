@@ -24,7 +24,7 @@ async function mock(page: Page, node = 'self', managed = true) {
       if (body.action === 'adopt') return route.fulfill({ json: { adopted: '1.1.0', needs_restart: true } });
       model.data.status = update(body.action === 'rollback' ? 'rolled_back' : 'resolving');
       if (body.action === 'rollback') Object.assign(model.data.status, { spec: 'rollback', to: '1.0.0' });
-      else { model.data.status.spec = body.spec; model.data.status.to = available[body.spec as keyof typeof available]; }
+      else { model.data.status.spec = body.spec; model.data.status.to = available[body.spec as keyof typeof available] || body.spec; model.data.status.full = body.full; }
       return route.fulfill({ status: body.action === 'apply' ? 202 : 200, json: body.action === 'apply' ? { id: 'update-1' } : model.data.status });
     }
     expect(url.searchParams.get('node')).toBe(node);
@@ -41,7 +41,8 @@ async function open(page: Page, node = 'self', zh = false) {
   await page.addInitScript(() => localStorage.setItem('cranibox.onboarded', '1'));
   await page.clock.install({ time: new Date('2026-10-24T12:00:00Z') });
   await page.clock.pauseAt(new Date('2026-10-24T12:00:01Z'));
-  await page.goto((zh ? 'http://127.0.0.1:19082/' : '/') + '#' + (node === 'self' ? '/app/settings' : '/app/device/' + node));
+  if (zh) await page.addInitScript(() => { localStorage.setItem('cranibox.language', 'zh-cn'); });
+  await page.goto('/' + '#' + (node === 'self' ? '/app/settings' : '/app/device/' + node));
   const panel = page.getByRole('region', { name: zh ? '更新' : 'Updates', exact: true });
   await expect(panel).toBeVisible();
   return panel;
@@ -169,7 +170,7 @@ test('remote managed: selected channel and target confirmation', async ({ page }
   await panel.getByLabel('Update channel').selectOption('next');
   await panel.getByRole('button', { name: 'Update to 1.3.0-rc.1', exact: true }).click();
   await expect(panel).toContainText('Resolving version…');
-  expect(model.commands).toEqual([{ node: remote, action: 'apply', spec: 'next' }]);
+  expect(model.commands).toEqual([{ node: remote, action: 'apply', spec: '1.3.0-rc.1' }]);
   model.data.status!.phase = 'done'; model.data.version = model.data.runtime.version = '1.3.0-rc.1';
   await page.clock.runFor(2000);
   await expect(panel.getByText('Updated', { exact: true })).toBeVisible();
@@ -380,4 +381,102 @@ test('Chinese update controls remain usable at mobile width', async ({ page }, t
   await expect(panel.getByRole('button', { name: '更新到 1.2.1-dev.7', exact: true })).toBeEnabled();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await panel.screenshot({ path: testInfo.outputPath('updates-mobile.png'), animations: 'disabled' });
+});
+
+test('remote full update pins the selected release and waits for both versions', async ({ page }) => {
+  const model = await mock(page, remote);
+  model.data.remote_full = true;
+  model.data.shell = { version: '1.1.0', api: 1, outdated: false, can_install: true, reason: null };
+  const panel = await open(page, remote);
+  await panel.getByRole('button', { name: 'Check for updates' }).click();
+  await panel.getByRole('button', { name: 'Update to 1.2.0', exact: true }).click();
+  expect(model.commands).toEqual([{ node: remote, action: 'apply', spec: '1.2.0', full: true }]);
+  model.data.version = model.data.runtime.version = '1.2.0';
+  model.data.status!.phase = 'activated';
+  await page.clock.runFor(2000);
+  await expect(panel.getByText('Updated', { exact: true })).toHaveCount(0);
+  model.data.shell.version = '1.2.0';
+  model.data.status!.phase = 'done';
+  await page.clock.runFor(2000);
+  await expect(panel.getByText('Updated', { exact: true })).toBeVisible();
+});
+
+test('dev channel does not offer a downgrade to an older release', async ({ page }) => {
+  const model = await mock(page, remote);
+  model.data.runtime.version = model.data.version = '1.2.1-dev.12';
+  const panel = await open(page, remote);
+  await panel.getByRole('button', { name: 'Check for updates' }).click();
+  await expect(panel.getByLabel('Update channel')).toHaveValue('dev');
+  await expect(panel.getByRole('button', { name: 'Up to date' })).toBeDisabled();
+  expect(model.commands).toEqual([]);
+});
+
+
+test('older peers keep their desktop app and receive no full flag', async ({ page }) => {
+  const model = await mock(page, remote);
+  model.data.shell = { version: '1.1.0', api: 1, outdated: false, can_install: true, reason: null };
+  const panel = await open(page, remote);
+  await expect(panel).toContainText('replace only the runtime');
+  await panel.getByRole('button', { name: 'Check for updates' }).click();
+  await panel.getByRole('button', { name: 'Update to 1.2.0', exact: true }).click();
+  expect(model.commands).toEqual([{ node: remote, action: 'apply', spec: '1.2.0' }]);
+});
+
+test('an active session blocks remote apply and rollback until a fresh check', async ({ page }) => {
+  const model = await mock(page, remote);
+  Object.assign(model.data.runtime, { can_update: false, reasons: ['Active remote sessions. Disconnect before restarting this device.'] });
+  const panel = await open(page, remote);
+  await expect(panel).toContainText('Remote sessions are active');
+  const check = panel.getByRole('button', { name: 'Check for updates' });
+  await check.click();
+  const apply = panel.getByRole('button', { name: 'Update to 1.2.0', exact: true });
+  await expect(apply).toBeDisabled();
+  await expect(panel.getByRole('button', { name: 'Roll back' })).toBeDisabled();
+  Object.assign(model.data.runtime, { can_update: true, reasons: [] });
+  await check.click();
+  await expect(apply).toBeEnabled();
+  expect(model.commands).toEqual([]);
+});
+
+test('remote approval selects the matching request and retries exactly the reviewed update', async ({ page }) => {
+  const model = await mock(page, remote);
+  model.data.remote_full = true;
+  model.data.shell = { version: '1.1.0', api: 1, outdated: false, can_install: true, reason: null };
+  let approved = false;
+  const request = (id: string) => ({
+    request: { id, from: 'local-device', name: 'Local Mac', capability: 'update', state: 'pending',
+      operation: { kind: 'update.install', risk: 'danger', summary: id + ' desktop + runtime' } },
+    once_only: true, op_hash: 'hash-' + id,
+  });
+  await page.route('**/api/v1/app/access/remote', route => route.fulfill({ json: {
+    approver: { owner_device: true, remote_enabled: true },
+    devices: [{ node: remote, name: 'Office', requests: approved ? [] : [request('other'), request('selected')] }],
+  } }));
+  await page.route('**/api/v1/app/access/remote/decide', route => {
+    expect(route.request().postDataJSON()).toEqual({ node: remote, request: 'selected', op_hash: 'hash-selected', decision: 'approve', scope: 'session' });
+    approved = true;
+    return route.fulfill({ json: { result: 'approved' } });
+  });
+  await page.route('**/api/v1/app/access/requests/selected?*', route => {
+    expect(new URL(route.request().url()).searchParams.get('node')).toBe(remote);
+    return route.fulfill({ json: { state: approved ? 'approved' : 'pending' } });
+  });
+  const command = { node: remote, action: 'apply', spec: '1.2.0', full: true };
+  await page.route('**/api/v1/app/update', route => {
+    if (approved) return route.fallback();
+    expect(route.request().postDataJSON()).toEqual(command);
+    return route.fulfill({ status: 403, json: { error: 'approval_required', capability: 'update', request_id: 'selected', expires_at: 1999999999 } });
+  });
+  const panel = await open(page, remote);
+  await panel.getByRole('button', { name: 'Check for updates' }).click();
+  await panel.getByRole('button', { name: 'Update to 1.2.0', exact: true }).click();
+  await panel.getByRole('button', { name: 'Review update here' }).click();
+  const review = page.getByRole('dialog');
+  await expect(review).toContainText('selected desktop + runtime');
+  await expect(review.getByText('Allow 1 hour')).toHaveCount(0);
+  await review.getByRole('button', { name: 'Allow this once' }).click();
+  await expect(review).toHaveCount(0);
+  await page.clock.runFor(2000);
+  await expect(panel).toContainText('Resolving version');
+  expect(model.commands).toEqual([command]);
 });

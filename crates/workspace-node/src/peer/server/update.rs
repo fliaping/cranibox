@@ -35,6 +35,7 @@ fn authorize(app: &App, caller: &Caller, node: &str, encrypted: bool) -> Result<
         )
     })?;
     Ok(Updater::new(root, registries, default_entry_package())
+        .remote(access::store(app))
         .with_terminal_state(app.path.parent().unwrap_or(&app.path).to_owned()))
 }
 
@@ -50,16 +51,19 @@ pub(super) async fn read(
     axum::extract::Query(query): axum::extract::Query<Check>,
 ) -> Result<Json<Value>, Failure> {
     let updater = authorize(&app, &caller, &node, encrypted.is_some())?;
-    Ok(Json(
-        updater
-            .snapshot(
-                &app.node,
-                crate::update::product_version(),
-                query.check == 1,
-            )
-            .await
-            .map_err(unavailable)?,
-    ))
+    let mut snapshot = updater
+        .snapshot(
+            &app.node,
+            crate::update::product_version(),
+            query.check == 1,
+        )
+        .await
+        .map_err(unavailable)?;
+    snapshot["remote_full"] = json!(
+        snapshot["shell"]["can_install"] == true
+            && std::env::var_os("CRANIBOX_RUNTIME_MANAGED").is_some()
+    );
+    Ok(Json(snapshot))
 }
 
 #[derive(Deserialize, Default)]
@@ -74,6 +78,8 @@ pub(super) struct Start {
     spec: String,
     #[serde(default)]
     force: bool,
+    #[serde(default)]
+    full: bool,
 }
 
 pub(super) async fn start(
@@ -102,15 +108,30 @@ pub(super) async fn start(
             ),
         ));
     }
+    updater
+        .require_idle()
+        .await
+        .map_err(|e| failure(StatusCode::CONFLICT, &e.to_string()))?;
     let access = access::begin(
         &app,
         &caller,
         crate::access::Capability::Update,
         &access_key,
     )?;
-    let (id, task) = updater
-        .start(spec, body.force)
-        .map_err(|e| failure(StatusCode::CONFLICT, &format!("{e:#}")))?;
+    let conflict = |e: anyhow::Error| failure(StatusCode::CONFLICT, &format!("{e:#}"));
+    let (id, task): (_, std::pin::Pin<Box<dyn Future<Output = ()> + Send>>) = if body.full {
+        if std::env::var_os("CRANIBOX_RUNTIME_MANAGED").is_none() {
+            return Err(failure(StatusCode::CONFLICT, "Desktop launcher required"));
+        }
+        let shell = crate::update::desktop::installer().map_err(conflict)?;
+        let (id, task) = updater
+            .start_full(spec, body.force, shell)
+            .map_err(conflict)?;
+        (id, Box::pin(task))
+    } else {
+        let (id, task) = updater.start(spec, body.force).map_err(conflict)?;
+        (id, Box::pin(task))
+    };
     access.bind_job(&id).map_err(unavailable)?;
     app.tasks.lock().await.spawn(async move {
         tokio::select! {
@@ -142,6 +163,10 @@ pub(super) async fn rollback(
     Path(node): Path<String>,
 ) -> Result<Json<Value>, Failure> {
     let updater = authorize(&app, &caller, &node, encrypted.is_some())?;
+    updater
+        .require_idle()
+        .await
+        .map_err(|e| failure(StatusCode::CONFLICT, &e.to_string()))?;
     let _access = access::begin(
         &app,
         &caller,

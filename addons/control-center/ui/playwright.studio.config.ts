@@ -3,8 +3,8 @@ import { defineConfig } from '@playwright/test';
 // The standalone desktop shell runs without a container workspace or a separate herdr service.
 export default defineConfig({
   testDir: './tests',
-  testMatch: ['**/studio.spec.ts', '**/app.spec.ts'],
-  grep: /studio\.spec\.ts|device detail has|one navigation|macOS permission|granted switch|setup guide|capabilities page|device pairing uses|command palette finds/,
+  testMatch: ['**/studio.spec.ts', '**/updates.spec.ts', '**/app.spec.ts'],
+  grep: /updates\.spec\.ts|studio\.spec\.ts|device detail has|one navigation|macOS permission|granted switch|setup guide|capabilities page|device pairing uses|command palette finds/,
   workers: 1,
   reporter: 'list',
   globalSetup: './tests/studio-setup.ts',

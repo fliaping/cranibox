@@ -1,37 +1,38 @@
 # 节点远程更新 / Remote node update
 
-> 状态：已实现，持续验证中（2026-11-02 修订）。平台实验见 [node-update-platform-trust.md](node-update-platform-trust.md)，
-> 底座与上层的拆分评估见 [node-base-layer-split.md](node-base-layer-split.md)。
+本文描述 1.2.2-dev.385 的实现。另见[平台验证](node-update-platform-trust.md)和[进程拆分评估](node-base-layer-split.md)。
 
-## 目标
+## 从一台设备更新另一台
 
-用户的任意一台设备（macOS、Windows、Linux 桌面，无桌面服务器）都可以更新网络里的其他设备，也可以更新自己，
-不需要登录目标机器手动安装。开发时：提交代码、CI 发布开发构建，在任一台设备上一条命令（或界面上点一下）
-推给所有设备，然后在各平台直接验证。
+在设置的「通用」页选择在线的己方设备，或进入设备详情，点击「检查更新」。核对设备、版本及是否包含桌面应用，再提交更新。出现审批请求时，可以在发起设备上审核本次操作。重启期间节点会短暂离线。界面最多等待五分钟，超时后先重新读取状态，避免重复提交。
 
-## 授权：没有“管理员节点”
+| 目标报告的状态 | 操作 |
+| --- | --- |
+| `runtime.can_update=false` | 查看 `runtime.reasons`，处理占用、未受管或平台限制后重新检查。 |
+| `runtime.can_update=true` 且 `remote_full=true` | 控制中心请求同版本的运行时与桌面应用。两者都符合目标版本、运行时确认健康后才显示已更新。 |
+| `remote_full` 缺失或为假 | 只提交运行时更新，保留旧外壳。显式要求 `--full` 时会报错。旧节点可先升级运行时，再检查完整更新能力。 |
 
-管理员就是用户本人，也就是 owner 身份。roster（owner 签名的设备名单）里的每台设备都是 owner 设备，
-任何一台都可以更新其他节点或自己。判断条件只有一个：调用方在 roster 中（现有的 `is_owner_node`）。
+## 三套实现的取舍
 
-- 访客配对的设备（只有消息权限）一律拒绝。
-- 不在 grant 的权限位里新增 `update`：grant 可以单独授予 peer，容易误授权。
-- 可选开关（默认关闭）：某台设备设为“远程更新需本机确认”。
-- 每次更新的发起者、版本、结果写入活动记录。
+| 源码 | 可借鉴的机制 | CraniBox 的做法与差距 |
+| --- | --- | --- |
+| Magpie [交接监听端口](https://github.com/yetone/magpie/blob/ecd30368d01cd7da78875361f6ae367f103718f0/internal/handoff/handoff.go)、[远程分发](https://github.com/yetone/magpie/blob/ecd30368d01cd7da78875361f6ae367f103718f0/internal/gui/update_remote.go) | Unix 旧进程把监听套接字交给新进程，等对方开始服务并确认后再释放。目标可接收经过签名摘要校验的包，等空闲再重启。 | 远程请求在提交及激活前检查占用。忙时拒绝并提示重试，尚无排队和端口交接。监听端口交接也无法迁移已有的 WebRTC 编解码、ICE 或加密会话。 |
+| OpenUU [macOS](https://github.com/onekb/OpenUU/blob/e613190198568fe32060816fa4a2f69fc84d6f12/apps/macos/Sources/OpenUUApp/Shared/AppUpdater.swift)、[Windows](https://github.com/onekb/OpenUU/blob/e613190198568fe32060816fa4a2f69fc84d6f12/apps/windows/OpenUUApp/Shared/AppUpdater.cs) | 并行探测镜像，下载失败切换，校验摘要后交给安装程序。 | 使用现有的有序 npm 源，增加单源超时和下载失败切源。无需测速流量，慢源仍可能拖延更新。 |
+| Tailscale [远程触发](https://github.com/tailscale/tailscale/blob/b3c6c81757947c70eb17104a2c5403dfbf3580a5/feature/clientupdate/clientupdate.go#L251-L309)、[发布签名](https://github.com/tailscale/tailscale/blob/b3c6c81757947c70eb17104a2c5403dfbf3580a5/clientupdate/distsign/distsign.go) | 控制面读取是否启用、是否支持和启动状态。目标本机互斥安装，默认保护入站 SSH。离线根密钥为发布密钥背书。 | 己方设备经加密通道发起，目标判断能力、占用及授权并执行安装。`force` 不能跳过会话保护。仍缺独立签名的跨平台发布清单。 |
 
-更新是权限最高的操作（等于在对方机器上运行新代码），所以只走已有的 owner 授权通道，并复用 E2E 会话的授权复查。
+## 授权和活动会话
 
-## 分发：只用 npm
+- 目标核对节点 ID、已验证配对、端到端加密和双方的 owner 名单成员身份。访客即使拥有终端权限也无权更新。更新和回滚受目标的访问策略管控。通过其他设备签批更新时，只允许批准本次请求。界面匹配目标与审批编号，提交确切版本，避免等待确认期间通道标签移动。
+- 远程应用更新前检查终端、远程命令、Computer Use 和桌面，下载结束再检查一次。回滚前也要检查。TailRemote 的信令记录可能比视频连接更长或更短，因此优先查询配置中回环地址的 `/api/status`，读不到有效连接数时回退到访问记录。检查与重启间仍有短暂竞态，当前不能保证会话无损。
+- 目标只接收版本或标签及选项。源、包名、安装路径和安装程序由目标决定。目标用跨进程锁防止重复执行。审批被撤销时停止受管任务，已启动的外部安装程序有独立生命周期。
 
-- 版本元数据和安装包都来自 npm registry。国内默认 npmmirror，海外 npmjs，可用 `CRANIBOX_NPM_REGISTRY` 覆盖，
-  镜像缺版本（同步延迟）时自动换下一个。
-- 目标节点用 HTTP 直接读 registry，**不需要 Node.js 或 npm**：读 packument，下载 `dist.tarball`，
-  用 `dist.integrity`（sha512）校验，再自己解压。
-- 通道：`latest`（正式）、`next`（预发布）、`dev`（CI 每次构建发布 `x.y.z-dev.N`）。
-- 不防御 GitHub / npm 被劫持，完整性只靠 `dist.integrity`。GitCode 渠道不做。
-- 推送（管理员设备把包通过 mesh 发给离线节点）暂不做，有需要再加。
+## 分发与完整性
 
-## 架构：外壳 + 运行时，底座 + 上层
+默认依次使用 npmmirror 和 npmjs。目标可以配置逗号分隔的 `CRANIBOX_NPM_REGISTRY`，无需安装 Node.js。通道为 `latest`、`next` 和 `dev`。单次元数据请求超时 12 秒，远端版本检查使用更长的 RPC 等待时间。运行时和桌面包须在对应平台发布同一版本。只有本地 DMG 或 EXE 时，远程检查不会发现它。
+
+下载遇到 HTTP 或传输失败时，目标只接受同包名、同版本、同原始 `dist.integrity` 的其他来源。SHA-512 校验失败直接停止。摘要和元数据当前来自同一发布链，无法单靠摘要保证发布者身份。macOS 另检验应用签名及固定签名身份。
+
+## 现有架构
 
 ### 运行时目录
 
@@ -44,20 +45,19 @@
 
 - 更新 = 下载到 `<version>.staging`，校验，改名为 `<version>`，原子改写 `current.json`。
   永不覆盖正在运行的文件（Windows 禁止，且实验证明改名是可行的）。
-- 新版本启动后必须在窗口期内“确认”（网络已重新连上），否则由本机的守护 / 启动器按指针自动回滚，
+- 新版本启动后必须在窗口期内确认健康，否则由本机的守护 / 启动器按指针自动回滚，
   回滚不依赖网络。崩溃循环同样触发回滚。已失败的版本不会被再次自动激活。
 - 指针是 JSON，不用符号链接（Windows 需要权限）。
 
 ### 桌面应用
 
 安装一次的外壳（Tauri：托盘、自启、窗口）只负责启动 `current` 指向的运行时，界面来自运行时提供的本地网页。
-远程更新只替换运行时，不碰 `/Applications` 或 `Program Files`。
+远程完整更新由目标的桌面外壳调用本机安装器。
 无桌面服务器同样的目录布局，由 systemd / launchd / 任务计划启动一个很小的启动器。
 
-### 本机完整更新：连同桌面应用
+### 本机与远程完整更新
 
-在桌面应用窗口里更新**这台设备**时，做的是完整更新：运行时和桌面应用一起换，然后整个 Cranibox 重启。
-远程更新仍然只换运行时，界面会标出对方的桌面应用版本，过旧时提示到那台设备上完成更新。
+运行时和桌面应用一起更新会重启整个 CraniBox。外壳落后时可以按当前运行时版本单独补齐外壳。
 
 - **外壳声明能力：** 外壳启动运行时时传入 `CRANIBOX_SHELL_VERSION` 与 `CRANIBOX_SHELL_API`（当前为 1）。
   没有这两个变量的旧外壳视为 API 0，不能自我更新，需要手动安装一次新版桌面应用。
@@ -70,15 +70,16 @@
   再启动新版本；Linux 仅支持 AppImage（替换 `$APPIMAGE`）。
 - **不支持自我更新的安装方式：** Windows 装在 Program Files、Linux 用 `.deb` 安装。这些情况只更新运行时，界面说明原因。
 
-接口：`POST /api/v1/app/update {"node":"self","action":"apply","spec":"dev","full":true}`。
-`full` 只允许本机 apply，远程请求返回 400。`GET` 的结果带 `shell`（版本、API、是否过旧、能否安装及原因）。
+`full` 只适用于 `apply` 操作。仅当目标支持完整更新时才发送 `full: true`，避免旧节点因未知字段拒绝运行时更新。Windows 的受管安装使用 NSIS 的 `/S /UPDATE` 模式，避免更新时删除用户的会话恢复任务。
 
-### 底座与上层
+### 终端会话与进程拆分
 
 终端会话现在通过独立 terminal host 跨更新存活：运行时退出并由 launcher 启动新版本时，
 Shell、工作目录、会话名称和最近 256 KiB 输出由旧 host 保留，新节点通过认证的本地 IPC 重连。
 更新清理会保留仍在运行的 host 所用的版本目录；host 的协议版本不兼容或无法启动时会告警并退回 Native，
 也可用 `CRANIBOX_TERMINAL_HOST=0` 主动关闭此功能。
+
+下述进程拆分属于原型，尚未接入生产节点。
 
 - **底座**（极少变化，不随意重启）：对等网络连接、授权与身份、远程终端、远程桌面（VNC / Selkies / macOS 屏幕共享）、Computer Use 基础。
   它是兜底：需要输入密码或点击系统弹窗时，仍可通过终端和远程桌面完成。
@@ -134,18 +135,18 @@ Shell、工作目录、会话名称和最近 256 KiB 输出由旧 host 保留，
 
 ```
 GET  /api/v1/nodes/{node}/update?check=1         版本、build、平台、形态、可否自更新及原因、进行中的任务
-POST /api/v1/nodes/{node}/update                 {spec: 版本或通道, force?}   开始更新
+POST /api/v1/nodes/{node}/update                 {spec: 版本或通道, force?, full?}   开始更新
 GET  /api/v1/nodes/{node}/update/{id}            进度：resolving → downloading → verifying → staged → activated → done | failed | rolled_back
 POST /api/v1/nodes/{node}/update/rollback
 ```
 
 重启会断开连接，状态持久化在 `<data>/runtime/update-state.json`，节点回来后由发起方读取最终结果；
-以节点用新版本重新响应 `GET …/update` 作为成功的依据。
+以节点返回目标运行版本和 `confirmed` 为准。完整更新还要核对外壳版本。
 
 ## 降级与版本
 
 版本按 SemVer 比较；`1.2.0-dev.9 < 1.2.0-dev.17 < 1.2.0`。默认拒绝降级，显式 `force` 才允许。
-同一版本重复下发是幂等的。
+普通运行时更新拒绝重复版本。完整更新可以修复相同版本的外壳。
 
 ## 管理入口
 
@@ -155,6 +156,7 @@ POST /api/v1/nodes/{node}/update/rollback
 cranibox update status --check
 cranibox update check --node <device-id>
 cranibox update apply dev --node <device-id>
+cranibox update apply <published-version> --node <device-id> --full
 cranibox update rollback --node <device-id>
 cranibox update adopt
 cranibox update launch
@@ -172,6 +174,7 @@ KillMode=control-group），macOS 为 launchd plist，Windows 为 schtasks /Crea
 ~~~text
 GET  /api/v1/app/update?node=<device-id|self>&check=1
 POST /api/v1/app/update  {"node":"self","action":"apply","spec":"dev","force":false}
+POST /api/v1/app/update  {"node":"<device-id>","action":"apply","spec":"1.2.0","full":true}
 POST /api/v1/app/update  {"node":"self","action":"rollback"}
 POST /api/v1/app/update  {"node":"self","action":"adopt"}
 GET  /api/v1/app/update/<update-id>?node=<device-id|self>
@@ -184,61 +187,12 @@ node 可省略或为 self。GET 返回 node、self、version、runtime、status�
 拒绝或不可达映射为 502（保留目标错误），未知进度 id 为 404，远程 adopt 为 400。
 CRANIBOX_APP_MOCK=1 提供相同路由的本机、受管远端与未受管远端 fixture；连续轮询模拟更新进度。
 
-- CLI: `cranibox update status [--check]`, `check [--node <id>]`, `apply <version|tag> [--node <id>|--all]`, `rollback [--node <id>]`, `adopt`, `launch`, `service-unit`.
-- 控制中心节点页：版本列、可更新标记、多选更新、实时进度、失败原因、回滚。
-- 更新前显示提醒：该节点是否有独立的远程桌面兜底（例如目前 Windows 节点没有）。
-- 批量更新时先更新一台、确认后再更新其余；更新自己放在最后。
+`--all` 逐台尝试其他可达的己方设备，遇到失败会汇总错误。建议先对一台目标检查运行时和外壳，再更新其余节点，最后操作本机。控制中心一次选择一台设备。
 
-## 开发 / 测试闭环
+## 验证与后续工作
 
-1. CI 构建各平台，向 npm 发布 `x.y.z-dev.N`，`dev` 通道指向最新。
-2. 开发者在任一设备执行 `cranibox update apply dev --all`。
-3. 各节点下载、校验、切换、重启、确认；失败则自动回滚。
-4. 开发者在各平台验证功能。
-5. CI 在 Linux / macOS / Windows runner 上起两个节点，A 把 B 更新到新版本，断言版本、重启后可达，
-   再发布一个故意启动失败的构建，断言自动回滚。
-
-## 已知问题与前置条件
-
-- **运行时产物：** CI 在 macOS / Windows / Linux 均先构建并保存无 GUI 的独立 CLI，
-  再打包桌面应用；npm 平台包使用该 CLI 作为节点运行时，桌面应用另发布为 `-desktop-*` 包。
-  main 的每次构建经 Trusted Publishing 直接发布到 `dev` 通道（见[客户端分发](distribution.md)）。
-- **引导：** 已安装的旧版本没有更新能力；外壳 API 0 的旧桌面应用不能自我更新。两种情况都需要手动安装一次新版。
-- Windows 节点目前没有远程桌面兜底（`desktop: false`）。
-- 未验证：Smart App Control 开启的 Windows、macOS 子进程的 TCC 归属、macOS App Management 权限。
-
-## 实现状态（2026-10-24）
-
-已实现并在 Linux 上验证：
-
-- **运行时与回滚：** `cranibox update adopt|launch|status|apply|rollback`。启动器按指针启动节点，崩溃退避重启，
-  新版本未确认或崩溃循环则本地回滚，不依赖网络；处理 SIGTERM / Ctrl-C。节点稳定运行 20 秒后才确认，
-  激活后以退出码 75 请求重启。真实二进制端到端测试：`tests/test_runtime_update.py`
-  （接管、启动、经 npm `dev` 标签更新并重启、起不来的版本自动回滚、失败版本不再重试）。
-- **远程更新：** mesh 接口 `GET/POST /api/v1/nodes/{node}/update`、`GET …/update/{id}`、`POST …/update/rollback`，
-  仅限已核对配对码的 roster 成员且必须走端到端加密通道。两节点集成测试
-  `peer/server/multi_node_update.rs`：owner 设备经真实 Noise 通道更新并回滚另一节点，roster 之外的对端被拒绝。
-- **分发：** npm 是唯一渠道。CI 在各支持平台构建独立的 `cranibox`，主干推送发布 `x.y.z-dev.N` 到 `dev` 标签，
-  打 tag 发布正式版（`docs/distribution.md`）。
-- **互相拉起协议：** `update/duo.rs` 实现底座与上层互相监督、互相更新、超时回滚、崩溃循环回滚及全部不变量，
-  含按角色独立的版本指针；有模拟进程的测试和一个 Linux 真实分离进程测试。
-- **桌面外壳的受管模式：** 设备已 `adopt` 时，桌面应用只做外壳（托盘、窗口、自启），内嵌启动器运行受管版本，
-  窗口加载其本地界面，原生操作经带令牌的回环通道回调外壳。桌面应用首次启动时自动 `adopt`（默认启用，无需点按钮）；失败时退回原来的单进程行为；设置环境变量 `CRANIBOX_NO_MANAGED=1` 可关闭。
-- **无桌面服务器默认启用：** 直接运行 `cranibox` 或 `cranibox serve`（非 Docker 工作区构建）时，入口进程首次启动自动 `adopt`，之后只做启动器（同一个进程、同一个 systemd/launchd 单元，无需改服务配置），受管运行时作为子进程运行。入口进程本身永远不被替换，所以更新不会改变服务管理器看到的主进程。安全边界不变：只有 roster 内的所有者设备经加密通道才能发起；请求只能指定版本号或 dist-tag，包名与仓库来自本机配置；下载必须通过 npm `dist.integrity`；新版本 20 秒内未确认就自动回滚。可用 `CRANIBOX_NO_MANAGED=1` 关闭。
-
-尚未实现 / 尚未验证：
-
-- **底座 / 上层的进程拆分。** `duo.rs` 是协议部分，尚未接到真实节点上；节点仍是单进程，
-  所以整体更新会重启整个节点，终端和桌面会话会中断。拆分的范围与未知项见 [node-base-layer-split.md](node-base-layer-split.md)。
-- **真机验证：** macOS、Windows 上的端到端，桌面外壳受管模式的实际 GUI 行为，macOS 上子进程与 TCC 授权的归属，
-  Smart App Control 开启的 Windows，本机完整更新替换 `.app` 时的 macOS App Management 权限。
-  `dev` 通道的真实发布已经跑通（1.1.1-dev.313 起由 Trusted Publishing 发布）。
-- 桌面外壳的托盘“紧急停止”在受管模式下走既有的 `/api/peers` 接口，未在真机验证。
-
-## 分期
-
-1. **运行时机制：** npm 客户端与解压、版本目录与回滚、版本比较（已分给 Codex 实现）；
-   mesh 接口、授权、状态机、启动器 / 守护、CLI、CI 自测。
-2. **底座拆分：** 按评估结果，让日常更新只重启上层，VNC / 终端会话在更新中保持。
-3. **桌面外壳：** 外壳启动 `current` 运行时，界面来自运行时。
-4. **体验：** 控制中心界面、批量与分批更新、dev 通道发布流程。
+- `peer/server/multi_node_update.rs` 在真实 TCP 和 Noise 通道测试更新、互斥、回滚和非 owner 拒绝。macOS 完整更新测试使用临时 registry、签名测试应用和记录安装请求的本地外壳。测试覆盖目标端暂存及安装请求，实际桌面安装与重启需另行验证。
+- `access/tests.rs` 覆盖视频仍在传输、过期信令、状态缺失。`update/npm.rs` 覆盖镜像摘要不一致。`updates.spec.ts` 覆盖旧节点、繁忙、并发审批请求匹配、重连、版本不一致及超时。
+- 运行时可按本地版本指针自动回滚。桌面外壳和运行时尚不能成对自动回滚。远程界面需分别核对设备返回的两个版本与健康状态。
+- 优先为版本、平台架构、运行时包和外壳包摘要加入独立发布签名，再允许配对设备代传缓存包。无法访问 registry 的节点可从对端收包，仍由目标核验发布者和版本策略。
+- 后续把安装前等待空闲设计成可取消、会过期的任务，切换时重新检查授权，暂时阻止新会话进入。长期让稳定进程持有传输连接和视频会话，用新进程就绪应答和超时回退完成交接。

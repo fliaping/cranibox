@@ -1,5 +1,7 @@
 import { Download } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { RemoteApprovalDialog, useRemote } from "../access/Remote";
+import { accessWaits, subscribeAccessWaits } from "../access/request";
 import type { NodeUpdate, UpdateAccepted, UpdateAdopted, UpdateChannel, UpdatePhase, UpdateRequest, UpdateStatus } from "../types";
 import { inShell, shellCall } from "./shell";
 import { useApp } from "./store";
@@ -11,7 +13,7 @@ const reverted = (status: UpdateStatus | null) => status?.phase === "rolled_back
 const failed = (status: UpdateStatus | null) => status?.phase === "failed" || (status?.phase === "rolled_back" && !reverted(status));
 /** Set while a new version runs but is not yet confirmed healthy; not a blocker to report. */
 const inProgress = (reason: string) => reason.includes("already in progress");
-const confirmed = (data: NodeUpdate, target: string | null) => !!target && data.runtime.version === target && data.runtime.state === "confirmed";
+const confirmed = (data: NodeUpdate, target: string | null) => !!target && data.version === target && data.runtime.version === target && data.runtime.state === "confirmed";
 /** A failed or rolled-back record stops being shown once the device runs another
  *  confirmed version (for example after a manual installation) or a day has passed. */
 const stale = (data: NodeUpdate, status: UpdateStatus | null) => {
@@ -25,6 +27,7 @@ const message = (problem: unknown) => problem instanceof Error ? problem.message
 type Watch = { id: string; target: string | null; phase: UpdatePhase; started: number; full: boolean };
 const isLauncherReason = (reason: string) => /not started by the cranibox launcher|cranibox update launch/i.test(reason);
 function renderUpdateReason(reason: string, t: (zh: string, en: string) => string) {
+  if (reason.startsWith("Active remote sessions")) return t("有远程会话正在使用这台设备。请结束桌面、终端、命令或电脑操作后重新检查。", "Remote sessions are active. End desktop, terminal, command or computer sessions and check again.");
   if (isLauncherReason(reason)) {
     return <>
       <span>{t("当前进程未通过启动器运行，暂不支持自动就地重启更新。", "Started outside the Cranibox launcher — automatic in-place restart is unavailable.")}</span>
@@ -39,12 +42,48 @@ function renderUpdateReason(reason: string, t: (zh: string, en: string) => strin
 }
 
 
+// Compare the same numeric and prerelease components used by the runtime.
+function newerVersion(version: string, installed: string) {
+  const parts = (v: string) => v.split("+")[0].split(/-(.*)/, 2);
+  const [a, preA] = parts(version), [b, preB] = parts(installed);
+  const compare = (x: string, y: string) => {
+    const left = x.split("."), right = y.split(".");
+    for (let i = 0; i < Math.min(left.length, right.length); i++) {
+      const l = left[i], r = right[i];
+      if (l === r) continue;
+      const ln = /^\d+$/.test(l), rn = /^\d+$/.test(r);
+      if (ln !== rn) return ln ? -1 : 1;
+      if (ln && l.length !== r.length) return l.length - r.length;
+      return l > r ? 1 : -1;
+    }
+    return left.length - right.length;
+  };
+  const core = compare(a, b);
+  return core ? core > 0 : !preA ? !!preB : !!preB && compare(preA, preB) > 0;
+}
+
+function UpdateApproval({ node }: { node: string }) {
+  const { t } = useApp(), { view, reload } = useRemote();
+  const [review, setReview] = useState("");
+  const waits = useSyncExternalStore(subscribeAccessWaits, accessWaits);
+  const wait = waits.find(w => w.target === node && w.capability === "update" && w.state === "pending");
+  const device = view?.devices.find(d => d.node === node);
+  const item = device?.requests.find(r => r.request.id === wait?.requestId && r.request.capability === "update");
+  if (!wait || !device || !item || !view?.approver.owner_device) return null;
+  return <div className="cx-actions">
+    <button className="cx-btn primary" onClick={() => setReview(item.request.id)}>{t("在本机审核更新", "Review update here")}</button>
+    {review === item.request.id && <RemoteApprovalDialog device={device} item={item} approver={view.approver}
+      close={() => setReview("")} decided={() => { setReview(""); void reload(); }} />}
+  </div>;
+}
+
 /** Remount between peers so an old request cannot update the new panel. */
 export function UpdatePanel({ node }: { node: string }) {
   return <DeviceUpdates key={node} node={node} />;
 }
 function DeviceUpdates({ node }: { node: string }) {
-  const { api, t } = useApp();
+  const { api, t, devices } = useApp();
+  const targetName = devices.find(d => d.node_id === node)?.name;
   const [data, setData] = useState<NodeUpdate | null>(null), [status, setStatus] = useState<UpdateStatus | null>(null);
   const [channel, setChannel] = useState<UpdateChannel>("latest"), [watch, setWatch] = useState<Watch | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [capabilityOff, setCapabilityOff] = useState(false);
@@ -63,8 +102,9 @@ function DeviceUpdates({ node }: { node: string }) {
       if (!alive.current) return;
       setCapabilityOff(false);
       const last = stale(value, value.status) ? null : value.status;
+      if (!check && value.runtime.version?.includes("-dev.")) setChannel("dev");
       setData(value); setStatus(last); setTimedOut(false);
-      const finished = !!last && (last.phase === "done" || reverted(last)) && confirmed(value, last.to);
+      const finished = !!last && (last.phase === "done" || reverted(last)) && confirmed(value, last.to) && (!last.full || value.shell?.version === last.to);
       setUpdated(finished);
       // A manual installation can advance beyond the last updater transaction.
       // A completed record is history once the current runtime is confirmed.
@@ -120,9 +160,14 @@ function DeviceUpdates({ node }: { node: string }) {
             setStatus(last); phase = last.phase; target = last.to || target;
             if (failed(last)) { setError(""); finish(); return; }
           }
-          if (confirmed(value, target)) { setError(""); setUpdated(true); finish(); return; }
+          if (watch!.full && confirmed(value, target) && value.shell?.version !== target) {
+            if (last?.warning || last?.phase === "done" && last.from !== last.to) {
+              setError(t("运行时已更新，桌面应用未切换到目标版本。", "Runtime updated, but the desktop app is still on another version."));
+              finish(); return;
+            }
+          } else if (confirmed(value, target)) { setError(""); setUpdated(true); finish(); return; }
           const from = current?.from || last?.from;
-          if (phase === "done" && value.runtime.state === "confirmed" && value.runtime.version && from && value.runtime.version !== from) {
+          if (value.runtime.version !== target && phase === "done" && value.runtime.state === "confirmed" && value.runtime.version && from && value.runtime.version !== from) {
             // A separate manual installation superseded this completed transaction.
             setError(""); setUpdated(false); finish(); return;
           }
@@ -143,7 +188,7 @@ function DeviceUpdates({ node }: { node: string }) {
     setBusy(true); setError(""); setTimedOut(false); setUpdated(false);
     try {
       if (action === "apply") {
-        const body: UpdateRequest = { node, action, spec: spec || channel, ...(full || fullHere ? { full: true } : {}) };
+        const body: UpdateRequest = { node, action, spec: spec || (node === "self" ? channel : version || channel), ...(full || fullHere ? { full: true } : {}) };
         const result = await api.call<UpdateAccepted>("POST", "/update", body);
         if (!alive.current) return;
         setStatus(null);
@@ -173,13 +218,13 @@ function DeviceUpdates({ node }: { node: string }) {
   const locked = busy || !!watch || restartNeeded;
   const version = data?.available?.[channel];
   const shell = data?.shell;
-  /** On this device, from inside its desktop app: the app is replaced too. */
-  const fullHere = !!data?.self && inShell() && !!shell?.can_install;
-  const newer = !!version && version !== data?.runtime.version;
+  const fullHere = !!shell?.can_install && (data?.self ? inShell() : !!data?.remote_full);
+  const newer = !!version && newerVersion(version, data?.runtime.version || data?.version || "0.0.0");
   const previousUpdate = status?.phase === "done" && !!data?.runtime.version && data.runtime.version !== status.to;
   const progress = status?.total && status.total > 0 ? Math.max(0, Math.min(100, status.downloaded / status.total * 100)) : undefined;
   return <Card label={t("更新", "Updates")} className="cx-update-panel cx-stack">
-    <div className="cx-card-head"><span className="cx-card-icon"><Download size={20} aria-hidden="true" /></span><div className="cx-grow"><h3>{t("更新", "Updates")}</h3></div></div>
+    <div className="cx-card-head"><span className="cx-card-icon"><Download size={20} aria-hidden="true" /></span><div className="cx-grow"><h3>{t("更新", "Updates")}{targetName && " · " + targetName}</h3></div></div>
+    {node !== "self" && busy && <UpdateApproval node={node} />}
     {!data && busy && <p role="status" className="cx-muted">{t("正在读取更新状态…", "Loading update status…")}</p>}
     {error && <Alert action={!locked && <button className="cx-btn small" onClick={() => void load(false, true)}>{t("重试", "Retry")}</button>}>{error}</Alert>}
     {!error && !data && capabilityOff && <p className="cx-muted cx-small">{t("目标设备未开启远程更新权限。如需远程检查或安装更新，请先在对方设备的访问权限中开启「远程更新」。", "Remote updates are turned off on this device. Enable Remote updates in its access settings to check or install updates remotely.")}</p>}
@@ -212,11 +257,13 @@ function DeviceUpdates({ node }: { node: string }) {
       {data.available && <label className="cx-field">{t("更新频道", "Update channel")}<select value={channel} disabled={locked} onChange={event => setChannel(event.target.value as UpdateChannel)}>
         {channels.map(item => <option key={item} value={item}>{item} · {data.available?.[item] || t("暂无可用版本", "No version available")}</option>)}
       </select></label>}
+      {data.available && version && !newer && <p className="cx-muted cx-small">{t("当前版本已是该频道的最新版本或更高。", "Already at or ahead of this channel.")}</p>}
+      {!data.self && !fullHere && shell && <p className="cx-muted cx-small">{t("此设备仅支持远程更新运行时，桌面应用将保留现有版本。", "Remote updates on this device replace only the runtime.")}</p>}
       {fullHere && newer && <p className="cx-muted cx-small">{t("将同时更新桌面应用，完成后 Cranibox 会整体重启。", "The desktop app is updated too; Cranibox then restarts.")}</p>}
       <div className="cx-actions">
         <button className="cx-btn" disabled={locked} onClick={() => void load(true, true)}>{t("检查更新", "Check for updates")}</button>
-        {data.available && <button className="cx-btn primary" disabled={locked || !data.runtime.can_update || !version} onClick={() => void act("apply")}>{version ? t("更新到 " + version, "Update to " + version) : t("暂无可用版本", "No version available")}</button>}
-        {data.runtime.managed && <button className="cx-btn" disabled={locked} onClick={() => setRollback(true)}>{t("回滚到上一版本", "Roll back")}</button>}
+        {data.available && <button className="cx-btn primary" disabled={locked || !data.runtime.can_update || !newer} onClick={() => void act("apply")}>{version ? newer ? t("更新到 " + version, "Update to " + version) : t("已是最新", "Up to date") : t("暂无可用版本", "No version available")}</button>}
+        {data.runtime.managed && <button className="cx-btn" disabled={locked || !data.runtime.can_update} onClick={() => setRollback(true)}>{t("回滚到上一版本", "Roll back")}</button>}
         {node === "self" && !data.runtime.managed && <button className="cx-btn primary" disabled={locked} onClick={() => void act("adopt")}>{t("启用远程更新", "Enable remote updates")}</button>}
       </div>
     </>}

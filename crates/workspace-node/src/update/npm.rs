@@ -165,7 +165,13 @@ impl Registries {
     }
 
     async fn metadata(&self, url: Url) -> Result<Value> {
-        let mut response = self.client.get(url).send().await?.error_for_status()?;
+        let mut response = self
+            .client
+            .get(url)
+            .timeout(Duration::from_secs(12))
+            .send()
+            .await?
+            .error_for_status()?;
         // Full packuments grow over time, but must not consume unbounded memory.
         const MAX_METADATA: usize = 16 * 1024 * 1024;
         let mut bytes = Vec::new();
@@ -225,6 +231,48 @@ impl Registries {
         dest: &Path,
         max_bytes: u64,
         mut progress: impl FnMut(u64, Option<u64>),
+    ) -> Result<()> {
+        let first = match self
+            .download_once(release, dest, max_bytes, &mut progress)
+            .await
+        {
+            Ok(()) => return Ok(()),
+            Err(error) => error,
+        };
+        // Fail over only on transport/HTTP errors. Pin the exact release and original
+        // digest, including when a mirror's tag moved since the user confirmed it.
+        if first.downcast_ref::<reqwest::Error>().is_none() {
+            return Err(first);
+        }
+        for base in &self.bases {
+            let url = base.join(&release.package.replace('/', "%2F"))?;
+            let Ok(other) = self
+                .resolve_at(url, &release.package, &release.version)
+                .await
+            else {
+                continue;
+            };
+            if other.integrity != release.integrity || other.tarball == release.tarball {
+                continue;
+            }
+            match self
+                .download_once(&other, dest, max_bytes, &mut progress)
+                .await
+            {
+                Ok(()) => return Ok(()),
+                Err(err) if err.downcast_ref::<reqwest::Error>().is_some() => continue,
+                Err(err) => return Err(err),
+            }
+        }
+        Err(first)
+    }
+
+    async fn download_once(
+        &self,
+        release: &Release,
+        dest: &Path,
+        max_bytes: u64,
+        progress: &mut impl FnMut(u64, Option<u64>),
     ) -> Result<()> {
         let expected = sha512_digests(&release.integrity)?;
         let url = http_url(&release.tarball)?;
@@ -904,6 +952,25 @@ pub(crate) mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn download_fallback_is_pinned_to_the_original_integrity() {
+        let down = serve_body(StatusCode::SERVICE_UNAVAILABLE, vec![]).await;
+        let file = serve_body(StatusCode::OK, b"package".to_vec()).await;
+        let mut metadata = packument();
+        metadata["versions"]["1.2.3"]["dist"]["tarball"] = json!(file.base);
+        let registry = serve_body(StatusCode::OK, serde_json::to_vec(&metadata).unwrap()).await;
+        let registries = Registries::new(vec![registry.base.clone()]).unwrap();
+        let root = scratch();
+        let dest = root.path().join("package");
+        for bytes in [b"different".as_slice(), b"package".as_slice()] {
+            let result = registries
+                .download(&release(&down.base, bytes), &dest, 1024, |_, _| {})
+                .await;
+            assert_eq!(result.is_ok(), bytes == b"package");
+        }
+        assert_eq!(fs::read(dest).unwrap(), b"package");
     }
 
     #[tokio::test]

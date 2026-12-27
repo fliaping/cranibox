@@ -70,7 +70,7 @@ async fn owner_updates_and_rolls_back_over_noise() {
         return;
     }
     if let Some(root) = std::env::var_os(CHILD_ROOT) {
-        exercise_nodes(FsPath::new(&root)).await;
+        exercise_nodes(FsPath::new(&root), false).await;
         return;
     }
 
@@ -151,7 +151,7 @@ async fn owner_updates_and_rolls_back_over_noise() {
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
 
-async fn exercise_nodes(root: &FsPath) {
+async fn exercise_nodes(root: &FsPath, full: bool) {
     let paths: Vec<_> = (0..3)
         .map(|n| root.join(format!("node-{n}/peers.json")))
         .collect();
@@ -292,7 +292,27 @@ async fn exercise_nodes(root: &FsPath) {
     assert_eq!(info["runtime"]["state"], "confirmed");
     assert_eq!(info["runtime"]["version"], "1.0.0");
 
-    let started = a.post(b, &path, json!({"spec": "dev"})).await.unwrap();
+    assert_eq!(info["remote_full"], full);
+    if !full {
+        assert_api_error(
+            a.post(b, &path, json!({"spec": "1.0.1", "full": true}))
+                .await,
+            StatusCode::CONFLICT,
+            "Desktop launcher required",
+        );
+    }
+    assert_api_error(
+        c.post(b, &path, json!({"spec": "1.0.1", "full": true}))
+            .await,
+        StatusCode::FORBIDDEN,
+        "owner roster membership required",
+    );
+    let body = if full {
+        json!({"spec":"1.0.1", "full":true})
+    } else {
+        json!({"spec":"dev"})
+    };
+    let started = a.post(b, &path, body).await.unwrap();
     let id = started["id"].as_str().unwrap();
     uuid::Uuid::parse_str(id).unwrap();
     let progress_path = format!("{path}/{id}");
@@ -301,7 +321,9 @@ async fn exercise_nodes(root: &FsPath) {
             match a.get(b, &progress_path).await {
                 Ok(status) => {
                     assert_ne!(status["phase"], "failed", "{status}");
-                    if status["phase"] == "activated" {
+                    if status["phase"] == "activated"
+                        && layout.pointer().unwrap().unwrap().state == PointerState::Pending
+                    {
                         break status;
                     }
                 }
@@ -374,7 +396,27 @@ async fn exercise_nodes(root: &FsPath) {
     assert_eq!(layout.pointer().unwrap().unwrap(), pending);
     assert_eq!(a.get(b, &progress_path).await.unwrap(), activated);
 
+    if full {
+        assert_eq!(activated["full"], true);
+        // Activation is visible before the shell has acknowledged install_app.
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let lock = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(paths[1].with_file_name("runtime").join("update.lock"))
+                .unwrap();
+            while !root.join("install-requested").is_file()
+                || fs2::FileExt::try_lock_exclusive(&lock).is_err()
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("target shell did not finish handling the request");
+        assert!(a.get(b, &progress_path).await.unwrap()["warning"].is_null());
+    }
     let rolled_back = a.post(b, &rollback_path, json!({})).await.unwrap();
+    assert_ne!(rolled_back["full"], true);
     assert_eq!(rolled_back["phase"], "rolled_back");
     assert_eq!(rolled_back["id"], id);
     assert_eq!(rolled_back["from"], "1.0.1");
@@ -392,4 +434,119 @@ async fn exercise_nodes(root: &FsPath) {
     for node in running {
         node.shutdown().await.unwrap();
     }
+}
+
+/// A local registry, a real signed fixture bundle and a recording shell. Do not
+/// install anything or restart the machine running the test.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn remote_full_stages_both_packages_and_calls_only_the_target_shell() {
+    const TEST_FULL: &str = concat!(
+        module_path!(),
+        "::remote_full_stages_both_packages_and_calls_only_the_target_shell"
+    );
+    if let Some(root) = std::env::var_os(CHILD_ROOT) {
+        exercise_nodes(FsPath::new(&root), true).await;
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let bundle = root.path().join("Cranibox.app");
+    let exe = bundle.join("Contents/MacOS/cranibox");
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::copy("/usr/bin/true", &exe).unwrap();
+    fs::write(
+        bundle.join("Contents/Info.plist"),
+        r#"<plist version="1.0"><dict>
+        <key>CFBundleIdentifier</key><string>com.cranibox.node</string>
+        <key>CFBundleExecutable</key><string>cranibox</string>
+        <key>CFBundlePackageType</key><string>APPL</string>
+    </dict></plist>"#,
+    )
+    .unwrap();
+    assert!(
+        std::process::Command::new("/usr/bin/codesign")
+            .args(["-f", "-s", "-"])
+            .arg(&bundle)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut archive = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::default()));
+    archive
+        .append_dir_all("package/app/Cranibox.app", &bundle)
+        .unwrap();
+    let desktop = archive.into_inner().unwrap().finish().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let runtime = npm::platform_package("@fliaping/cranibox").unwrap();
+    let mut files = std::collections::HashMap::new();
+    for (package, name, bytes) in [
+        (runtime.clone(), "runtime", tarball(&runtime)),
+        (
+            npm::desktop_package("@fliaping/cranibox").unwrap(),
+            "desktop",
+            desktop,
+        ),
+    ] {
+        let integrity = format!("sha512-{}", STANDARD.encode(Sha512::digest(&bytes)));
+        let metadata = json!({"name":package, "versions":{"1.0.1":{
+            "name":package, "version":"1.0.1", "dist":{"tarball":format!("{base}/{name}.tgz"), "integrity":integrity}
+        }}});
+        files.insert(
+            format!("/{}", package.replace('/', "%2F")),
+            serde_json::to_vec(&metadata).unwrap(),
+        );
+        files.insert(format!("/{name}.tgz"), bytes);
+    }
+    let dir = root.path().to_owned();
+    let record_install = move |headers: HeaderMap, Json(body): Json<Value>| async move {
+        assert_eq!(headers["authorization"], "Bearer fixture-shell");
+        assert_eq!(
+            body,
+            json!({"operation":"install_app", "body":{"version":"1.0.1"}})
+        );
+        let staged = dir.join("node-1/runtime/app-staging/1.0.1/app/Cranibox.app");
+        assert!(staged.join("Contents/MacOS/cranibox").is_file());
+        fs::write(dir.join("install-requested"), []).unwrap();
+        Json(json!({}))
+    };
+    let app = Router::new()
+        .route("/shell", post(record_install))
+        .fallback(get(move |uri: axum::http::Uri| {
+            let bytes = files[uri.path()].clone();
+            async move { bytes }
+        }));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let output = tokio::time::timeout(
+        Duration::from_secs(90),
+        tokio::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                TEST_FULL.split_once("::").unwrap().1,
+                "--nocapture",
+            ])
+            .env(CHILD_ROOT, root.path())
+            .env("CRANIBOX_NPM_REGISTRY", &base)
+            .env("CRANIBOX_SHELL_URL", &base)
+            .env("CRANIBOX_SHELL_TOKEN", "fixture-shell")
+            .env("CRANIBOX_SHELL_EXE", exe)
+            .env("CRANIBOX_SHELL_API", "1")
+            .env("CRANIBOX_SHELL_VERSION", "1.0.0")
+            .env("CRANIBOX_RUNTIME_MANAGED", "1")
+            .env_remove("CRANIBOX_NPM_PACKAGE")
+            .env_remove("CRANIBOX_RUNTIME_ROOT")
+            .env_remove("CRANIBOX_RUNTIME_VERSION")
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    server.abort();
+    assert!(
+        output.status.success() && root.path().join("install-requested").is_file(),
+        "{} {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
 }

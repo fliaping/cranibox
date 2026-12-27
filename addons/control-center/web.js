@@ -134,7 +134,7 @@ var d = /* @__PURE__ */ o(((e) => {
 			if (n(c) !== null) m = !0, S || (S = !0, O());
 			else {
 				var t = n(l);
-				t !== null && A(x, t.startTime - e);
+				t !== null && j(x, t.startTime - e);
 			}
 		}
 	}
@@ -169,7 +169,7 @@ var d = /* @__PURE__ */ o(((e) => {
 							if (d !== null) i = !0;
 							else {
 								var u = n(l);
-								u !== null && A(x, u.startTime - t), i = !1;
+								u !== null && j(x, u.startTime - t), i = !1;
 							}
 						}
 						break a;
@@ -188,14 +188,14 @@ var d = /* @__PURE__ */ o(((e) => {
 		y(D);
 	};
 	else if (typeof MessageChannel < "u") {
-		var k = new MessageChannel(), ee = k.port2;
+		var k = new MessageChannel(), A = k.port2;
 		k.port1.onmessage = D, O = function() {
-			ee.postMessage(null);
+			A.postMessage(null);
 		};
 	} else O = function() {
 		_(D, 0);
 	};
-	function A(t, n) {
+	function j(t, n) {
 		C = _(function() {
 			t(e.unstable_now());
 		}, n);
@@ -264,7 +264,7 @@ var d = /* @__PURE__ */ o(((e) => {
 			startTime: a,
 			expirationTime: s,
 			sortIndex: -1
-		}, a > o ? (r.sortIndex = a, t(l, r), n(c) === null && r === n(l) && (h ? (v(C), C = -1) : h = !0, A(x, a - o))) : (r.sortIndex = s, t(c, r), m || p || (m = !0, S || (S = !0, O()))), r;
+		}, a > o ? (r.sortIndex = a, t(l, r), n(c) === null && r === n(l) && (h ? (v(C), C = -1) : h = !0, j(x, a - o))) : (r.sortIndex = s, t(c, r), m || p || (m = !0, S || (S = !0, O()))), r;
 	}, e.unstable_shouldYield = E, e.unstable_wrapCallback = function(e) {
 		var t = f;
 		return function() {
@@ -332,7 +332,7 @@ var d = /* @__PURE__ */ o(((e) => {
 	function k(e) {
 		return typeof e == "object" && !!e && e.$$typeof === t;
 	}
-	function ee(e) {
+	function A(e) {
 		var t = {
 			"=": "=0",
 			":": "=2"
@@ -341,11 +341,11 @@ var d = /* @__PURE__ */ o(((e) => {
 			return t[e];
 		});
 	}
-	var A = /\/+/g;
-	function j(e, t) {
-		return typeof e == "object" && e && e.key != null ? ee("" + e.key) : t.toString(36);
+	var j = /\/+/g;
+	function M(e, t) {
+		return typeof e == "object" && e && e.key != null ? A("" + e.key) : t.toString(36);
 	}
-	function M(e) {
+	function N(e) {
 		switch (e.status) {
 			case "fulfilled": return e.value;
 			case "rejected": throw e.reason;
@@ -360,7 +360,7 @@ var d = /* @__PURE__ */ o(((e) => {
 		}
 		throw e;
 	}
-	function te(e, r, i, a, o) {
+	function ee(e, r, i, a, o) {
 		var s = typeof e;
 		(s === "undefined" || s === "boolean") && (e = null);
 		var c = !1;
@@ -376,30 +376,30 @@ var d = /* @__PURE__ */ o(((e) => {
 				case n:
 					c = !0;
 					break;
-				case d: return c = e._init, te(c(e._payload), r, i, a, o);
+				case d: return c = e._init, ee(c(e._payload), r, i, a, o);
 			}
 		}
-		if (c) return o = o(e), c = a === "" ? "." + j(e, 0) : a, C(o) ? (i = "", c != null && (i = c.replace(A, "$&/") + "/"), te(o, r, i, "", function(e) {
+		if (c) return o = o(e), c = a === "" ? "." + M(e, 0) : a, C(o) ? (i = "", c != null && (i = c.replace(j, "$&/") + "/"), ee(o, r, i, "", function(e) {
 			return e;
-		})) : o != null && (k(o) && (o = O(o, i + (o.key == null || e && e.key === o.key ? "" : ("" + o.key).replace(A, "$&/") + "/") + c)), r.push(o)), 1;
+		})) : o != null && (k(o) && (o = O(o, i + (o.key == null || e && e.key === o.key ? "" : ("" + o.key).replace(j, "$&/") + "/") + c)), r.push(o)), 1;
 		c = 0;
 		var l = a === "" ? "." : a + ":";
-		if (C(e)) for (var u = 0; u < e.length; u++) a = e[u], s = l + j(a, u), c += te(a, r, i, s, o);
-		else if (u = h(e), typeof u == "function") for (e = u.call(e), u = 0; !(a = e.next()).done;) a = a.value, s = l + j(a, u++), c += te(a, r, i, s, o);
+		if (C(e)) for (var u = 0; u < e.length; u++) a = e[u], s = l + M(a, u), c += ee(a, r, i, s, o);
+		else if (u = h(e), typeof u == "function") for (e = u.call(e), u = 0; !(a = e.next()).done;) a = a.value, s = l + M(a, u++), c += ee(a, r, i, s, o);
 		else if (s === "object") {
-			if (typeof e.then == "function") return te(M(e), r, i, a, o);
+			if (typeof e.then == "function") return ee(N(e), r, i, a, o);
 			throw r = String(e), Error("Objects are not valid as a React child (found: " + (r === "[object Object]" ? "object with keys {" + Object.keys(e).join(", ") + "}" : r) + "). If you meant to render a collection of children, use an array instead.");
 		}
 		return c;
 	}
-	function N(e, t, n) {
+	function te(e, t, n) {
 		if (e == null) return e;
 		var r = [], i = 0;
-		return te(e, r, "", "", function(e) {
+		return ee(e, r, "", "", function(e) {
 			return t.call(n, e, i++);
 		}), r;
 	}
-	function ne(e) {
+	function P(e) {
 		if (e._status === -1) {
 			var t = e._result, n = t();
 			n.then(function(t) {
@@ -411,7 +411,7 @@ var d = /* @__PURE__ */ o(((e) => {
 		if (e._status === 1) return e._result.default;
 		throw e._result;
 	}
-	var P = typeof reportError == "function" ? reportError : function(e) {
+	var F = typeof reportError == "function" ? reportError : function(e) {
 		if (typeof window == "object" && typeof window.ErrorEvent == "function") {
 			var t = new window.ErrorEvent("error", {
 				bubbles: !0,
@@ -426,40 +426,40 @@ var d = /* @__PURE__ */ o(((e) => {
 		}
 		console.error(e);
 	};
-	function F(e) {
+	function I(e) {
 		var t = T.T, n = {};
 		n.types = t === null ? null : t.types, T.T = n;
 		try {
 			var r = e(), i = T.S;
-			i !== null && i(n, r), typeof r == "object" && r && typeof r.then == "function" && r.then(w, P);
+			i !== null && i(n, r), typeof r == "object" && r && typeof r.then == "function" && r.then(w, F);
 		} catch (e) {
-			P(e);
+			F(e);
 		} finally {
 			t !== null && n.types !== null && (t.types = n.types), T.T = t;
 		}
 	}
-	function I(e) {
+	function L(e) {
 		var t = T.T;
 		if (t !== null) {
 			var n = t.types;
 			n === null ? t.types = [e] : n.indexOf(e) === -1 && n.push(e);
-		} else F(I.bind(null, e));
+		} else I(L.bind(null, e));
 	}
-	var re = {
-		map: N,
+	var ne = {
+		map: te,
 		forEach: function(e, t, n) {
-			N(e, function() {
+			te(e, function() {
 				t.apply(this, arguments);
 			}, n);
 		},
 		count: function(e) {
 			var t = 0;
-			return N(e, function() {
+			return te(e, function() {
 				t++;
 			}), t;
 		},
 		toArray: function(e) {
-			return N(e, function(e) {
+			return te(e, function(e) {
 				return e;
 			}) || [];
 		},
@@ -468,12 +468,12 @@ var d = /* @__PURE__ */ o(((e) => {
 			return e;
 		}
 	};
-	e.Activity = f, e.Children = re, e.Component = y, e.Fragment = r, e.Profiler = a, e.PureComponent = x, e.StrictMode = i, e.Suspense = l, e.ViewTransition = p, e.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE = T, e.__COMPILER_RUNTIME = {
+	e.Activity = f, e.Children = ne, e.Component = y, e.Fragment = r, e.Profiler = a, e.PureComponent = x, e.StrictMode = i, e.Suspense = l, e.ViewTransition = p, e.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE = T, e.__COMPILER_RUNTIME = {
 		__proto__: null,
 		c: function(e) {
 			return T.H.useMemoCache(e);
 		}
-	}, e.addTransitionType = I, e.cache = function(e) {
+	}, e.addTransitionType = L, e.cache = function(e) {
 		return function() {
 			return e.apply(null, arguments);
 		};
@@ -527,7 +527,7 @@ var d = /* @__PURE__ */ o(((e) => {
 				_status: -1,
 				_result: e
 			},
-			_init: ne
+			_init: P
 		};
 	}, e.memo = function(e, t) {
 		return {
@@ -535,7 +535,7 @@ var d = /* @__PURE__ */ o(((e) => {
 			type: e,
 			compare: t === void 0 ? null : t
 		};
-	}, e.startTransition = F, e.unstable_useCacheRefresh = function() {
+	}, e.startTransition = I, e.unstable_useCacheRefresh = function() {
 		return T.H.useCacheRefresh();
 	}, e.use = function(e) {
 		return T.H.use(e);
@@ -884,7 +884,7 @@ var d = /* @__PURE__ */ o(((e) => {
 		}
 		return null;
 	}
-	var D = Object.assign, O = Symbol.for("react.element"), k = Symbol.for("react.transitional.element"), ee = Symbol.for("react.portal"), A = Symbol.for("react.fragment"), j = Symbol.for("react.strict_mode"), M = Symbol.for("react.profiler"), te = Symbol.for("react.consumer"), N = Symbol.for("react.context"), ne = Symbol.for("react.forward_ref"), P = Symbol.for("react.suspense"), F = Symbol.for("react.suspense_list"), I = Symbol.for("react.memo"), re = Symbol.for("react.lazy"), L = Symbol.for("react.activity"), ie = Symbol.for("react.legacy_hidden"), R = Symbol.for("react.memo_cache_sentinel"), ae = Symbol.for("react.view_transition"), oe = Symbol.for("react.recoverable"), se = Symbol.iterator;
+	var D = Object.assign, O = Symbol.for("react.element"), k = Symbol.for("react.transitional.element"), A = Symbol.for("react.portal"), j = Symbol.for("react.fragment"), M = Symbol.for("react.strict_mode"), N = Symbol.for("react.profiler"), ee = Symbol.for("react.consumer"), te = Symbol.for("react.context"), P = Symbol.for("react.forward_ref"), F = Symbol.for("react.suspense"), I = Symbol.for("react.suspense_list"), L = Symbol.for("react.memo"), ne = Symbol.for("react.lazy"), R = Symbol.for("react.activity"), re = Symbol.for("react.legacy_hidden"), ie = Symbol.for("react.memo_cache_sentinel"), ae = Symbol.for("react.view_transition"), oe = Symbol.for("react.recoverable"), se = Symbol.iterator;
 	function ce(e) {
 		return typeof e != "object" || !e ? null : (e = se && e[se] || e["@@iterator"], typeof e == "function" ? e : null);
 	}
@@ -894,23 +894,23 @@ var d = /* @__PURE__ */ o(((e) => {
 		if (typeof e == "function") return e.$$typeof === le ? null : e.displayName || e.name || null;
 		if (typeof e == "string") return e;
 		switch (e) {
-			case A: return "Fragment";
-			case M: return "Profiler";
-			case j: return "StrictMode";
-			case P: return "Suspense";
-			case F: return "SuspenseList";
-			case L: return "Activity";
+			case j: return "Fragment";
+			case N: return "Profiler";
+			case M: return "StrictMode";
+			case F: return "Suspense";
+			case I: return "SuspenseList";
+			case R: return "Activity";
 			case ae: return "ViewTransition";
 		}
 		if (typeof e == "object") switch (e.$$typeof) {
-			case ee: return "Portal";
-			case N: return e.displayName || "Context";
-			case te: return (e._context.displayName || "Context") + ".Consumer";
-			case ne:
+			case A: return "Portal";
+			case te: return e.displayName || "Context";
+			case ee: return (e._context.displayName || "Context") + ".Consumer";
+			case P:
 				var t = e.render;
 				return e = e.displayName, e ||= (e = t.displayName || t.name || "", e === "" ? "ForwardRef" : "ForwardRef(" + e + ")"), e;
-			case I: return t = e.displayName || null, t === null ? ue(e.type) || "Memo" : t;
-			case re:
+			case L: return t = e.displayName || null, t === null ? ue(e.type) || "Memo" : t;
+			case ne:
 				t = e._payload, e = e._init;
 				try {
 					return ue(e(t));
@@ -2235,15 +2235,15 @@ var d = /* @__PURE__ */ o(((e) => {
 		if (r = e, typeof r == "function") Ei(r) && (s = 1);
 		else if (typeof r == "string") s = Jm(e, n, _e.current) ? 26 : e === "html" || e === "head" || e === "body" ? 27 : 5;
 		else a: switch (r) {
-			case L: return e = Ti(31, n, t, a), e.elementType = L, e.lanes = o, e;
-			case A: return Ai(n.children, a, o, t);
-			case j:
+			case R: return e = Ti(31, n, t, a), e.elementType = R, e.lanes = o, e;
+			case j: return Ai(n.children, a, o, t);
+			case M:
 				s = 8, a |= 24;
 				break;
-			case M: return e = Ti(12, n, t, a | 2), e.elementType = M, e.lanes = o, e;
-			case P: return e = Ti(13, n, t, a), e.elementType = P, e.lanes = o, e;
-			case F: return e = Ti(19, n, t, a), e.elementType = F, e.lanes = o, e;
-			case ie:
+			case N: return e = Ti(12, n, t, a | 2), e.elementType = N, e.lanes = o, e;
+			case F: return e = Ti(13, n, t, a), e.elementType = F, e.lanes = o, e;
+			case I: return e = Ti(19, n, t, a), e.elementType = I, e.lanes = o, e;
+			case re:
 			case ae: return e = a | 32, e = Ti(30, n, t, e), e.elementType = ae, e.lanes = o, e.stateNode = {
 				autoName: null,
 				paired: null,
@@ -2252,19 +2252,19 @@ var d = /* @__PURE__ */ o(((e) => {
 			}, e;
 			default:
 				if (typeof r == "object" && r) switch (r.$$typeof) {
-					case N:
+					case te:
 						s = 10;
 						break a;
-					case te:
+					case ee:
 						s = 9;
 						break a;
-					case ne:
+					case P:
 						s = 11;
 						break a;
-					case I:
+					case L:
 						s = 14;
 						break a;
-					case re:
+					case ne:
 						s = 16, r = null;
 						break a;
 				}
@@ -2523,7 +2523,7 @@ var d = /* @__PURE__ */ o(((e) => {
 			});
 		};
 	}, Ca = t.unstable_scheduleCallback, wa = t.unstable_NormalPriority, Ta = {
-		$$typeof: N,
+		$$typeof: te,
 		Consumer: null,
 		Provider: null,
 		_currentValue: null,
@@ -2713,7 +2713,7 @@ var d = /* @__PURE__ */ o(((e) => {
 		}
 		function l(e, t, n, r) {
 			var i = n.type;
-			return i === A ? (e = d(e, t, n.props.children, r, n.key), no(e, n), e) : t !== null && (t.elementType === i || typeof i == "object" && i && i.$$typeof === re && Ya(i) === t.type) ? (t = a(t, n.props), no(t, n), t.return = e, t) : (t = ki(n.type, n.key, n.props, null, e.mode, r), no(t, n), t.return = e, t);
+			return i === j ? (e = d(e, t, n.props.children, r, n.key), no(e, n), e) : t !== null && (t.elementType === i || typeof i == "object" && i && i.$$typeof === ne && Ya(i) === t.type) ? (t = a(t, n.props), no(t, n), t.return = e, t) : (t = ki(n.type, n.key, n.props, null, e.mode, r), no(t, n), t.return = e, t);
 		}
 		function u(e, t, n, r) {
 			return t === null || t.tag !== 4 || t.stateNode.containerInfo !== n.containerInfo || t.stateNode.implementation !== n.implementation ? (t = Ni(n, e.mode, r), t.return = e, t) : (t = a(t, n.children || []), t.return = e, t);
@@ -2726,12 +2726,12 @@ var d = /* @__PURE__ */ o(((e) => {
 			if (typeof t == "object" && t) {
 				switch (t.$$typeof) {
 					case k: return n = ki(t.type, t.key, t.props, null, e.mode, n), no(n, t), n.return = e, n;
-					case ee: return t = Ni(t, e.mode, n), t.return = e, t;
-					case re: return t = Ya(t), f(e, t, n);
+					case A: return t = Ni(t, e.mode, n), t.return = e, t;
+					case ne: return t = Ya(t), f(e, t, n);
 				}
 				if (z(t) || ce(t)) return t = Ai(t, e.mode, n, null), t.return = e, t;
 				if (typeof t.then == "function") return f(e, to(t), n);
-				if (t.$$typeof === N) return f(e, ba(e, t), n);
+				if (t.$$typeof === te) return f(e, ba(e, t), n);
 				ro(e, t);
 			}
 			return null;
@@ -2742,12 +2742,12 @@ var d = /* @__PURE__ */ o(((e) => {
 			if (typeof n == "object" && n) {
 				switch (n.$$typeof) {
 					case k: return n.key === i ? l(e, t, n, r) : null;
-					case ee: return n.key === i ? u(e, t, n, r) : null;
-					case re: return n = Ya(n), p(e, t, n, r);
+					case A: return n.key === i ? u(e, t, n, r) : null;
+					case ne: return n = Ya(n), p(e, t, n, r);
 				}
 				if (z(n) || ce(n)) return i === null ? d(e, t, n, r, null) : null;
 				if (typeof n.then == "function") return p(e, t, to(n), r);
-				if (n.$$typeof === N) return p(e, t, ba(e, n), r);
+				if (n.$$typeof === te) return p(e, t, ba(e, n), r);
 				ro(e, n);
 			}
 			return null;
@@ -2757,12 +2757,12 @@ var d = /* @__PURE__ */ o(((e) => {
 			if (typeof r == "object" && r) {
 				switch (r.$$typeof) {
 					case k: return e = e.get(r.key === null ? n : r.key) || null, l(t, e, r, i);
-					case ee: return e = e.get(r.key === null ? n : r.key) || null, u(t, e, r, i);
-					case re: return r = Ya(r), m(e, t, n, r, i);
+					case A: return e = e.get(r.key === null ? n : r.key) || null, u(t, e, r, i);
+					case ne: return r = Ya(r), m(e, t, n, r, i);
 				}
 				if (z(r) || ce(r)) return e = e.get(n) || null, d(t, e, r, i, null);
 				if (typeof r.then == "function") return m(e, t, n, to(r), i);
-				if (r.$$typeof === N) return m(e, t, n, ba(t, r), i);
+				if (r.$$typeof === te) return m(e, t, n, ba(t, r), i);
 				ro(t, r);
 			}
 			return null;
@@ -2809,18 +2809,18 @@ var d = /* @__PURE__ */ o(((e) => {
 			}), Qi && Gi(a, g), u;
 		}
 		function _(e, r, o, c) {
-			if (typeof o == "object" && o && o.type === A && o.key === null && o.props.ref === void 0 && (o = o.props.children), typeof o == "object" && o) {
+			if (typeof o == "object" && o && o.type === j && o.key === null && o.props.ref === void 0 && (o = o.props.children), typeof o == "object" && o) {
 				switch (o.$$typeof) {
 					case k:
 						a: {
 							for (var l = o.key; r !== null;) {
 								if (r.key === l) {
-									if (l = o.type, l === A) {
+									if (l = o.type, l === j) {
 										if (r.tag === 7) {
 											n(e, r.sibling), c = a(r, o.props.children), no(c, o), c.return = e, e = c;
 											break a;
 										}
-									} else if (r.elementType === l || typeof l == "object" && l && l.$$typeof === re && Ya(l) === r.type) {
+									} else if (r.elementType === l || typeof l == "object" && l && l.$$typeof === ne && Ya(l) === r.type) {
 										n(e, r.sibling), c = a(r, o.props), no(c, o), c.return = e, e = c;
 										break a;
 									}
@@ -2829,10 +2829,10 @@ var d = /* @__PURE__ */ o(((e) => {
 								}
 								t(e, r), r = r.sibling;
 							}
-							o.type === A ? (c = Ai(o.props.children, e.mode, c, o.key), no(c, o), c.return = e, e = c) : (c = ki(o.type, o.key, o.props, null, e.mode, c), no(c, o), c.return = e, e = c);
+							o.type === j ? (c = Ai(o.props.children, e.mode, c, o.key), no(c, o), c.return = e, e = c) : (c = ki(o.type, o.key, o.props, null, e.mode, c), no(c, o), c.return = e, e = c);
 						}
 						return s(e);
-					case ee:
+					case A:
 						a: {
 							for (l = o.key; r !== null;) {
 								if (r.key === l) {
@@ -2848,7 +2848,7 @@ var d = /* @__PURE__ */ o(((e) => {
 							c = Ni(o, e.mode, c), c.return = e, e = c;
 						}
 						return s(e);
-					case re: return o = Ya(o), _(e, r, o, c);
+					case ne: return o = Ya(o), _(e, r, o, c);
 				}
 				if (z(o)) return h(e, r, o, c);
 				if (ce(o)) {
@@ -2856,7 +2856,7 @@ var d = /* @__PURE__ */ o(((e) => {
 					return o = l.call(o), g(e, r, o, c);
 				}
 				if (typeof o.then == "function") return _(e, r, to(o), c);
-				if (o.$$typeof === N) return _(e, r, ba(e, o), c);
+				if (o.$$typeof === te) return _(e, r, ba(e, o), c);
 				ro(e, o);
 			}
 			return typeof o == "string" && o !== "" || typeof o == "number" || typeof o == "bigint" ? (o = "" + o, r !== null && r.tag === 6 ? (n(e, r.sibling), c = a(r, o), c.return = e, e = c) : (n(e, r), c = ji(o, e.mode, c), c.return = e, e = c), s(e)) : n(e, r);
@@ -3173,7 +3173,7 @@ var d = /* @__PURE__ */ o(((e) => {
 		if (typeof e == "object" && e) {
 			if (typeof e.then == "function") return as(e);
 			if (e.$$typeof === oe) return;
-			if (e.$$typeof === N) return ya(e);
+			if (e.$$typeof === te) return ya(e);
 		}
 		throw Error(i(438, String(e)));
 	}
@@ -3191,7 +3191,7 @@ var d = /* @__PURE__ */ o(((e) => {
 		if (t ??= {
 			data: [],
 			index: 0
-		}, n === null && (n = is(), Lo.updateQueue = n), n.memoCache = t, n = t.data[t.index], n === void 0) for (n = t.data[t.index] = Array(e), r = 0; r < e; r++) n[r] = R;
+		}, n === null && (n = is(), Lo.updateQueue = n), n.memoCache = t, n = t.data[t.index], n === void 0) for (n = t.data[t.index] = Array(e), r = 0; r < e; r++) n[r] = ie;
 		return t.index++, n;
 	}
 	function cs(e, t) {
@@ -4462,15 +4462,15 @@ var d = /* @__PURE__ */ o(((e) => {
 					else {
 						if (e != null) {
 							var a = e.$$typeof;
-							if (a === ne) {
+							if (a === P) {
 								t.tag = 11, t = jc(null, t, e, r, n);
 								break a;
 							}
-							if (a === I) {
+							if (a === L) {
 								t.tag = 14, t = Mc(null, t, e, r, n);
 								break a;
 							}
-							if (a === N) {
+							if (a === te) {
 								t.tag = 10, t.type = e, t = il(null, t, n);
 								break a;
 							}
@@ -8671,7 +8671,7 @@ var d = /* @__PURE__ */ o(((e) => {
 		}
 	}
 	var sh = {
-		$$typeof: N,
+		$$typeof: te,
 		Provider: null,
 		Consumer: null,
 		_currentValue: de,
@@ -9122,8 +9122,8 @@ function w(e) {
 }
 function T(e = {}) {
 	function t(e, t) {
-		let { pathname: n = "/", search: r = "", hash: i = "" } = j(e.location.hash.substring(1));
-		return !n.startsWith("/") && !n.startsWith(".") && (n = "/" + n), ee("", {
+		let { pathname: n = "/", search: r = "", hash: i = "" } = M(e.location.hash.substring(1));
+		return !n.startsWith("/") && !n.startsWith(".") && (n = "/" + n), A("", {
 			pathname: n,
 			search: r,
 			hash: i
@@ -9135,12 +9135,12 @@ function T(e = {}) {
 			let t = e.location.href, n = t.indexOf("#");
 			r = n === -1 ? t : t.slice(0, n);
 		}
-		return r + "#" + (typeof t == "string" ? t : A(t));
+		return r + "#" + (typeof t == "string" ? t : j(t));
 	}
 	function r(e, t) {
 		D(e.pathname.charAt(0) === "/", `relative pathnames are not supported in hash history.push(${JSON.stringify(t)})`);
 	}
-	return M(t, n, r, e);
+	return N(t, n, r, e);
 }
 function E(e, t) {
 	if (e === !1 || e == null) throw Error(t);
@@ -9168,21 +9168,21 @@ function k(e, t) {
 		} : void 0
 	};
 }
-function ee(e, t, n = null, r, i) {
+function A(e, t, n = null, r, i) {
 	return {
 		pathname: typeof e == "string" ? e : e.pathname,
 		search: "",
 		hash: "",
-		...typeof t == "string" ? j(t) : t,
+		...typeof t == "string" ? M(t) : t,
 		state: n,
 		key: t && t.key || r || O(),
 		mask: i
 	};
 }
-function A({ pathname: e = "/", search: t = "", hash: n = "" }) {
+function j({ pathname: e = "/", search: t = "", hash: n = "" }) {
 	return t && t !== "?" && (e += t.charAt(0) === "?" ? t : "?" + t), n && n !== "#" && (e += n.charAt(0) === "#" ? n : "#" + n), e;
 }
-function j(e) {
+function M(e) {
 	let t = {};
 	if (e) {
 		let n = e.indexOf("#");
@@ -9192,7 +9192,7 @@ function j(e) {
 	}
 	return t;
 }
-function M(e, t, n, r = {}) {
+function N(e, t, n, r = {}) {
 	let { window: i = document.defaultView, v5Compat: a = !1 } = r, o = i.history, s = "POP", c = null, l = u();
 	l ?? (l = 0, o.replaceState({
 		...o.state,
@@ -9212,7 +9212,7 @@ function M(e, t, n, r = {}) {
 	}
 	function f(e, t) {
 		s = "PUSH";
-		let r = w(e) ? e : ee(h.location, e, t);
+		let r = w(e) ? e : A(h.location, e, t);
 		n && n(r, e), l = u() + 1;
 		let d = k(r, l), f = h.createHref(r.mask || r);
 		try {
@@ -9229,7 +9229,7 @@ function M(e, t, n, r = {}) {
 	}
 	function p(e, t) {
 		s = "REPLACE";
-		let r = w(e) ? e : ee(h.location, e, t);
+		let r = w(e) ? e : A(h.location, e, t);
 		n && n(r, e), l = u();
 		let i = k(r, l), d = h.createHref(r.mask || r);
 		o.replaceState(i, "", d), a && c && c({
@@ -9239,7 +9239,7 @@ function M(e, t, n, r = {}) {
 		});
 	}
 	function m(e) {
-		return te(i, e);
+		return ee(i, e);
 	}
 	let h = {
 		get action() {
@@ -9274,27 +9274,27 @@ function M(e, t, n, r = {}) {
 	};
 	return h;
 }
-function te(e, t, n = !1) {
+function ee(e, t, n = !1) {
 	let r = "http://localhost";
 	e && (r = e.location.origin === "null" ? e.location.href : e.location.origin), E(r, "No window.location.(origin|href) available to create URL");
-	let i = typeof t == "string" ? t : A(t);
+	let i = typeof t == "string" ? t : j(t);
 	return i = i.replace(/ $/, "%20"), !n && x.test(i) && (i = r + i), new URL(i, r);
 }
-function N(e, t, n = "/") {
-	return ne(e, t, n, !1);
+function te(e, t, n = "/") {
+	return P(e, t, n, !1);
 }
-function ne(e, t, n, r, i) {
-	let a = pe((typeof t == "string" ? j(t) : t).pathname || "/", n);
+function P(e, t, n, r, i) {
+	let a = pe((typeof t == "string" ? M(t) : t).pathname || "/", n);
 	if (a == null) return null;
-	let o = i ?? P(e), s = null, c = fe(a);
+	let o = i ?? F(e), s = null, c = fe(a);
 	for (let e = 0; s == null && e < o.length; ++e) s = z(o[e], c, r);
 	return s;
 }
-function P(e) {
-	let t = F(e);
-	return re(t), t;
+function F(e) {
+	let t = I(e);
+	return ne(t), t;
 }
-function F(e, t = [], n = [], r = "", i = !1) {
+function I(e, t = [], n = [], r = "", i = !1) {
 	let a = (e, a, o = i, s) => {
 		let c = {
 			relativePath: s === void 0 ? e.path || "" : s,
@@ -9307,7 +9307,7 @@ function F(e, t = [], n = [], r = "", i = !1) {
 			E(c.relativePath.startsWith(r), `Absolute route path "${c.relativePath}" nested under path "${r}" is not valid. An absolute child route path must start with the combined path of all its parent routes.`), c.relativePath = c.relativePath.slice(r.length);
 		}
 		let l = xe([r, c.relativePath]), u = n.concat(c);
-		e.children && e.children.length > 0 && (E(e.index !== !0, `Index routes must not have child routes. Please remove all child routes from route path "${l}".`), F(e.children, t, u, l, o)), (e.path != null || e.index) && t.push({
+		e.children && e.children.length > 0 && (E(e.index !== !0, `Index routes must not have child routes. Please remove all child routes from route path "${l}".`), I(e.children, t, u, l, o)), (e.path != null || e.index) && t.push({
 			path: l,
 			score: le(l, e.index),
 			routesMeta: u.map((e, t) => {
@@ -9322,24 +9322,24 @@ function F(e, t = [], n = [], r = "", i = !1) {
 	};
 	return e.forEach((e, t) => {
 		if (e.path === "" || !e.path?.includes("?")) a(e, t);
-		else for (let n of I(e.path)) a(e, t, !0, n);
+		else for (let n of L(e.path)) a(e, t, !0, n);
 	}), t;
 }
-function I(e) {
+function L(e) {
 	let t = e.split("/");
 	if (t.length === 0) return [];
 	let [n, ...r] = t, i = n.endsWith("?"), a = n.replace(/\?$/, "");
 	if (r.length === 0) return i ? [a, ""] : [a];
-	let o = I(r.join("/")), s = [];
+	let o = L(r.join("/")), s = [];
 	return s.push(...o.map((e) => e === "" ? a : [a, e].join("/"))), i && s.push(...o), s.map((t) => e.startsWith("/") && t === "" ? "/" : t);
 }
-function re(e) {
+function ne(e) {
 	e.sort((e, t) => e.score === t.score ? ue(e.routesMeta.map((e) => e.childrenIndex), t.routesMeta.map((e) => e.childrenIndex)) : t.score - e.score);
 }
-var L = /^:[\w-]+$/, ie = 3, R = 2, ae = 1, oe = 10, se = -2, ce = (e) => e === "*";
+var R = /^:[\w-]+$/, re = 3, ie = 2, ae = 1, oe = 10, se = -2, ce = (e) => e === "*";
 function le(e, t) {
 	let n = e.split("/"), r = n.length;
-	return n.some(ce) && (r += se), t && (r += R), n.filter((e) => !ce(e)).reduce((e, t) => e + (L.test(t) ? ie : t === "" ? ae : oe), r);
+	return n.some(ce) && (r += se), t && (r += ie), n.filter((e) => !ce(e)).reduce((e, t) => e + (R.test(t) ? re : t === "" ? ae : oe), r);
 }
 function ue(e, t) {
 	return e.length === t.length && e.slice(0, -1).every((e, n) => e === t[n]) ? e[e.length - 1] - t[t.length - 1] : 0;
@@ -9421,7 +9421,7 @@ function pe(e, t) {
 	return r && r !== "/" ? null : e.slice(n) || "/";
 }
 function me(e, t = "/") {
-	let { pathname: n, search: r = "", hash: i = "" } = typeof e == "string" ? j(e) : e, a;
+	let { pathname: n, search: r = "", hash: i = "" } = typeof e == "string" ? M(e) : e, a;
 	return n ? (n = be(n), a = n.startsWith("/") || n.startsWith("\\") ? he(n.substring(1), "/") : he(n, t)) : a = t, {
 		pathname: a,
 		search: we(r),
@@ -9446,7 +9446,7 @@ function ve(e) {
 }
 function ye(e, t, n, r = !1) {
 	let i;
-	typeof e == "string" ? i = j(e) : (i = { ...e }, E(!i.pathname || !i.pathname.includes("?"), ge("?", "pathname", "search", i)), E(!i.pathname || !i.pathname.includes("#"), ge("#", "pathname", "hash", i)), E(!i.search || !i.search.includes("#"), ge("#", "search", "hash", i)));
+	typeof e == "string" ? i = M(e) : (i = { ...e }, E(!i.pathname || !i.pathname.includes("?"), ge("?", "pathname", "search", i)), E(!i.pathname || !i.pathname.includes("#"), ge("#", "pathname", "hash", i)), E(!i.search || !i.search.includes("#"), ge("#", "search", "hash", i)));
 	let a = e === "" || i.pathname === "", o = a ? "/" : i.pathname, s;
 	if (o == null) s = n;
 	else {
@@ -9629,7 +9629,7 @@ function ct() {
 			return;
 		}
 		let c = ye(r, JSON.parse(a), i, s.relative === "path");
-		e == null && t !== "/" && (c.pathname = c.pathname === "/" ? t : xe([t, c.pathname])), Fe(typeof r == "string" ? r : A(r), n.createHref(c), Me(n), "reject"), (s.replace ? n.replace : n.push)(c, s.state, s);
+		e == null && t !== "/" && (c.pathname = c.pathname === "/" ? t : xe([t, c.pathname])), Fe(typeof r == "string" ? r : j(r), n.createHref(c), Me(n), "reject"), (s.replace ? n.replace : n.push)(c, s.state, s);
 	}, [
 		t,
 		n,
@@ -9666,7 +9666,7 @@ Please change the parent <Route path="${e}"> to <Route path="${e === "/" ? "*" :
 	}
 	let u = it(), d;
 	if (t) {
-		let e = typeof t == "string" ? j(t) : t;
+		let e = typeof t == "string" ? M(t) : t;
 		E(c === "/" || e.pathname?.startsWith(c), `When overriding the location using \`<Routes location>\` or \`useRoutes(routes, location)\`, the location pathname must begin with the portion of the URL pathname that was matched by all parent routes. The current pathname base is "${c}" but pathname "${e.pathname}" was given in the \`location\` prop.`), d = e;
 	} else d = u;
 	let f = d.pathname || "/", p = f;
@@ -9674,7 +9674,7 @@ Please change the parent <Route path="${e}"> to <Route path="${e === "/" ? "*" :
 		let e = c.replace(/^\//, "").split("/");
 		p = "/" + f.replace(/^\//, "").split("/").slice(e.length).join("/");
 	}
-	let m = n && n.state.matches.length ? n.state.matches.map((e) => Object.assign(e, { route: n.manifest[e.route.id] || e.route })) : N(e, { pathname: p });
+	let m = n && n.state.matches.length ? n.state.matches.map((e) => Object.assign(e, { route: n.manifest[e.route.id] || e.route })) : te(e, { pathname: p });
 	D(l || m != null, `No routes matched location "${d.pathname}${d.search}${d.hash}" `), D(m == null || m[m.length - 1].route.element !== void 0 || m[m.length - 1].route.Component !== void 0 || m[m.length - 1].route.lazy !== void 0, `Matched leaf route at location "${d.pathname}${d.search}${d.hash}" does not have an element or Component. This means it will render an <Outlet /> with a null value by default resulting in an "empty" page.`);
 	let h = yt(m && m.map((e) => Object.assign({}, e, {
 		params: Object.assign({}, o, e.params),
@@ -9893,7 +9893,7 @@ function jt({ to: e, replace: t, state: n, relative: r }) {
 	let { static: i, navigator: a } = y.useContext(qe);
 	D(!i, "<Navigate> must not be used on the initial render in a <StaticRouter>. This is a no-op, but you should modify your code so the <Navigate> is only ever rendered in response to some user interaction or state change.");
 	let { matches: o } = y.useContext(Ye), { pathname: s } = it(), c = st(), l = ye(e, ve(o), s, r === "path");
-	Fe(typeof e == "string" ? e : A(e), a.createHref(l), Me(a), "reject");
+	Fe(typeof e == "string" ? e : j(e), a.createHref(l), Me(a), "reject");
 	let u = JSON.stringify(l);
 	return y.useEffect(() => {
 		c(JSON.parse(u), {
@@ -9926,7 +9926,7 @@ function Nt({ basename: e = "/", children: t = null, location: n, navigationType
 		a,
 		o
 	]);
-	typeof n == "string" && (n = j(n));
+	typeof n == "string" && (n = M(n));
 	let { pathname: l = "/", search: u = "", hash: d = "", state: f = null, key: p = "default", mask: m } = n, h = y.useMemo(() => {
 		let e = pe(l, s);
 		return e == null ? null : {
@@ -10225,7 +10225,7 @@ function mn(e, t) {
 	};
 }
 function hn({ page: e, ...t }) {
-	let n = Ue(), { nonce: r } = fn(), { router: i } = ln(), a = y.useMemo(() => N(i.routes, e, i.basename), [
+	let n = Ue(), { nonce: r } = fn(), { router: i } = ln(), a = y.useMemo(() => te(i.routes, e, i.basename), [
 		i.routes,
 		e,
 		i.basename
@@ -10385,16 +10385,16 @@ var H = y.forwardRef(function({ onClick: e, discover: t = "render", prefetch: n 
 	function k(t) {
 		e && e(t), t.defaultPrevented || O(t);
 	}
-	let ee = !(x.isExternal || i), A = /* @__PURE__ */ y.createElement("a", {
+	let A = !(x.isExternal || i), j = /* @__PURE__ */ y.createElement("a", {
 		...p,
 		...D,
-		href: (ee ? w : void 0) || x.absoluteURL || S,
-		onClick: ee ? k : e,
+		href: (A ? w : void 0) || x.absoluteURL || S,
+		onClick: A ? k : e,
 		ref: yn(m, E),
 		target: c,
 		"data-discover": !v && t === "render" ? "true" : void 0
 	});
-	return T && !v ? /* @__PURE__ */ y.createElement(y.Fragment, null, A, /* @__PURE__ */ y.createElement(hn, { page: S })) : A;
+	return T && !v ? /* @__PURE__ */ y.createElement(y.Fragment, null, j, /* @__PURE__ */ y.createElement(hn, { page: S })) : j;
 });
 H.displayName = "Link";
 var Sn = y.forwardRef(function({ "aria-current": e = "page", caseSensitive: t = !1, className: n = "", end: r = !1, style: i, to: a, viewTransition: o, children: s, ...c }, l) {
@@ -10462,7 +10462,7 @@ function En(e, { target: t, replace: n, mask: r, state: i, preventScrollReset: a
 	return y.useCallback((p) => {
 		if (Ut(p, t)) {
 			p.preventDefault();
-			let t = n === void 0 ? A(d) === A(f) : n, m = () => u(e, {
+			let t = n === void 0 ? j(d) === j(f) : n, m = () => u(e, {
 				replace: t,
 				mask: r,
 				state: i,
@@ -10546,7 +10546,7 @@ function jn(e, { relative: t } = {}) {
 			a.search = n ? `?${n}` : "";
 		}
 	}
-	return (!e || e === ".") && i.route.index && (a.search = a.search ? a.search.replace(/^\?/, "?index&") : "?index"), n !== "/" && (a.pathname = a.pathname === "/" ? n : xe([n, a.pathname])), A(a);
+	return (!e || e === ".") && i.route.index && (a.search = a.search ? a.search.replace(/^\?/, "?index&") : "?index"), n !== "/" && (a.pathname = a.pathname === "/" ? n : xe([n, a.pathname])), j(a);
 }
 function Mn(e, { relative: t } = {}) {
 	let n = y.useContext(We);
@@ -10621,6 +10621,7 @@ async function Wn(e, t, n = {}) {
 					cancel: l
 				}, o = {
 					...o,
+					requestId: i.request_id,
 					state: r,
 					hint: a
 				}, Fn = [...Fn.filter((e) => e.id !== o.id), o], zn(), n.waiting?.(!0);
@@ -11048,13 +11049,13 @@ function G() {
 	return e;
 }
 function Sr({ api: e, language: t, openExternal: n, onLocale: r, children: i }) {
-	let [a, o] = (0, y.useState)(t), [s, c] = (0, y.useState)(() => window.workspaceWeb?.preferences?.theme || gr("cranibox.theme", "system")), l = (0, y.useCallback)((e, t) => a.startsWith("zh") ? e : t, [a]), [u, d] = (0, y.useState)(null), [f, p] = (0, y.useState)([]), [m, h] = (0, y.useState)([]), [g, _] = (0, y.useState)([]), [v] = (0, y.useState)([]), [b] = (0, y.useState)([]), [x] = (0, y.useState)([]), [S, C] = (0, y.useState)(!0), [w, T] = (0, y.useState)(!1), [E, D] = (0, y.useState)(""), [O, k] = (0, y.useState)(""), [ee, A] = (0, y.useState)(!1), [j, M] = (0, y.useState)(null), [te, N] = (0, y.useState)(""), ne = (0, y.useRef)(null), P = (0, y.useCallback)(() => {
-		if (ne.current) return ne.current;
+	let [a, o] = (0, y.useState)(t), [s, c] = (0, y.useState)(() => window.workspaceWeb?.preferences?.theme || gr("cranibox.theme", "system")), l = (0, y.useCallback)((e, t) => a.startsWith("zh") ? e : t, [a]), [u, d] = (0, y.useState)(null), [f, p] = (0, y.useState)([]), [m, h] = (0, y.useState)([]), [g, _] = (0, y.useState)([]), [v] = (0, y.useState)([]), [b] = (0, y.useState)([]), [x] = (0, y.useState)([]), [S, C] = (0, y.useState)(!0), [w, T] = (0, y.useState)(!1), [E, D] = (0, y.useState)(""), [O, k] = (0, y.useState)(""), [A, j] = (0, y.useState)(!1), [M, N] = (0, y.useState)(null), [ee, te] = (0, y.useState)(""), P = (0, y.useRef)(null), F = (0, y.useCallback)(() => {
+		if (P.current) return P.current;
 		let t = (async () => {
 			let t = (await Promise.allSettled([
 				e.call("GET", "/access").then((e) => {
-					e && Array.isArray(e.peers) && (M(e), N(""));
-				}).catch((e) => N(e instanceof Error ? e.message : String(e))),
+					e && Array.isArray(e.peers) && (N(e), te(""));
+				}).catch((e) => te(e instanceof Error ? e.message : String(e))),
 				e.call("GET", "/status").then(d),
 				e.call("GET", "/devices").then(p),
 				e.call("GET", "/approvals").then(h),
@@ -11062,19 +11063,19 @@ function Sr({ api: e, language: t, openExternal: n, onLocale: r, children: i }) 
 			])).find((e) => e.status === "rejected");
 			D(t?.status === "rejected" ? String(t.reason instanceof Error ? t.reason.message : t.reason) : ""), C(!1);
 		})().finally(() => {
-			ne.current = null;
+			P.current = null;
 		});
-		return ne.current = t, t;
+		return P.current = t, t;
 	}, [e]);
 	(0, y.useEffect)(() => {
-		P();
+		F();
 		let e = setInterval(() => {
-			document.hidden || P();
+			document.hidden || F();
 		}, 1e4);
 		return () => clearInterval(e);
-	}, [P]), (0, y.useEffect)(() => e.subscribe?.(() => {
-		P();
-	}), [e, P]), (0, y.useEffect)(() => {
+	}, [F]), (0, y.useEffect)(() => e.subscribe?.(() => {
+		F();
+	}), [e, F]), (0, y.useEffect)(() => {
 		Hn.clear();
 		for (let e of f) !e.online && !e.badges.includes("this") && Hn.add(e.node_id);
 	}, [f]), (0, y.useEffect)(() => {
@@ -11085,20 +11086,20 @@ function Sr({ api: e, language: t, openExternal: n, onLocale: r, children: i }) 
 		let t = matchMedia("(prefers-color-scheme: dark)");
 		return t.addEventListener("change", e), () => t.removeEventListener("change", e);
 	}, [s]);
-	let F = (0, y.useCallback)(async (e) => {
+	let I = (0, y.useCallback)(async (e) => {
 		T(!0), D("");
 		try {
-			await e(), await P();
+			await e(), await F();
 		} catch (e) {
 			D(e instanceof Error ? e.message : String(e));
 		} finally {
 			T(!1);
 		}
-	}, [P]), I = (0, y.useCallback)((t) => {
+	}, [F]), L = (0, y.useCallback)((t) => {
 		_r("cranibox.language", t), o(t), vr(e, { language: t === "en" ? "en" : "zh-cn" }).finally(() => r?.(t));
-	}, [e, r]), re = (0, y.useCallback)((t) => {
+	}, [e, r]), ne = (0, y.useCallback)((t) => {
 		c(t), vr(e, { theme: t });
-	}, [e]), L = (0, y.useMemo)(() => {
+	}, [e]), R = (0, y.useMemo)(() => {
 		let t = f.map((e) => ({
 			...e,
 			badges: e.badges.filter((e) => e !== "hub")
@@ -11107,9 +11108,9 @@ function Sr({ api: e, language: t, openExternal: n, onLocale: r, children: i }) 
 			api: e,
 			t: l,
 			locale: a,
-			setLocale: I,
+			setLocale: L,
 			theme: s,
-			setTheme: re,
+			setTheme: ne,
 			status: u,
 			devices: t,
 			approvals: m,
@@ -11117,19 +11118,19 @@ function Sr({ api: e, language: t, openExternal: n, onLocale: r, children: i }) 
 			models: v,
 			accounts: b,
 			presets: x,
-			access: j,
-			accessError: te,
+			access: M,
+			accessError: ee,
 			loading: S,
 			error: E,
 			busy: w,
 			notice: O,
 			setNotice: k,
 			setError: D,
-			refresh: P,
-			run: F,
+			refresh: F,
+			run: I,
 			thisDevice: r,
-			pairing: ee,
-			setPairing: A,
+			pairing: A,
+			setPairing: j,
 			deviceName: (e) => t.find((t) => t.node_id === e)?.name || e,
 			openExternal: async (e) => {
 				if (!/^https?:\/\//i.test(e)) throw Error(l("无效的链接", "Invalid link"));
@@ -11140,9 +11141,9 @@ function Sr({ api: e, language: t, openExternal: n, onLocale: r, children: i }) 
 		e,
 		l,
 		a,
-		I,
+		L,
 		s,
-		re,
+		ne,
 		u,
 		f,
 		m,
@@ -11150,19 +11151,19 @@ function Sr({ api: e, language: t, openExternal: n, onLocale: r, children: i }) 
 		v,
 		b,
 		x,
-		j,
-		te,
+		M,
+		ee,
 		S,
 		E,
 		w,
 		O,
-		P,
 		F,
+		I,
 		n,
-		ee
+		A
 	]);
 	return /* @__PURE__ */ (0, U.jsx)(br.Provider, {
-		value: L,
+		value: R,
 		children: i
 	});
 }
@@ -15915,26 +15916,26 @@ function Bl({ value: e, change: t }) {
 	});
 }
 function Vl({ initialNode: e = "" }) {
-	let { t, api: n, access: r } = G(), { displayName: i } = Lc(), [a, o] = (0, y.useState)(e), [s, c] = (0, y.useState)(""), [l, u] = (0, y.useState)(""), [d, f] = (0, y.useState)(""), [p, m] = (0, y.useState)(""), [h, g] = (0, y.useState)(""), [_, v] = (0, y.useState)(""), [b, x] = (0, y.useState)(null), [S, C] = (0, y.useState)(""), [w, T] = (0, y.useState)(!1), [E, D] = (0, y.useState)(!1), [O, k] = (0, y.useState)(null), ee = (0, y.useRef)(0);
-	async function A(e) {
-		let t = ++ee.current;
+	let { t, api: n, access: r } = G(), { displayName: i } = Lc(), [a, o] = (0, y.useState)(e), [s, c] = (0, y.useState)(""), [l, u] = (0, y.useState)(""), [d, f] = (0, y.useState)(""), [p, m] = (0, y.useState)(""), [h, g] = (0, y.useState)(""), [_, v] = (0, y.useState)(""), [b, x] = (0, y.useState)(null), [S, C] = (0, y.useState)(""), [w, T] = (0, y.useState)(!1), [E, D] = (0, y.useState)(!1), [O, k] = (0, y.useState)(null), A = (0, y.useRef)(0);
+	async function j(e) {
+		let t = ++A.current;
 		T(!0), C("");
 		let r = new URLSearchParams({ limit: "50" });
 		a && r.set("node", a), s && r.set("capability", s), l && r.set("event", l), d && r.set("risk", d), p && r.set("result", p), _ && r.set("q", _), e !== void 0 && r.set("before", String(e));
 		try {
 			let i = await n.call("GET", "/access/audit?" + r);
-			t === ee.current && (x((t) => ({
+			t === A.current && (x((t) => ({
 				...i,
 				entries: e === void 0 ? i.entries : [...t?.entries || [], ...i.entries]
 			})), D(i.next_before === void 0 ? i.entries.length === 50 : i.next_before !== null));
 		} catch (e) {
-			t === ee.current && C(e instanceof Error ? e.message : String(e));
+			t === A.current && C(e instanceof Error ? e.message : String(e));
 		} finally {
-			t === ee.current && T(!1);
+			t === A.current && T(!1);
 		}
 	}
-	(0, y.useEffect)(() => (x(null), A(), () => {
-		++ee.current;
+	(0, y.useEffect)(() => (x(null), j(), () => {
+		++A.current;
 	}), [
 		a,
 		s,
@@ -15944,7 +15945,7 @@ function Vl({ initialNode: e = "" }) {
 		_,
 		n
 	]);
-	let j = b?.entries.filter((e) => (!l || l === "operations" == (e.event === "operation")) && (!d || e.operation?.risk === d)) || [], M = (e) => e.name && e.name !== e.from ? e.name : e.from ? i(e.from) : t("本机", "This device");
+	let M = b?.entries.filter((e) => (!l || l === "operations" == (e.event === "operation")) && (!d || e.operation?.risk === d)) || [], N = (e) => e.name && e.name !== e.from ? e.name : e.from ? i(e.from) : t("本机", "This device");
 	return /* @__PURE__ */ (0, U.jsxs)(dc, {
 		label: t("操作记录", "Operation log"),
 		children: [
@@ -15953,7 +15954,7 @@ function Vl({ initialNode: e = "" }) {
 				children: [/* @__PURE__ */ (0, U.jsx)("h2", { children: t("操作记录", "Operation log") }), /* @__PURE__ */ (0, U.jsx)("button", {
 					className: "cx-btn small",
 					disabled: w,
-					onClick: () => void A(),
+					onClick: () => void j(),
 					children: t("刷新", "Refresh")
 				})]
 			}),
@@ -16100,26 +16101,26 @@ function Vl({ initialNode: e = "" }) {
 				}),
 				/* @__PURE__ */ (0, U.jsx)("ul", {
 					className: "cx-access-log",
-					children: j.map((e) => /* @__PURE__ */ (0, U.jsx)(Gl, {
+					children: M.map((e) => /* @__PURE__ */ (0, U.jsx)(Gl, {
 						entry: e,
-						who: M(e),
+						who: N(e),
 						open: () => k(e)
 					}, e.index))
 				}),
-				!j.length && /* @__PURE__ */ (0, U.jsx)("p", {
+				!M.length && /* @__PURE__ */ (0, U.jsx)("p", {
 					className: "cx-muted",
 					children: t("暂无记录", "No entries")
 				}),
 				E && /* @__PURE__ */ (0, U.jsx)("button", {
 					className: "cx-btn",
 					disabled: w,
-					onClick: () => void A(b.next_before ?? b.entries.at(-1)?.index),
+					onClick: () => void j(b.next_before ?? b.entries.at(-1)?.index),
 					children: t("更早记录", "Older entries")
 				})
 			] }),
 			O && /* @__PURE__ */ (0, U.jsx)(Yl, {
 				entry: O,
-				who: M(O),
+				who: N(O),
 				close: () => k(null)
 			})
 		]
@@ -17513,7 +17514,7 @@ function wu({ platform: e, client: t, language: n, disabled: r, shared: i, onRev
 			]
 		});
 	}
-	async function ee(e) {
+	async function A(e) {
 		if (e.preventDefault(), S.current || r) return;
 		let n = d.trim(), i = ++x.current;
 		if (v(""), m(""), !/^(127\.0\.0\.1|\[::1\]):[0-9]{1,5}$/.test(n) || Number(n.slice(n.lastIndexOf(":") + 1)) < 1 || Number(n.slice(n.lastIndexOf(":") + 1)) > 65535) v(c("填写 127.0.0.1:端口 或 [::1]:端口，端口范围为 1–65535。", "Enter 127.0.0.1:port or [::1]:port, with a port from 1 to 65535.")), T.current?.focus();
@@ -17534,7 +17535,7 @@ function wu({ platform: e, client: t, language: n, disabled: r, shared: i, onRev
 			}
 		}
 	}
-	let A = !!p && i?.address === p && (i.protocol || "vnc") === "vnc";
+	let j = !!p && i?.address === p && (i.protocol || "vnc") === "vnc";
 	return /* @__PURE__ */ (0, U.jsxs)("section", {
 		className: "desktop-platform-guide",
 		"aria-label": c("桌面共享准备向导", "Desktop sharing setup guide"),
@@ -17602,7 +17603,7 @@ function wu({ platform: e, client: t, language: n, disabled: r, shared: i, onRev
 			] }) : l === 2 ? /* @__PURE__ */ (0, U.jsxs)("form", {
 				"aria-label": c("检查本机 VNC 服务", "Check local VNC service"),
 				"aria-busy": h,
-				onSubmit: (e) => void ee(e),
+				onSubmit: (e) => void A(e),
 				children: [
 					/* @__PURE__ */ (0, U.jsx)("label", {
 						htmlFor: E,
@@ -17659,7 +17660,7 @@ function wu({ platform: e, client: t, language: n, disabled: r, shared: i, onRev
 						/* @__PURE__ */ (0, U.jsx)("code", { children: p })
 					]
 				}),
-				/* @__PURE__ */ (0, U.jsx)("p", { children: A ? c("此地址已开启共享。在“设备网络 → 入站授权”为调用方勾选桌面权限，然后从另一台设备连接。", "Sharing is enabled for this address. Grant the caller desktop permission under Device network → Incoming access, then connect from that device.") : c("下一步将填写共享核对表单，确认保存后才会开启共享。随后在“设备网络 → 入站授权”为调用方授予桌面权限。", "Next, review the sharing form. Sharing starts only after you save it. Then grant the caller desktop permission under Device network → Incoming access.") }),
+				/* @__PURE__ */ (0, U.jsx)("p", { children: j ? c("此地址已开启共享。在“设备网络 → 入站授权”为调用方勾选桌面权限，然后从另一台设备连接。", "Sharing is enabled for this address. Grant the caller desktop permission under Device network → Incoming access, then connect from that device.") : c("下一步将填写共享核对表单，确认保存后才会开启共享。随后在“设备网络 → 入站授权”为调用方授予桌面权限。", "Next, review the sharing form. Sharing starts only after you save it. Then grant the caller desktop permission under Device network → Incoming access.") }),
 				/* @__PURE__ */ (0, U.jsx)("p", {
 					className: "direct-note",
 					children: c("握手成功尚不代表认证、画面或输入正常。请在连接查看器时填写 VNC 凭据，并验证屏幕与键鼠。", "A greeting does not verify authentication, display or input. Enter the VNC credentials in the viewer and verify the screen, keyboard and mouse.")
@@ -17673,7 +17674,7 @@ function wu({ platform: e, client: t, language: n, disabled: r, shared: i, onRev
 							size: 16,
 							"aria-hidden": "true"
 						}), c("重新检查", "Check again")]
-					}), A && s ? /* @__PURE__ */ (0, U.jsxs)("button", {
+					}), j && s ? /* @__PURE__ */ (0, U.jsxs)("button", {
 						className: "direct-primary",
 						disabled: r,
 						onClick: s,
@@ -17687,7 +17688,7 @@ function wu({ platform: e, client: t, language: n, disabled: r, shared: i, onRev
 						onClick: () => a({
 							address: p,
 							protocol: "vnc",
-							configured: A
+							configured: j
 						}),
 						children: [c("核对并开启共享", "Review and enable sharing"), /* @__PURE__ */ (0, U.jsx)(ei, {
 							size: 16,
@@ -17708,7 +17709,7 @@ function wu({ platform: e, client: t, language: n, disabled: r, shared: i, onRev
 //#endregion
 //#region src/desktop/DesktopServicePanel.tsx
 function Tu({ client: e, language: t, onChanged: n, shared: r, onReview: i, openGuide: a, onAccess: o }) {
-	let s = (e, n) => t.startsWith("zh") ? e : n, [c, l] = (0, y.useState)(), [u, d] = (0, y.useState)(""), [f, p] = (0, y.useState)(!1), [m, h] = (0, y.useState)(""), [g, _] = (0, y.useState)(""), [v, b] = (0, y.useState)("5900"), [x, S] = (0, y.useState)(""), [C, w] = (0, y.useState)(), T = (0, y.useRef)(!0), E = (0, y.useRef)(!1), D = (0, y.useRef)(0), O = (0, y.useRef)(!1), k = (0, y.useRef)(null), ee = (0, y.useRef)(null), A = (0, y.useRef)(null), j = (0, y.useCallback)(async () => {
+	let s = (e, n) => t.startsWith("zh") ? e : n, [c, l] = (0, y.useState)(), [u, d] = (0, y.useState)(""), [f, p] = (0, y.useState)(!1), [m, h] = (0, y.useState)(""), [g, _] = (0, y.useState)(""), [v, b] = (0, y.useState)("5900"), [x, S] = (0, y.useState)(""), [C, w] = (0, y.useState)(), T = (0, y.useRef)(!0), E = (0, y.useRef)(!1), D = (0, y.useRef)(0), O = (0, y.useRef)(!1), k = (0, y.useRef)(null), A = (0, y.useRef)(null), j = (0, y.useRef)(null), M = (0, y.useCallback)(async () => {
 		if (E.current) return;
 		let t = ++D.current;
 		try {
@@ -17720,23 +17721,23 @@ function Tu({ client: e, language: t, onChanged: n, shared: r, onReview: i, open
 		}
 	}, [e]);
 	(0, y.useEffect)(() => {
-		T.current = !0, j();
+		T.current = !0, M();
 		let e = setInterval(() => {
-			document.hidden || j();
+			document.hidden || M();
 		}, 3e3);
-		return window.addEventListener("focus", j), () => {
-			T.current = !1, ++D.current, clearInterval(e), window.removeEventListener("focus", j);
+		return window.addEventListener("focus", M), () => {
+			T.current = !1, ++D.current, clearInterval(e), window.removeEventListener("focus", M);
 		};
-	}, [j]), (0, y.useEffect)(() => {
+	}, [M]), (0, y.useEffect)(() => {
 		C && k.current?.focus();
 	}, [C]), (0, y.useEffect)(() => {
-		!f && u && !C && ee.current?.focus();
+		!f && u && !C && A.current?.focus();
 	}, [
 		f,
 		u,
 		C
 	]);
-	async function M(t) {
+	async function N(t) {
 		if (!E.current) {
 			E.current = !0, ++D.current, p(!0), d("");
 			try {
@@ -17748,7 +17749,7 @@ function Tu({ client: e, language: t, onChanged: n, shared: r, onReview: i, open
 					w(e);
 				} else t.operation === "credentials" ? S(r.password) : (l(r), w(void 0), S(""), n(), window.dispatchEvent(new Event("cranibox:peers-changed")));
 			} catch (e) {
-				T.current && (d(e instanceof Error ? e.message : String(e)), (t.operation === "install" || t.operation === "plan") && (w(void 0), ee.current?.focus()));
+				T.current && (d(e instanceof Error ? e.message : String(e)), (t.operation === "install" || t.operation === "plan") && (w(void 0), A.current?.focus()));
 			} finally {
 				E.current = !1, T.current && p(!1);
 			}
@@ -17757,18 +17758,18 @@ function Tu({ client: e, language: t, onChanged: n, shared: r, onReview: i, open
 	(0, y.useEffect)(() => {
 		c && !c.running && S("");
 	}, [c?.running]);
-	let te = c?.phase === "installing", N = c?.running, ne = c?.provider === "wayvnc", P = c?.provider === "tightvnc", F = P ? "TightVNC Server" : ne ? "wayvnc" : "x11vnc", I = c?.platform === "windows" || c?.platform === "macos" ? c.platform : void 0;
+	let ee = c?.phase === "installing", te = c?.running, P = c?.provider === "wayvnc", F = c?.provider === "tightvnc", I = F ? "TightVNC Server" : P ? "wayvnc" : "x11vnc", L = c?.platform === "windows" || c?.platform === "macos" ? c.platform : void 0;
 	return /* @__PURE__ */ (0, U.jsxs)("section", {
 		className: "desktop-service",
 		"aria-label": s("本机 VNC 服务", "Local VNC service"),
 		children: [
 			/* @__PURE__ */ (0, U.jsxs)("div", {
 				className: "direct-heading",
-				children: [/* @__PURE__ */ (0, U.jsxs)("div", { children: [/* @__PURE__ */ (0, U.jsx)("h4", { children: I ? s("准备这台设备的桌面共享", "Prepare desktop sharing on this device") : s("由 Cranibox 保持桌面服务运行", "Keep the desktop service running with Cranibox") }), /* @__PURE__ */ (0, U.jsx)("p", { children: I ? s("先准备本机 VNC 服务，再通过节点的授权通道共享。", "Prepare a local VNC server, then share it through this node’s authorized connection.") : s("服务随节点在后台运行，关闭查看器不会停止共享。", "The service runs with this node. Closing a viewer keeps sharing active.") })] }), /* @__PURE__ */ (0, U.jsx)("button", {
+				children: [/* @__PURE__ */ (0, U.jsxs)("div", { children: [/* @__PURE__ */ (0, U.jsx)("h4", { children: L ? s("准备这台设备的桌面共享", "Prepare desktop sharing on this device") : s("由 Cranibox 保持桌面服务运行", "Keep the desktop service running with Cranibox") }), /* @__PURE__ */ (0, U.jsx)("p", { children: L ? s("先准备本机 VNC 服务，再通过节点的授权通道共享。", "Prepare a local VNC server, then share it through this node’s authorized connection.") : s("服务随节点在后台运行，关闭查看器不会停止共享。", "The service runs with this node. Closing a viewer keeps sharing active.") })] }), /* @__PURE__ */ (0, U.jsx)("button", {
 					disabled: f,
 					"aria-label": s("检查 VNC 环境", "Check VNC environment"),
 					onClick: () => {
-						d(""), j();
+						d(""), M();
 					},
 					children: /* @__PURE__ */ (0, U.jsx)(zo, {
 						size: 16,
@@ -17781,8 +17782,8 @@ function Tu({ client: e, language: t, onChanged: n, shared: r, onReview: i, open
 				role: "alert",
 				children: u
 			}),
-			c ? I && (I === "macos" || !c.supported) ? /* @__PURE__ */ (0, U.jsx)(wu, {
-				platform: I,
+			c ? L && (L === "macos" || !c.supported) ? /* @__PURE__ */ (0, U.jsx)(wu, {
+				platform: L,
 				client: e,
 				language: t,
 				disabled: f,
@@ -17790,14 +17791,14 @@ function Tu({ client: e, language: t, onChanged: n, shared: r, onReview: i, open
 				onReview: i,
 				openGuide: a,
 				onAccess: o
-			}, I) : !c.supported || c.wayland && !ne ? /* @__PURE__ */ (0, U.jsxs)("div", {
+			}, L) : !c.supported || c.wayland && !P ? /* @__PURE__ */ (0, U.jsxs)("div", {
 				className: "desktop-platform-guide",
 				children: [/* @__PURE__ */ (0, U.jsx)("p", { children: c.selkies_wayland ? s("此设备的桌面由 Selkies 运行在 Wayland 中，当前节点无法直接托管它的 VNC 共享。可使用“检测已有服务”，或在“配置共享”选择 Selkies 并填写内部 WebSocket 地址，通过节点授权共享画面和输入。", "This device uses a Selkies Wayland desktop, which this node cannot manage as a VNC service. Use Detect existing services, or choose Selkies in Configure sharing and enter its internal WebSocket address to share display and input through node authorization.") : s("当前为 Wayland 会话。wayvnc 仅支持 Sway 等兼容的 wlroots 桌面，GNOME、KDE 和 Weston 请接入兼容 VNC 服务。", "This is a Wayland session. wayvnc requires a compatible wlroots desktop such as Sway. For GNOME, KDE and Weston, connect a compatible VNC server.") }), /* @__PURE__ */ (0, U.jsx)("p", {
 					className: "direct-note",
 					children: s("请将 VNC 服务限制在回环地址。此平台的自动安装与进程托管尚未提供。", "Restrict the VNC server to loopback. Automatic installation and process management are not yet available for this platform.")
 				})]
 			}) : /* @__PURE__ */ (0, U.jsxs)(U.Fragment, { children: [
-				P && /* @__PURE__ */ (0, U.jsx)("p", {
+				F && /* @__PURE__ */ (0, U.jsx)("p", {
 					className: "direct-note",
 					children: s("TightVNC 系统服务可共享登录屏幕和 UAC 提示。停止共享后，服务仍仅在回环地址运行；可在 Windows“应用”设置中卸载。已有 UltraVNC 或其他服务器可通过“检测已有服务”接入。", "The TightVNC system service captures the login screen and UAC prompts. Stopping sharing leaves the service running on loopback only; remove it in Windows Apps settings. Use Detect existing services for an existing UltraVNC or other server.")
 				}),
@@ -17817,8 +17818,8 @@ function Tu({ client: e, language: t, onChanged: n, shared: r, onReview: i, open
 							}) : "1" }), s("安装 VNC", "Install VNC")]
 						}),
 						/* @__PURE__ */ (0, U.jsxs)("li", {
-							className: N ? "complete" : "",
-							children: [/* @__PURE__ */ (0, U.jsx)("span", { children: N ? /* @__PURE__ */ (0, U.jsx)(gi, {
+							className: te ? "complete" : "",
+							children: [/* @__PURE__ */ (0, U.jsx)("span", { children: te ? /* @__PURE__ */ (0, U.jsx)(gi, {
 								size: 14,
 								"aria-hidden": "true"
 							}) : "2" }), s("启动桌面共享", "Start sharing")]
@@ -17835,13 +17836,13 @@ function Tu({ client: e, language: t, onChanged: n, shared: r, onReview: i, open
 					role: "alert",
 					children: c.error
 				}),
-				te ? /* @__PURE__ */ (0, U.jsx)("p", {
+				ee ? /* @__PURE__ */ (0, U.jsx)("p", {
 					role: "status",
-					children: s("正在安装 " + F + "，请在系统认证窗口确认。安装状态会自动更新；退出节点不会终止系统安装，请勿重复操作。", "Installing " + F + ". Approve the system authentication dialog. This status updates automatically. Exiting the node leaves the system installer running; avoid repeating installation.")
-				}) : c.installed ? P && !c.managed_installation ? /* @__PURE__ */ (0, U.jsx)("p", {
+					children: s("正在安装 " + I + "，请在系统认证窗口确认。安装状态会自动更新；退出节点不会终止系统安装，请勿重复操作。", "Installing " + I + ". Approve the system authentication dialog. This status updates automatically. Exiting the node leaves the system installer running; avoid repeating installation.")
+				}) : c.installed ? F && !c.managed_installation ? /* @__PURE__ */ (0, U.jsx)("p", {
 					role: "alert",
 					children: s("已有 TightVNC 的密码和回环设置不由 Cranibox 管理。请通过“检测已有服务”接入，或先在 Windows“应用”中卸载后重新安装。", "This TightVNC installation has password and loopback settings unknown to Cranibox. Use Detect existing services, or uninstall it in Windows Apps before installing through Cranibox.")
-				}) : N ? /* @__PURE__ */ (0, U.jsxs)("div", {
+				}) : te ? /* @__PURE__ */ (0, U.jsxs)("div", {
 					className: "desktop-managed-running",
 					children: [
 						/* @__PURE__ */ (0, U.jsxs)("p", {
@@ -17861,13 +17862,13 @@ function Tu({ client: e, language: t, onChanged: n, shared: r, onReview: i, open
 						}),
 						/* @__PURE__ */ (0, U.jsx)("p", {
 							className: "direct-note",
-							children: P ? s("每 5 秒检查系统服务；恢复响应后自动恢复共享状态。请在设备网络中授予调用方桌面权限。", "Checks the system service every five seconds and recovers when it answers again. Grant callers desktop permission in Device network.") : s("节点重启后自动恢复；异常退出时会重试。请在设备网络中授予调用方桌面权限。", "Resumes when this node restarts and retries after unexpected exits. Grant callers desktop permission in Device network.")
+							children: F ? s("每 5 秒检查系统服务；恢复响应后自动恢复共享状态。请在设备网络中授予调用方桌面权限。", "Checks the system service every five seconds and recovers when it answers again. Grant callers desktop permission in Device network.") : s("节点重启后自动恢复；异常退出时会重试。请在设备网络中授予调用方桌面权限。", "Resumes when this node restarts and retries after unexpected exits. Grant callers desktop permission in Device network.")
 						}),
 						/* @__PURE__ */ (0, U.jsxs)("div", {
 							className: "direct-actions",
 							children: [/* @__PURE__ */ (0, U.jsxs)("button", {
 								disabled: f,
-								onClick: () => x ? S("") : void M({ operation: "credentials" }),
+								onClick: () => x ? S("") : void N({ operation: "credentials" }),
 								children: [x ? /* @__PURE__ */ (0, U.jsx)(Qi, {
 									size: 16,
 									"aria-hidden": "true"
@@ -17877,14 +17878,14 @@ function Tu({ client: e, language: t, onChanged: n, shared: r, onReview: i, open
 								}), x ? s("隐藏 VNC 密码", "Hide VNC password") : s("查看 VNC 密码", "Show VNC password")]
 							}), /* @__PURE__ */ (0, U.jsxs)("button", {
 								disabled: f,
-								onClick: () => void M({ operation: "stop" }),
+								onClick: () => void N({ operation: "stop" }),
 								children: [/* @__PURE__ */ (0, U.jsx)(ys, {
 									size: 16,
 									"aria-hidden": "true"
-								}), P ? s("停止共享", "Stop sharing") : s("停止托管服务", "Stop managed service")]
+								}), F ? s("停止共享", "Stop sharing") : s("停止托管服务", "Stop managed service")]
 							})]
 						}),
-						x && /* @__PURE__ */ (0, U.jsxs)(U.Fragment, { children: [ne && /* @__PURE__ */ (0, U.jsxs)("label", { children: [s("VNC 用户名", "VNC username"), /* @__PURE__ */ (0, U.jsx)("input", {
+						x && /* @__PURE__ */ (0, U.jsxs)(U.Fragment, { children: [P && /* @__PURE__ */ (0, U.jsxs)("label", { children: [s("VNC 用户名", "VNC username"), /* @__PURE__ */ (0, U.jsx)("input", {
 							readOnly: !0,
 							value: c.username || "cranibox",
 							autoComplete: "off",
@@ -17892,7 +17893,7 @@ function Tu({ client: e, language: t, onChanged: n, shared: r, onReview: i, open
 						})] }), /* @__PURE__ */ (0, U.jsxs)("label", { children: [
 							s("VNC 密码", "VNC password"),
 							/* @__PURE__ */ (0, U.jsx)("input", {
-								ref: A,
+								ref: j,
 								"aria-label": s("VNC 密码", "VNC password"),
 								readOnly: !0,
 								value: x,
@@ -17907,11 +17908,11 @@ function Tu({ client: e, language: t, onChanged: n, shared: r, onReview: i, open
 					]
 				}) : /* @__PURE__ */ (0, U.jsxs)("form", {
 					onSubmit: (e) => {
-						e.preventDefault(), M({
+						e.preventDefault(), N({
 							operation: "start",
-							display: P ? "" : m,
-							port: P ? 5900 : Number(v),
-							...P ? { provider: "tightvnc" } : ne ? {
+							display: F ? "" : m,
+							port: F ? 5900 : Number(v),
+							...F ? { provider: "tightvnc" } : P ? {
 								provider: "wayvnc",
 								output: g
 							} : {}
@@ -17920,27 +17921,27 @@ function Tu({ client: e, language: t, onChanged: n, shared: r, onReview: i, open
 					children: [
 						/* @__PURE__ */ (0, U.jsx)("p", {
 							className: "direct-note",
-							children: P ? s("将已安装的 TightVNC 系统服务通过节点授权通道共享。服务固定使用 127.0.0.1:5900，无需选择显示器。", "Share the installed TightVNC system service through node authorization. It uses 127.0.0.1:5900; no display selection is needed.") : ne ? s("共享此用户已登录的 wlroots Wayland 桌面。请在该桌面会话中启动节点；不支持 GNOME、KDE 或 Weston。", "Shares this user’s existing wlroots Wayland desktop. Start the node in that login session. GNOME, KDE and Weston are unsupported.") : s("共享此用户已登录的 X11 桌面，继承 DISPLAY / XAUTHORITY。不会创建新的登录会话。", "Shares this user’s existing X11 login using DISPLAY / XAUTHORITY. It does not create a new login session.")
+							children: F ? s("将已安装的 TightVNC 系统服务通过节点授权通道共享。服务固定使用 127.0.0.1:5900，无需选择显示器。", "Share the installed TightVNC system service through node authorization. It uses 127.0.0.1:5900; no display selection is needed.") : P ? s("共享此用户已登录的 wlroots Wayland 桌面。请在该桌面会话中启动节点；不支持 GNOME、KDE 或 Weston。", "Shares this user’s existing wlroots Wayland desktop. Start the node in that login session. GNOME, KDE and Weston are unsupported.") : s("共享此用户已登录的 X11 桌面，继承 DISPLAY / XAUTHORITY。不会创建新的登录会话。", "Shares this user’s existing X11 login using DISPLAY / XAUTHORITY. It does not create a new login session.")
 						}),
 						/* @__PURE__ */ (0, U.jsxs)("div", {
 							className: "direct-fields",
-							children: [!P && /* @__PURE__ */ (0, U.jsxs)("label", { children: [ne ? s("Wayland 显示器", "Wayland display") : s("X11 显示器", "X11 display"), /* @__PURE__ */ (0, U.jsx)("input", {
+							children: [!F && /* @__PURE__ */ (0, U.jsxs)("label", { children: [P ? s("Wayland 显示器", "Wayland display") : s("X11 显示器", "X11 display"), /* @__PURE__ */ (0, U.jsx)("input", {
 								required: !0,
-								pattern: ne ? "[a-zA-Z0-9_-]{1,96}" : ":[0-9]{1,5}([.][0-9]{1,5})?",
-								placeholder: ne ? "wayland-0" : ":0",
+								pattern: P ? "[a-zA-Z0-9_-]{1,96}" : ":[0-9]{1,5}([.][0-9]{1,5})?",
+								placeholder: P ? "wayland-0" : ":0",
 								value: m,
 								onChange: (e) => h(e.target.value)
 							})] }), /* @__PURE__ */ (0, U.jsxs)("label", { children: [s("本机 VNC 端口", "Local VNC port"), /* @__PURE__ */ (0, U.jsx)("input", {
 								required: !0,
 								type: "number",
-								readOnly: P,
+								readOnly: F,
 								min: 1024,
 								max: 65535,
 								value: v,
 								onChange: (e) => b(e.target.value)
 							})] })]
 						}),
-						ne && /* @__PURE__ */ (0, U.jsxs)("label", { children: [
+						P && /* @__PURE__ */ (0, U.jsxs)("label", { children: [
 							s("桌面输出（可选）", "Desktop output (optional)"),
 							/* @__PURE__ */ (0, U.jsx)("input", {
 								"aria-label": s("桌面输出（可选）", "Desktop output (optional)"),
@@ -17957,7 +17958,7 @@ function Tu({ client: e, language: t, onChanged: n, shared: r, onReview: i, open
 						] }),
 						/* @__PURE__ */ (0, U.jsxs)("button", {
 							className: "direct-primary",
-							disabled: f || te,
+							disabled: f || ee,
 							type: "submit",
 							children: [/* @__PURE__ */ (0, U.jsx)(Do, {
 								size: 16,
@@ -17967,29 +17968,29 @@ function Tu({ client: e, language: t, onChanged: n, shared: r, onReview: i, open
 						c.enabled && /* @__PURE__ */ (0, U.jsx)("button", {
 							type: "button",
 							disabled: f,
-							onClick: () => void M({ operation: "stop" }),
+							onClick: () => void N({ operation: "stop" }),
 							children: s("停止自动重试", "Stop automatic retries")
 						})
 					]
-				}) : /* @__PURE__ */ (0, U.jsxs)(U.Fragment, { children: [/* @__PURE__ */ (0, U.jsx)("p", { children: P ? s("安装固定版本 TightVNC 2.8.90 Server，下载后核验 SHA-256。Windows 将在运行此节点的设备上请求管理员批准。安装不会开启共享。", "Install the pinned TightVNC 2.8.90 Server and verify its SHA-256. Windows will ask for administrator approval on the device running this node. Installing does not enable sharing.") : ne ? s("需要 wayvnc 0.8 或更新版本来共享兼容的 wlroots 桌面。安装不会自动开启共享。", "wayvnc 0.8 or newer is needed for a compatible wlroots desktop. Installing it does not start sharing.") : s("需要 x11vnc 来共享当前 X11 桌面。安装完成后，仍需点击启动才会开启共享。", "x11vnc is needed to share this X11 desktop. Installing it does not start sharing.") }), c.can_install ? /* @__PURE__ */ (0, U.jsxs)("button", {
-					ref: ee,
+				}) : /* @__PURE__ */ (0, U.jsxs)(U.Fragment, { children: [/* @__PURE__ */ (0, U.jsx)("p", { children: F ? s("安装固定版本 TightVNC 2.8.90 Server，下载后核验 SHA-256。Windows 将在运行此节点的设备上请求管理员批准。安装不会开启共享。", "Install the pinned TightVNC 2.8.90 Server and verify its SHA-256. Windows will ask for administrator approval on the device running this node. Installing does not enable sharing.") : P ? s("需要 wayvnc 0.8 或更新版本来共享兼容的 wlroots 桌面。安装不会自动开启共享。", "wayvnc 0.8 or newer is needed for a compatible wlroots desktop. Installing it does not start sharing.") : s("需要 x11vnc 来共享当前 X11 桌面。安装完成后，仍需点击启动才会开启共享。", "x11vnc is needed to share this X11 desktop. Installing it does not start sharing.") }), c.can_install ? /* @__PURE__ */ (0, U.jsxs)("button", {
+					ref: A,
 					disabled: f,
-					onClick: () => void M({ operation: "plan" }),
+					onClick: () => void N({ operation: "plan" }),
 					children: [/* @__PURE__ */ (0, U.jsx)(Ki, {
 						size: 16,
 						"aria-hidden": "true"
-					}), s("准备安装 " + F, "Prepare " + F + " installation")]
+					}), s("准备安装 " + I, "Prepare " + I + " installation")]
 				}) : /* @__PURE__ */ (0, U.jsx)("p", {
 					className: "direct-note",
-					children: s("请使用此系统的软件包管理器安装 " + F + "，然后重新检查。容器内安装不会影响宿主机桌面。", "Install " + F + " using this system’s package manager, then recheck. Installing inside a container does not share its host’s desktop.")
+					children: s("请使用此系统的软件包管理器安装 " + I + "，然后重新检查。容器内安装不会影响宿主机桌面。", "Install " + I + " using this system’s package manager, then recheck. Installing inside a container does not share its host’s desktop.")
 				})] }),
 				C && /* @__PURE__ */ (0, U.jsxs)("div", {
 					className: "desktop-install-review",
 					"aria-label": s("检查 VNC 安装操作", "Review VNC installation"),
 					children: [
 						/* @__PURE__ */ (0, U.jsx)("h4", { children: s("确认安装操作", "Review installation") }),
-						/* @__PURE__ */ (0, U.jsx)("p", { children: P ? s("从 TightVNC 官网下载固定版本，核验后 Windows 会在该设备显示 UAC 管理员批准提示。安装不会开启共享。方案十分钟内有效，确认后仅执行一次。", "Download the pinned installer from TightVNC’s official site and verify it. Windows will show a UAC administrator approval prompt on that device. Installation does not enable sharing. This plan is valid for ten minutes and can run once.") : s("安装来自当前 Ubuntu / Debian 软件源的 " + F + "，需要系统管理员认证。方案十分钟内有效，确认后仅执行一次。", "Install " + F + " from this system’s Ubuntu / Debian repositories. System administrator authentication is required. This plan is valid for ten minutes and can run once.") }),
-						P && /* @__PURE__ */ (0, U.jsxs)(U.Fragment, { children: [
+						/* @__PURE__ */ (0, U.jsx)("p", { children: F ? s("从 TightVNC 官网下载固定版本，核验后 Windows 会在该设备显示 UAC 管理员批准提示。安装不会开启共享。方案十分钟内有效，确认后仅执行一次。", "Download the pinned installer from TightVNC’s official site and verify it. Windows will show a UAC administrator approval prompt on that device. Installation does not enable sharing. This plan is valid for ten minutes and can run once.") : s("安装来自当前 Ubuntu / Debian 软件源的 " + I + "，需要系统管理员认证。方案十分钟内有效，确认后仅执行一次。", "Install " + I + " from this system’s Ubuntu / Debian repositories. System administrator authentication is required. This plan is valid for ten minutes and can run once.") }),
+						F && /* @__PURE__ */ (0, U.jsxs)(U.Fragment, { children: [
 							/* @__PURE__ */ (0, U.jsx)("p", { children: C.summary }),
 							/* @__PURE__ */ (0, U.jsxs)("p", { children: [
 								s("来源：", "Source: "),
@@ -18015,14 +18016,14 @@ function Tu({ client: e, language: t, onChanged: n, shared: r, onReview: i, open
 							children: [/* @__PURE__ */ (0, U.jsx)("button", {
 								disabled: f,
 								onClick: () => {
-									w(void 0), ee.current?.focus();
+									w(void 0), A.current?.focus();
 								},
 								children: s("取消", "Cancel")
 							}), /* @__PURE__ */ (0, U.jsx)("button", {
 								ref: k,
 								className: "direct-primary",
-								disabled: f || te,
-								onClick: () => void M({
+								disabled: f || ee,
+								onClick: () => void N({
 									operation: "install",
 									plan_id: C.id
 								}),
@@ -18123,38 +18124,38 @@ function Eu({ client: e, language: t, disabled: n, current: r, onSelect: i }) {
 //#endregion
 //#region src/desktop/RemoteDesktopsView.tsx
 function Du({ client: e, language: t = "en", local: n, serviceClient: r, relayNodes: i = [], openGuide: a, onAccess: o, openExternal: s }) {
-	let c = (e, n) => t.startsWith("zh") ? e : n, [l, u] = (0, y.useState)(), [d, f] = (0, y.useState)(""), [p, m] = (0, y.useState)(null), [h, g] = (0, y.useState)(!0), [_, v] = (0, y.useState)(!1), [b, x] = (0, y.useState)(""), [S, C] = (0, y.useState)(""), [w, T] = (0, y.useState)(!1), [E, D] = (0, y.useState)("127.0.0.1:5900"), [O, k] = (0, y.useState)("vnc"), [ee, A] = (0, y.useState)("direct"), j = (0, y.useRef)(!0), M = (0, y.useRef)(0), te = (0, y.useRef)(!1), N = (0, y.useRef)(null), ne = (0, y.useRef)(null), P = (0, y.useRef)(!1);
+	let c = (e, n) => t.startsWith("zh") ? e : n, [l, u] = (0, y.useState)(), [d, f] = (0, y.useState)(""), [p, m] = (0, y.useState)(null), [h, g] = (0, y.useState)(!0), [_, v] = (0, y.useState)(!1), [b, x] = (0, y.useState)(""), [S, C] = (0, y.useState)(""), [w, T] = (0, y.useState)(!1), [E, D] = (0, y.useState)("127.0.0.1:5900"), [O, k] = (0, y.useState)("vnc"), [A, j] = (0, y.useState)("direct"), M = (0, y.useRef)(!0), N = (0, y.useRef)(0), ee = (0, y.useRef)(!1), te = (0, y.useRef)(null), P = (0, y.useRef)(null), F = (0, y.useRef)(!1);
 	(0, y.useEffect)(() => {
-		w && P.current && (P.current = !1, N.current?.focus());
+		w && F.current && (F.current = !1, te.current?.focus());
 	}, [
 		w,
 		E,
 		O
 	]);
-	function F(e) {
-		te.current || (x(""), C(""), P.current = !0, k(e.protocol), D(e.address), T(!0), w && O === e.protocol && E === e.address && (P.current = !1, N.current?.focus()));
+	function I(e) {
+		ee.current || (x(""), C(""), F.current = !0, k(e.protocol), D(e.address), T(!0), w && O === e.protocol && E === e.address && (F.current = !1, te.current?.focus()));
 	}
-	let I = (0, y.useCallback)(async () => {
-		let t = ++M.current;
+	let L = (0, y.useCallback)(async () => {
+		let t = ++N.current;
 		try {
 			let n = await e({ operation: "list" });
-			j.current && t === M.current && (u(n), x(""));
+			M.current && t === N.current && (u(n), x(""));
 		} catch (e) {
-			j.current && t === M.current && x(e instanceof Error ? e.message : String(e));
+			M.current && t === N.current && x(e instanceof Error ? e.message : String(e));
 		} finally {
-			j.current && t === M.current && g(!1);
+			M.current && t === N.current && g(!1);
 		}
 	}, [e]);
-	(0, y.useEffect)(() => (j.current = !0, I(), window.addEventListener("cranibox:peers-changed", I), window.addEventListener("focus", I), () => {
-		j.current = !1, ++M.current, window.removeEventListener("cranibox:peers-changed", I), window.removeEventListener("focus", I);
-	}), [I]);
-	let re = n ? [{
+	(0, y.useEffect)(() => (M.current = !0, L(), window.addEventListener("cranibox:peers-changed", L), window.addEventListener("focus", L), () => {
+		M.current = !1, ++N.current, window.removeEventListener("cranibox:peers-changed", L), window.removeEventListener("focus", L);
+	}), [L]);
+	let ne = n ? [{
 		id: n.id,
 		name: n.name,
 		local: !0,
 		detail: c("当前接入设备", "Current access device")
 	}] : [];
-	for (let e of l?.routes || []) re.some((t) => t.id === e.node) || re.push({
+	for (let e of l?.routes || []) ne.some((t) => t.id === e.node) || ne.push({
 		id: e.node,
 		name: e.node,
 		local: !1,
@@ -18162,8 +18163,8 @@ function Du({ client: e, language: t = "en", local: n, serviceClient: r, relayNo
 		direct: !0
 	});
 	for (let e of i) {
-		let t = re.find((t) => t.id === e.id);
-		t ? t.local || (t.relay = e, t.name = e.name || e.id) : re.push({
+		let t = ne.find((t) => t.id === e.id);
+		t ? t.local || (t.relay = e, t.name = e.name || e.id) : ne.push({
 			id: e.id,
 			name: e.name || e.id,
 			local: !1,
@@ -18171,9 +18172,9 @@ function Du({ client: e, language: t = "en", local: n, serviceClient: r, relayNo
 			relay: e
 		});
 	}
-	let L = re.find((e) => e.id === d) || re[0], ie = !!L && !L.local && (!L.direct || ee === "relay"), R = ie && (L?.relay?.online ? L.relay.desktop_relay ? "" : c("请升级目标设备客户端以启用桌面中继。", "Update the target client to enable desktop relay.") : c("设备离线，等待重新连接。", "Device offline. Waiting for it to reconnect."));
+	let R = ne.find((e) => e.id === d) || ne[0], re = !!R && !R.local && (!R.direct || A === "relay"), ie = re && (R?.relay?.online ? R.relay.desktop_relay ? "" : c("请升级目标设备客户端以启用桌面中继。", "Update the target client to enable desktop relay.") : c("设备离线，等待重新连接。", "Device offline. Waiting for it to reconnect."));
 	(0, y.useEffect)(() => {
-		p && !re.some((e) => e.id === p.node && e.local === p.local && (!p.relay || e.relay)) && m(null);
+		p && !ne.some((e) => e.id === p.node && e.local === p.local && (!p.relay || e.relay)) && m(null);
 	}, [
 		l,
 		n?.id,
@@ -18181,14 +18182,14 @@ function Du({ client: e, language: t = "en", local: n, serviceClient: r, relayNo
 		i
 	]);
 	async function ae(e) {
-		if (!te.current) {
-			te.current = !0, v(!0), x(""), C("");
+		if (!ee.current) {
+			ee.current = !0, v(!0), x(""), C("");
 			try {
 				await e();
 			} catch (e) {
-				j.current && x(e instanceof Error ? e.message : String(e));
+				M.current && x(e instanceof Error ? e.message : String(e));
 			} finally {
-				te.current = !1, j.current && v(!1);
+				ee.current = !1, M.current && v(!1);
 			}
 		}
 	}
@@ -18209,24 +18210,24 @@ function Du({ client: e, language: t = "en", local: n, serviceClient: r, relayNo
 					...O === "selkies" ? { protocol: O } : {}
 				}
 			});
-			j.current && (++M.current, u(t), T(!1), C(c("本机桌面共享已开启。请在设备网络的“入站授权”中授予桌面权限。", "Local sharing enabled. Grant desktop access under Incoming access in Device network.")), window.dispatchEvent(new Event("cranibox:peers-changed")));
+			M.current && (++N.current, u(t), T(!1), C(c("本机桌面共享已开启。请在设备网络的“入站授权”中授予桌面权限。", "Local sharing enabled. Grant desktop access under Incoming access in Device network.")), window.dispatchEvent(new Event("cranibox:peers-changed")));
 		});
 	}
 	async function se() {
-		if (!L) return;
-		let t = L;
+		if (!R) return;
+		let t = R;
 		await ae(async () => {
 			if (t.local) {
 				if (!l?.desktop) throw Error(c("请先配置本机桌面共享。", "Configure local desktop sharing first."));
-			} else if (!ie && !(await e({
+			} else if (!re && !(await e({
 				operation: "probe",
 				node: t.id
 			})).nodes[0]?.desktop) throw Error(c("目标设备尚未开启桌面共享，或未授予当前设备桌面权限。", "The target has not enabled desktop sharing or granted this device desktop access."));
-			if (R) throw Error(R);
-			j.current && m({
+			if (ie) throw Error(ie);
+			M.current && m({
 				node: t.id,
 				local: t.local,
-				...ie ? { relay: !0 } : {}
+				...re ? { relay: !0 } : {}
 			});
 		});
 	}
@@ -18238,7 +18239,7 @@ function Du({ client: e, language: t = "en", local: n, serviceClient: r, relayNo
 				className: "direct-heading",
 				children: [/* @__PURE__ */ (0, U.jsxs)("div", { children: [/* @__PURE__ */ (0, U.jsx)("h2", { children: c("你的设备桌面", "Your device desktops") }), /* @__PURE__ */ (0, U.jsx)("p", { children: c("从一个入口接入所有授权设备。桌面始终运行在目标设备上。", "One place for your authorized devices. Each desktop runs on its own device.") })] }), /* @__PURE__ */ (0, U.jsx)("button", {
 					disabled: h || _,
-					onClick: () => void I(),
+					onClick: () => void L(),
 					"aria-label": c("刷新桌面设备", "Refresh desktop devices"),
 					children: /* @__PURE__ */ (0, U.jsx)(zo, {
 						size: 16,
@@ -18266,11 +18267,11 @@ function Du({ client: e, language: t = "en", local: n, serviceClient: r, relayNo
 					children: [/* @__PURE__ */ (0, U.jsx)("div", {
 						className: "direct-list",
 						"aria-label": c("桌面设备列表", "Desktop device list"),
-						children: re.map((e) => /* @__PURE__ */ (0, U.jsxs)("button", {
+						children: ne.map((e) => /* @__PURE__ */ (0, U.jsxs)("button", {
 							disabled: _,
-							"aria-pressed": L?.id === e.id,
+							"aria-pressed": R?.id === e.id,
 							onClick: () => {
-								L?.id !== e.id && (f(e.id), A("direct"), m(null), x(""));
+								R?.id !== e.id && (f(e.id), j("direct"), m(null), x(""));
 							},
 							children: [/* @__PURE__ */ (0, U.jsx)("span", {
 								className: "desktop-device-icon",
@@ -18293,12 +18294,12 @@ function Du({ client: e, language: t = "en", local: n, serviceClient: r, relayNo
 						className: "direct-empty",
 						role: "status",
 						children: c("正在读取桌面设备…", "Loading desktop devices…")
-					}) : L ? /* @__PURE__ */ (0, U.jsxs)(U.Fragment, { children: [
+					}) : R ? /* @__PURE__ */ (0, U.jsxs)(U.Fragment, { children: [
 						/* @__PURE__ */ (0, U.jsxs)("div", {
 							className: "direct-heading desktop-target",
-							children: [/* @__PURE__ */ (0, U.jsxs)("div", { children: [/* @__PURE__ */ (0, U.jsx)("h3", { children: L.name }), /* @__PURE__ */ (0, U.jsx)("p", { children: L.local ? c("本机桌面", "Local desktop") : L.detail })] }), !p && /* @__PURE__ */ (0, U.jsxs)("button", {
+							children: [/* @__PURE__ */ (0, U.jsxs)("div", { children: [/* @__PURE__ */ (0, U.jsx)("h3", { children: R.name }), /* @__PURE__ */ (0, U.jsx)("p", { children: R.local ? c("本机桌面", "Local desktop") : R.detail })] }), !p && /* @__PURE__ */ (0, U.jsxs)("button", {
 								className: "direct-primary",
-								disabled: _ || !!R || L.local && !l?.desktop,
+								disabled: _ || !!ie || R.local && !l?.desktop,
 								onClick: () => void se(),
 								children: [/* @__PURE__ */ (0, U.jsx)(co, {
 									size: 16,
@@ -18306,14 +18307,14 @@ function Du({ client: e, language: t = "en", local: n, serviceClient: r, relayNo
 								}), _ ? c("正在检查…", "Checking…") : c("连接桌面", "Connect desktop")]
 							})]
 						}),
-						!L.local && /* @__PURE__ */ (0, U.jsxs)("div", {
+						!R.local && /* @__PURE__ */ (0, U.jsxs)("div", {
 							className: "desktop-route-options",
 							children: [
-								L.direct && L.relay && /* @__PURE__ */ (0, U.jsxs)("label", { children: [c("连接方式", "Connection route"), /* @__PURE__ */ (0, U.jsxs)("select", {
+								R.direct && R.relay && /* @__PURE__ */ (0, U.jsxs)("label", { children: [c("连接方式", "Connection route"), /* @__PURE__ */ (0, U.jsxs)("select", {
 									"aria-label": c("连接方式", "Connection route"),
-									value: ie ? "relay" : "direct",
+									value: re ? "relay" : "direct",
 									onChange: (e) => {
-										A(e.target.value), m(null);
+										j(e.target.value), m(null);
 									},
 									children: [/* @__PURE__ */ (0, U.jsx)("option", {
 										value: "direct",
@@ -18326,9 +18327,9 @@ function Du({ client: e, language: t = "en", local: n, serviceClient: r, relayNo
 								/* @__PURE__ */ (0, U.jsx)("p", {
 									className: "direct-note",
 									role: "status",
-									children: R || (ie ? c("通过中继连接，无需开放目标设备端口。", "Connect through the relay without opening ports on the target.") : c("通过已保存的地址直接连接设备。", "Connect directly using the saved device address."))
+									children: ie || (re ? c("通过中继连接，无需开放目标设备端口。", "Connect through the relay without opening ports on the target.") : c("通过已保存的地址直接连接设备。", "Connect directly using the saved device address."))
 								}),
-								ie && n && /* @__PURE__ */ (0, U.jsxs)("p", {
+								re && n && /* @__PURE__ */ (0, U.jsxs)("p", {
 									className: "direct-note",
 									children: [c("请在目标设备的入站授权中，为此 NodeID 授予桌面权限：", "Grant desktop access on the target to this NodeID: "), /* @__PURE__ */ (0, U.jsx)("code", { children: n.id })]
 								})
@@ -18349,13 +18350,13 @@ function Du({ client: e, language: t = "en", local: n, serviceClient: r, relayNo
 									})
 								}),
 								/* @__PURE__ */ (0, U.jsx)("h3", { children: c("让设备近在眼前", "Your desktop, within reach") }),
-								/* @__PURE__ */ (0, U.jsx)("p", { children: L.local && !l?.desktop ? c("先为本机接入一个 VNC 或 Selkies 服务，即可让授权设备访问这台电脑。", "Connect a local VNC or Selkies server below to make this desktop available to authorized devices.") : c("连接后可查看屏幕、使用键盘和鼠标。断开连接不会关闭桌面。", "Connect to view the screen and use keyboard and mouse. Disconnecting keeps the desktop running.") }),
+								/* @__PURE__ */ (0, U.jsx)("p", { children: R.local && !l?.desktop ? c("先为本机接入一个 VNC 或 Selkies 服务，即可让授权设备访问这台电脑。", "Connect a local VNC or Selkies server below to make this desktop available to authorized devices.") : c("连接后可查看屏幕、使用键盘和鼠标。断开连接不会关闭桌面。", "Connect to view the screen and use keyboard and mouse. Disconnecting keeps the desktop running.") }),
 								/* @__PURE__ */ (0, U.jsxs)("span", {
 									className: "desktop-route-tag",
 									children: [/* @__PURE__ */ (0, U.jsx)(ss, {
 										size: 14,
 										"aria-hidden": "true"
-									}), ie ? c("目标设备授权 · Workspace 中继", "Target-owned access · Workspace relay") : c("目标设备授权 · 私网直连", "Target-owned access · Private direct route")]
+									}), re ? c("目标设备授权 · Workspace 中继", "Target-owned access · Workspace relay") : c("目标设备授权 · 私网直连", "Target-owned access · Private direct route")]
 								})
 							]
 						})
@@ -18384,7 +18385,7 @@ function Du({ client: e, language: t = "en", local: n, serviceClient: r, relayNo
 						}), c("共享这台设备的桌面", "Share this device’s desktop")] }), /* @__PURE__ */ (0, U.jsx)("p", { children: l.desktop ? c("已开启 · ", "Enabled · ") + (l.desktop.protocol === "selkies" ? "Selkies · " : "VNC · ") + l.desktop.address : c("尚未开启。接入本机 VNC 或 Selkies 服务后，授权设备即可访问。", "Not enabled. Connect a local VNC or Selkies server to share with authorized devices.") })] }), /* @__PURE__ */ (0, U.jsxs)("div", {
 							className: "direct-actions",
 							children: [/* @__PURE__ */ (0, U.jsxs)("button", {
-								ref: ne,
+								ref: P,
 								disabled: _,
 								"aria-expanded": w,
 								onClick: () => {
@@ -18401,7 +18402,7 @@ function Du({ client: e, language: t = "en", local: n, serviceClient: r, relayNo
 										operation: "desktop",
 										desktop: null
 									});
-									j.current && (++M.current, u(t), m(null), C(c("共享已关闭，现有查看器将断开。", "Sharing stopped. Existing viewers will disconnect.")), window.dispatchEvent(new Event("cranibox:peers-changed")));
+									M.current && (++N.current, u(t), m(null), C(c("共享已关闭，现有查看器将断开。", "Sharing stopped. Existing viewers will disconnect.")), window.dispatchEvent(new Event("cranibox:peers-changed")));
 								}),
 								children: c("停止共享", "Stop sharing")
 							})]
@@ -18412,7 +18413,7 @@ function Du({ client: e, language: t = "en", local: n, serviceClient: r, relayNo
 						language: t,
 						disabled: _,
 						current: l.desktop,
-						onSelect: F
+						onSelect: I
 					}),
 					w && /* @__PURE__ */ (0, U.jsxs)("form", {
 						"aria-label": c("核对桌面共享配置", "Review desktop sharing"),
@@ -18442,7 +18443,7 @@ function Du({ client: e, language: t = "en", local: n, serviceClient: r, relayNo
 							/* @__PURE__ */ (0, U.jsxs)("label", { children: [
 								O === "selkies" ? c("本机 Selkies 地址", "Local Selkies address") : c("本机 VNC 地址", "Local VNC address"),
 								/* @__PURE__ */ (0, U.jsx)("input", {
-									ref: N,
+									ref: te,
 									disabled: _,
 									required: !0,
 									"aria-label": O === "selkies" ? c("本机 Selkies 地址", "Local Selkies address") : c("本机 VNC 地址", "Local VNC address"),
@@ -18468,7 +18469,7 @@ function Du({ client: e, language: t = "en", local: n, serviceClient: r, relayNo
 									type: "button",
 									disabled: _,
 									onClick: () => {
-										T(!1), ne.current?.focus();
+										T(!1), P.current?.focus();
 									},
 									children: c("取消", "Cancel")
 								})]
@@ -18479,11 +18480,11 @@ function Du({ client: e, language: t = "en", local: n, serviceClient: r, relayNo
 						client: r,
 						language: t,
 						shared: l.desktop,
-						onReview: F,
+						onReview: I,
 						openGuide: a,
 						onAccess: o,
 						onChanged: () => {
-							m(null), I();
+							m(null), L();
 						}
 					})
 				]
@@ -23390,23 +23391,23 @@ var yh = class {
 			e.loadCell(k, this._workCell);
 			let m = this._workCell.getWidth();
 			if (m === 0) continue;
-			let ee = !1, A = k >= E, j = k, M = this._workCell;
-			if (f.length > 0 && k === f[0][0] && A) {
+			let A = !1, j = k >= E, M = k, N = this._workCell;
+			if (f.length > 0 && k === f[0][0] && j) {
 				let r = f.shift(), i = this._isCellInSelection(r[0], t);
-				for (v = r[0] + 1; v < r[1]; v++) A &&= i === this._isCellInSelection(v, t);
-				A &&= !n || a < r[0] || a >= r[1], A ? (ee = !0, M = new fh(this._workCell, e.translateToString(!0, r[0], r[1]), r[1] - r[0]), j = r[1] - 1, m = M.getWidth()) : E = r[1];
+				for (v = r[0] + 1; v < r[1]; v++) j &&= i === this._isCellInSelection(v, t);
+				j &&= !n || a < r[0] || a >= r[1], j ? (A = !0, N = new fh(this._workCell, e.translateToString(!0, r[0], r[1]), r[1] - r[0]), M = r[1] - 1, m = N.getWidth()) : E = r[1];
 			}
-			let te = this._isCellInSelection(k, t), N = n && k === a, ne = O && k >= l && k <= u, P = !1;
+			let ee = this._isCellInSelection(k, t), te = n && k === a, P = O && k >= l && k <= u, F = !1;
 			this._decorationService.forEachDecorationAtCell(k, t, void 0, (e) => {
-				P = !0;
+				F = !0;
 			});
-			let F = M.getChars() || dd;
-			if (F === " " && (M.isUnderline() || M.isOverline()) && (F = "\xA0"), T = m * s - c.get(F, M.isBold(), M.isItalic()), !h) h = this._document.createElement("span");
-			else if (g && (te && w || !te && !w && M.bg === y) && (te && w && p.selectionForeground || M.fg === b) && M.extended.ext === x && ne === S && T === C && !N && !ee && !P && A) {
-				M.isInvisible() ? _ += dd : _ += F, g++;
+			let I = N.getChars() || dd;
+			if (I === " " && (N.isUnderline() || N.isOverline()) && (I = "\xA0"), T = m * s - c.get(I, N.isBold(), N.isItalic()), !h) h = this._document.createElement("span");
+			else if (g && (ee && w || !ee && !w && N.bg === y) && (ee && w && p.selectionForeground || N.fg === b) && N.extended.ext === x && P === S && T === C && !te && !A && !F && j) {
+				N.isInvisible() ? _ += dd : _ += I, g++;
 				continue;
 			} else g && (h.textContent = _), h = this._document.createElement("span"), g = 0, _ = "";
-			if (y = M.bg, b = M.fg, x = M.extended.ext, S = ne, C = T, w = te, ee && a >= k && a <= j && (a = k), !this._coreService.isCursorHidden && N && this._coreService.isCursorInitialized) {
+			if (y = N.bg, b = N.fg, x = N.extended.ext, S = P, C = T, w = ee, A && a >= k && a <= M && (a = k), !this._coreService.isCursorHidden && te && this._coreService.isCursorInitialized) {
 				if (D.push("xterm-cursor"), this._coreBrowserService.isFocused) o && D.push("xterm-cursor-blink"), D.push(r === "bar" ? "xterm-cursor-bar" : r === "underline" ? "xterm-cursor-underline" : "xterm-cursor-block");
 				else if (i) switch (i) {
 					case "outline":
@@ -23421,48 +23422,48 @@ var yh = class {
 					case "underline": D.push("xterm-cursor-underline");
 				}
 			}
-			if (M.isBold() && D.push("xterm-bold"), M.isItalic() && D.push("xterm-italic"), M.isDim() && D.push("xterm-dim"), _ = M.isInvisible() ? dd : M.getChars() || dd, M.isUnderline() && (D.push(`xterm-underline-${M.extended.underlineStyle}`), _ === " " && (_ = "\xA0"), !M.isUnderlineColorDefault())) {
-				if (M.isUnderlineColorRGB()) h.style.textDecorationColor = `rgb(${fd.toColorRGB(M.getUnderlineColor()).join(",")})`;
+			if (N.isBold() && D.push("xterm-bold"), N.isItalic() && D.push("xterm-italic"), N.isDim() && D.push("xterm-dim"), _ = N.isInvisible() ? dd : N.getChars() || dd, N.isUnderline() && (D.push(`xterm-underline-${N.extended.underlineStyle}`), _ === " " && (_ = "\xA0"), !N.isUnderlineColorDefault())) {
+				if (N.isUnderlineColorRGB()) h.style.textDecorationColor = `rgb(${fd.toColorRGB(N.getUnderlineColor()).join(",")})`;
 				else {
-					let e = M.getUnderlineColor();
-					this._optionsService.rawOptions.drawBoldTextInBrightColors && M.isBold() && e < 8 && (e += 8), h.style.textDecorationColor = p.ansi[e].css;
+					let e = N.getUnderlineColor();
+					this._optionsService.rawOptions.drawBoldTextInBrightColors && N.isBold() && e < 8 && (e += 8), h.style.textDecorationColor = p.ansi[e].css;
 				}
 			}
-			M.isOverline() && (D.push("xterm-overline"), _ === " " && (_ = "\xA0")), M.isStrikethrough() && D.push("xterm-strikethrough"), ne && (h.style.textDecoration = "underline");
-			let I = M.getFgColor(), re = M.getFgColorMode(), L = M.getBgColor(), ie = M.getBgColorMode(), R = !!M.isInverse();
-			if (R) {
-				let e = I;
-				I = L, L = e;
-				let t = re;
-				re = ie, ie = t;
+			N.isOverline() && (D.push("xterm-overline"), _ === " " && (_ = "\xA0")), N.isStrikethrough() && D.push("xterm-strikethrough"), P && (h.style.textDecoration = "underline");
+			let L = N.getFgColor(), ne = N.getFgColorMode(), R = N.getBgColor(), re = N.getBgColorMode(), ie = !!N.isInverse();
+			if (ie) {
+				let e = L;
+				L = R, R = e;
+				let t = ne;
+				ne = re, re = t;
 			}
 			let ae, oe, se = !1;
 			this._decorationService.forEachDecorationAtCell(k, t, void 0, (e) => {
-				e.options.layer !== "top" && se || (e.backgroundColorRGB && (ie = 50331648, L = e.backgroundColorRGB.rgba >> 8 & 16777215, ae = e.backgroundColorRGB), e.foregroundColorRGB && (re = 50331648, I = e.foregroundColorRGB.rgba >> 8 & 16777215, oe = e.foregroundColorRGB), se = e.options.layer === "top");
-			}), !se && te && (ae = this._coreBrowserService.isFocused ? p.selectionBackgroundOpaque : p.selectionInactiveBackgroundOpaque, L = ae.rgba >> 8 & 16777215, ie = 50331648, se = !0, p.selectionForeground && (re = 50331648, I = p.selectionForeground.rgba >> 8 & 16777215, oe = p.selectionForeground)), se && D.push("xterm-decoration-top");
+				e.options.layer !== "top" && se || (e.backgroundColorRGB && (re = 50331648, R = e.backgroundColorRGB.rgba >> 8 & 16777215, ae = e.backgroundColorRGB), e.foregroundColorRGB && (ne = 50331648, L = e.foregroundColorRGB.rgba >> 8 & 16777215, oe = e.foregroundColorRGB), se = e.options.layer === "top");
+			}), !se && ee && (ae = this._coreBrowserService.isFocused ? p.selectionBackgroundOpaque : p.selectionInactiveBackgroundOpaque, R = ae.rgba >> 8 & 16777215, re = 50331648, se = !0, p.selectionForeground && (ne = 50331648, L = p.selectionForeground.rgba >> 8 & 16777215, oe = p.selectionForeground)), se && D.push("xterm-decoration-top");
 			let ce;
-			switch (ie) {
+			switch (re) {
 				case 16777216:
 				case 33554432:
-					ce = p.ansi[L], D.push(`xterm-bg-${L}`);
+					ce = p.ansi[R], D.push(`xterm-bg-${R}`);
 					break;
 				case 50331648:
-					ce = ah.toColor(L >> 16, L >> 8 & 255, L & 255), this._addStyle(h, `background-color:#${bh((L >>> 0).toString(16), "0", 6)}`);
+					ce = ah.toColor(R >> 16, R >> 8 & 255, R & 255), this._addStyle(h, `background-color:#${bh((R >>> 0).toString(16), "0", 6)}`);
 					break;
-				default: R ? (ce = p.foreground, D.push("xterm-bg-257")) : ce = p.background;
+				default: ie ? (ce = p.foreground, D.push("xterm-bg-257")) : ce = p.background;
 			}
-			switch (ae || M.isDim() && (ae = oh.multiplyOpacity(ce, .5)), re) {
+			switch (ae || N.isDim() && (ae = oh.multiplyOpacity(ce, .5)), ne) {
 				case 16777216:
 				case 33554432:
-					M.isBold() && I < 8 && this._optionsService.rawOptions.drawBoldTextInBrightColors && (I += 8), this._applyMinimumContrast(h, ce, p.ansi[I], M, ae, void 0) || D.push(`xterm-fg-${I}`);
+					N.isBold() && L < 8 && this._optionsService.rawOptions.drawBoldTextInBrightColors && (L += 8), this._applyMinimumContrast(h, ce, p.ansi[L], N, ae, void 0) || D.push(`xterm-fg-${L}`);
 					break;
 				case 50331648:
-					let e = ah.toColor(I >> 16 & 255, I >> 8 & 255, I & 255);
-					this._applyMinimumContrast(h, ce, e, M, ae, oe) || this._addStyle(h, `color:#${bh(I.toString(16), "0", 6)}`);
+					let e = ah.toColor(L >> 16 & 255, L >> 8 & 255, L & 255);
+					this._applyMinimumContrast(h, ce, e, N, ae, oe) || this._addStyle(h, `color:#${bh(L.toString(16), "0", 6)}`);
 					break;
-				default: this._applyMinimumContrast(h, ce, p.foreground, M, ae, oe) || R && D.push("xterm-fg-257");
+				default: this._applyMinimumContrast(h, ce, p.foreground, N, ae, oe) || ie && D.push("xterm-fg-257");
 			}
-			D.length &&= (h.className = D.join(" "), 0), !N && !ee && !P && A ? g++ : h.textContent = _, T !== this.defaultSpacing && (h.style.letterSpacing = `${T}px`), d.push(h), k = j;
+			D.length &&= (h.className = D.join(" "), 0), !te && !A && !F && j ? g++ : h.textContent = _, T !== this.defaultSpacing && (h.style.letterSpacing = `${T}px`), d.push(h), k = M;
 		}
 		return h && g && (h.textContent = _), d;
 	}
@@ -28995,17 +28996,17 @@ var Kv = (e, t) => ({
 	rows: Math.min(300, Math.max(2, t))
 }), qv = (e) => /already attached|take over|\b409\b/i.test(e), Jv = (e) => /^not found$|unknown (?:terminal )?session|no such (?:session|terminal)|(?:session|terminal|会话).*(?:not found|ended|does not exist|已结束|不存在)|(?:not found|ended).*session/i.test(e);
 function Yv({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: a, onRename: o, onEnd: s, onEnded: c, onCheckSession: l, onRecreate: u }) {
-	let { t: d, connect: f } = Dr(), p = (0, y.useRef)(null), m = (0, y.useRef)(null), h = (0, y.useRef)(null), g = (0, y.useRef)(null), _ = (0, y.useRef)(null), v = (0, y.useRef)(null), b = (0, y.useRef)(!1), x = (0, y.useRef)(0), S = (0, y.useRef)(!1), C = (0, y.useRef)(void 0), w = (0, y.useRef)(!0), T = (0, y.useRef)(void 0), E = (0, y.useRef)(0), D = (0, y.useRef)(() => {}), O = (0, y.useRef)(c), k = (0, y.useRef)(l), ee = (0, y.useRef)(!1);
+	let { t: d, connect: f } = Dr(), p = (0, y.useRef)(null), m = (0, y.useRef)(null), h = (0, y.useRef)(null), g = (0, y.useRef)(null), _ = (0, y.useRef)(null), v = (0, y.useRef)(null), b = (0, y.useRef)(!1), x = (0, y.useRef)(0), S = (0, y.useRef)(!1), C = (0, y.useRef)(void 0), w = (0, y.useRef)(!0), T = (0, y.useRef)(void 0), E = (0, y.useRef)(0), D = (0, y.useRef)(() => {}), O = (0, y.useRef)(c), k = (0, y.useRef)(l), A = (0, y.useRef)(!1);
 	O.current = c, k.current = l;
-	let [A, j] = (0, y.useState)("disconnected"), [M, te] = (0, y.useState)(""), [N, ne] = (0, y.useState)(e.initialCommand || ""), [P, F] = (0, y.useState)(!!e.initialCommand), [I, re] = (0, y.useState)(14), [L, ie] = (0, y.useState)(!1), [R, ae] = (0, y.useState)(!1), oe = (0, y.useRef)(!1), se = (0, y.useRef)(null), [ce, le] = (0, y.useState)(!1), ue = (0, y.useRef)(!1), z = n && !e.ended && A === "connected", B = n && !e.ended && (z || A === "connecting"), V = (0, y.useCallback)(() => {
+	let [j, M] = (0, y.useState)("disconnected"), [N, ee] = (0, y.useState)(""), [te, P] = (0, y.useState)(e.initialCommand || ""), [F, I] = (0, y.useState)(!!e.initialCommand), [L, ne] = (0, y.useState)(14), [R, re] = (0, y.useState)(!1), [ie, ae] = (0, y.useState)(!1), oe = (0, y.useRef)(!1), se = (0, y.useRef)(null), [ce, le] = (0, y.useState)(!1), ue = (0, y.useRef)(!1), z = n && !e.ended && j === "connected", B = n && !e.ended && (z || j === "connecting"), V = (0, y.useCallback)(() => {
 		w.current = !1, O.current();
 	}, []), de = (0, y.useCallback)((e = !0) => {
-		e && (w.current = !1, oe.current = !1), x.current++, S.current = !1, window.clearTimeout(C.current), window.clearTimeout(T.current), se.current?.abort(), se.current = null, le(!1), v.current?.close(), v.current = null, b.current && j("disconnected");
+		e && (w.current = !1, oe.current = !1), x.current++, S.current = !1, window.clearTimeout(C.current), window.clearTimeout(T.current), se.current?.abort(), se.current = null, le(!1), v.current?.close(), v.current = null, b.current && M("disconnected");
 	}, []), fe = (0, y.useCallback)(() => {
-		b.current && w.current && (window.clearTimeout(T.current), j("connecting"), T.current = window.setTimeout(() => D.current(), Math.min(1e3 * 2 ** E.current++, 15e3)));
+		b.current && w.current && (window.clearTimeout(T.current), M("connecting"), T.current = window.setTimeout(() => D.current(), Math.min(1e3 * 2 ** E.current++, 15e3)));
 	}, []), pe = (0, y.useCallback)(async (t = !1) => {
 		if (S.current || v.current || !n || e.ended || !g.current) return;
-		w.current = !0, window.clearTimeout(T.current), S.current = !0, j("connecting"), te(""), ae(!1);
+		w.current = !0, window.clearTimeout(T.current), S.current = !0, M("connecting"), ee(""), ae(!1);
 		let r = ++x.current, i = g.current, a = () => {
 			w.current = !1, oe.current = !1, ae(!0);
 		};
@@ -29013,7 +29014,7 @@ function Yv({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: 
 			p.current?.clientWidth && _.current?.fit();
 			let n = () => b.current && r === x.current;
 			i.reset(), C.current = window.setTimeout(() => {
-				n() && (te(d("接入超时，请重试或检查节点。", "Attachment timed out. Retry or check the node.")), de(!1), fe());
+				n() && (ee(d("接入超时，请重试或检查节点。", "Attachment timed out. Retry or check the node.")), de(!1), fe());
 			}, 2e4);
 			let o = !1;
 			se.current = new AbortController();
@@ -29030,19 +29031,19 @@ function Yv({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: 
 					}, 2e4)));
 				},
 				ready: () => {
-					n() && (window.clearTimeout(C.current), S.current = !1, E.current = 0, oe.current = !0, te(""), j("connected"));
+					n() && (window.clearTimeout(C.current), S.current = !1, E.current = 0, oe.current = !0, ee(""), M("connected"));
 				},
 				output: (e) => {
 					n() && i.write(e);
 				},
 				error: (e, t) => {
-					n() && (t && (w.current = !1), qv(e) ? a() : (Jv(e) && V(), te(e)));
+					n() && (t && (w.current = !1), qv(e) ? a() : (Jv(e) && V(), ee(e)));
 				},
 				ended: () => {
 					n() && (w.current = !1, oe.current = !1, k.current());
 				},
 				closed: () => {
-					o = !0, n() && (v.current = null, window.clearTimeout(C.current), S.current = !1, j("disconnected"), fe());
+					o = !0, n() && (v.current = null, window.clearTimeout(C.current), S.current = !1, M("disconnected"), fe());
 				}
 			});
 			if (!n() || o) {
@@ -29057,11 +29058,11 @@ function Yv({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: 
 			if (b.current && r === x.current) {
 				window.clearTimeout(C.current), S.current = !1;
 				let t = e instanceof Error ? e.message : String(e);
-				if (j("disconnected"), e instanceof DOMException && e.name === "AbortError") {
+				if (M("disconnected"), e instanceof DOMException && e.name === "AbortError") {
 					w.current = !1;
 					return;
 				}
-				qv(t) ? a() : (te(t), Jv(t) ? V() : fe());
+				qv(t) ? a() : (ee(t), Jv(t) ? V() : fe());
 			}
 		}
 	}, [
@@ -29119,7 +29120,7 @@ function Yv({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: 
 			});
 		}, u = new ResizeObserver(l);
 		u.observe(p.current), l();
-		let d = () => ie(document.fullscreenElement === m.current);
+		let d = () => re(document.fullscreenElement === m.current);
 		return document.addEventListener("fullscreenchange", d), () => {
 			b.current = !1, de(), u.disconnect(), cancelAnimationFrame(c), document.removeEventListener("fullscreenchange", d), a?.removeEventListener("compositionend", o), i.dispose(), s.dispose(), e.dispose(), g.current = null, _.current = null;
 		};
@@ -29131,19 +29132,19 @@ function Yv({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: 
 		pe,
 		de
 	]), (0, y.useEffect)(() => {
-		z && e.startCommand && !ee.current && v.current && (ee.current = !0, v.current.send({
+		z && e.startCommand && !A.current && v.current && (A.current = !0, v.current.send({
 			type: "input",
 			data: e.startCommand + "\r"
 		}));
 	}, [z, e.startCommand]), (0, y.useEffect)(() => {
 		if (!t) return;
 		let n = requestAnimationFrame(() => {
-			p.current?.clientWidth && _.current?.fit(), p.current?.clientWidth && A === "connected" && !window.matchMedia("(pointer: coarse)").matches && !document.querySelector("dialog[open], [popover]:popover-open") && document.activeElement?.getAttribute("role") !== "tab" && (e.initialCommand ? h.current?.focus() : g.current?.focus());
+			p.current?.clientWidth && _.current?.fit(), p.current?.clientWidth && j === "connected" && !window.matchMedia("(pointer: coarse)").matches && !document.querySelector("dialog[open], [popover]:popover-open") && document.activeElement?.getAttribute("role") !== "tab" && (e.initialCommand ? h.current?.focus() : g.current?.focus());
 		});
 		return () => cancelAnimationFrame(n);
-	}, [t, A]), (0, y.useEffect)(() => {
-		g.current && (g.current.options.fontSize = I, p.current?.clientWidth && _.current?.fit());
-	}, [I]);
+	}, [t, j]), (0, y.useEffect)(() => {
+		g.current && (g.current.options.fontSize = L, p.current?.clientWidth && _.current?.fit());
+	}, [L]);
 	function me(e) {
 		return !v.current || !z ? !1 : (v.current.send({
 			type: "input",
@@ -29151,13 +29152,13 @@ function Yv({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: 
 		}), !0);
 	}
 	function he() {
-		z && !ue.current && v.current && (N && g.current?.paste(N), me("\r") && ne(""), h.current?.focus());
+		z && !ue.current && v.current && (te && g.current?.paste(te), me("\r") && P(""), h.current?.focus());
 	}
 	async function ge() {
 		try {
 			document.fullscreenElement === m.current ? await document.exitFullscreen() : await m.current?.requestFullscreen();
 		} catch {
-			te(d("当前浏览器不支持全屏。", "This browser does not support fullscreen."));
+			ee(d("当前浏览器不支持全屏。", "This browser does not support fullscreen."));
 		}
 	}
 	let _e = (e, t, n) => {
@@ -29206,7 +29207,7 @@ function Yv({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: 
 					children: [
 						/* @__PURE__ */ (0, U.jsx)(Uu, {
 							state: z ? "connected" : B ? "connecting" : "disconnected",
-							label: e.ended ? d("会话已结束", "Session ended") : n ? A === "connecting" ? d("接入中", "Attaching") : A === "disconnected" ? d("后台运行中", "Running in background") : void 0 : d("设备离线", "Device offline")
+							label: e.ended ? d("会话已结束", "Session ended") : n ? j === "connecting" ? d("接入中", "Attaching") : j === "disconnected" ? d("后台运行中", "Running in background") : void 0 : d("设备离线", "Device offline")
 						}),
 						!e.ended && /* @__PURE__ */ (0, U.jsx)(Hu, {
 							local: !0,
@@ -29237,25 +29238,25 @@ function Yv({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: 
 								}),
 								/* @__PURE__ */ (0, U.jsx)("button", {
 									role: "menuitem",
-									onClick: () => F((e) => !e),
+									onClick: () => I((e) => !e),
 									children: d("显示命令输入栏", "Toggle command input")
 								}),
 								/* @__PURE__ */ (0, U.jsx)("button", {
 									role: "menuitem",
-									disabled: I >= 22,
-									onClick: () => re((e) => Math.min(22, e + 1)),
+									disabled: L >= 22,
+									onClick: () => ne((e) => Math.min(22, e + 1)),
 									children: d("放大字号", "Increase font size")
 								}),
 								/* @__PURE__ */ (0, U.jsx)("button", {
 									role: "menuitem",
-									disabled: I <= 10,
-									onClick: () => re((e) => Math.max(10, e - 1)),
+									disabled: L <= 10,
+									onClick: () => ne((e) => Math.max(10, e - 1)),
 									children: d("缩小字号", "Decrease font size")
 								}),
 								/* @__PURE__ */ (0, U.jsx)("button", {
 									role: "menuitem",
 									onClick: () => void ge(),
-									children: L ? d("退出全屏", "Exit fullscreen") : d("全屏", "Fullscreen")
+									children: R ? d("退出全屏", "Exit fullscreen") : d("全屏", "Fullscreen")
 								}),
 								/* @__PURE__ */ (0, U.jsx)("button", {
 									role: "menuitem",
@@ -29274,14 +29275,14 @@ function Yv({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: 
 					]
 				})]
 			}),
-			M && /* @__PURE__ */ (0, U.jsxs)("div", {
+			N && /* @__PURE__ */ (0, U.jsxs)("div", {
 				className: "terminal-alert",
 				role: "alert",
-				children: [/* @__PURE__ */ (0, U.jsx)("span", { children: M }), /* @__PURE__ */ (0, U.jsx)(Hu, {
+				children: [/* @__PURE__ */ (0, U.jsx)("span", { children: N }), /* @__PURE__ */ (0, U.jsx)(Hu, {
 					local: !0,
 					icon: Us,
 					label: d("关闭错误提示", "Dismiss error"),
-					onClick: () => te("")
+					onClick: () => ee("")
 				})]
 			}),
 			ce && /* @__PURE__ */ (0, U.jsx)($l, {
@@ -29298,7 +29299,7 @@ function Yv({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: 
 				}), !B && /* @__PURE__ */ (0, U.jsxs)("div", {
 					className: "terminal-detached",
 					role: "status",
-					children: [/* @__PURE__ */ (0, U.jsx)("span", { children: e.ended ? d("会话已结束", "Session ended") : n ? R ? d("此会话正在另一个窗口或设备上使用。接管后，那边会断开，会话继续运行。", "This session is open in another window or device. Taking over disconnects it there; the session keeps running.") : d("后台运行中，可重新接回", "Running in background. Reattach to continue.") : d("设备离线，恢复后自动接回", "Device offline. Reattaching automatically when it returns.") }), e.ended ? /* @__PURE__ */ (0, U.jsxs)(U.Fragment, { children: [/* @__PURE__ */ (0, U.jsx)(Hu, {
+					children: [/* @__PURE__ */ (0, U.jsx)("span", { children: e.ended ? d("会话已结束", "Session ended") : n ? ie ? d("此会话正在另一个窗口或设备上使用。接管后，那边会断开，会话继续运行。", "This session is open in another window or device. Taking over disconnects it there; the session keeps running.") : d("后台运行中，可重新接回", "Running in background. Reattach to continue.") : d("设备离线，恢复后自动接回", "Device offline. Reattaching automatically when it returns.") }), e.ended ? /* @__PURE__ */ (0, U.jsxs)(U.Fragment, { children: [/* @__PURE__ */ (0, U.jsx)(Hu, {
 						local: !0,
 						tone: "primary",
 						icon: No,
@@ -29309,7 +29310,7 @@ function Yv({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: 
 						local: !0,
 						onClick: a,
 						children: d("关闭标签", "Close tab")
-					})] }) : n && (R ? /* @__PURE__ */ (0, U.jsx)(Hu, {
+					})] }) : n && (ie ? /* @__PURE__ */ (0, U.jsx)(Hu, {
 						local: !0,
 						tone: "primary",
 						icon: Do,
@@ -29342,9 +29343,9 @@ function Yv({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: 
 						/* @__PURE__ */ (0, U.jsx)("button", {
 							className: "terminal-key terminal-input-toggle",
 							"aria-label": d("命令输入栏", "Command input"),
-							"aria-pressed": P,
+							"aria-pressed": F,
 							onClick: () => {
-								F((e) => !e), requestAnimationFrame(() => h.current?.focus());
+								I((e) => !e), requestAnimationFrame(() => h.current?.focus());
 							},
 							children: /* @__PURE__ */ (0, U.jsx)(ga, {
 								size: 18,
@@ -29353,9 +29354,9 @@ function Yv({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: 
 						}),
 						/* @__PURE__ */ (0, U.jsx)("button", {
 							className: "terminal-key terminal-fullscreen",
-							"aria-label": L ? d("退出全屏", "Exit fullscreen") : d("全屏", "Fullscreen"),
+							"aria-label": R ? d("退出全屏", "Exit fullscreen") : d("全屏", "Fullscreen"),
 							onClick: () => void ge(),
-							children: L ? /* @__PURE__ */ (0, U.jsx)(Qa, {
+							children: R ? /* @__PURE__ */ (0, U.jsx)(Qa, {
 								size: 17,
 								"aria-hidden": "true"
 							}) : /* @__PURE__ */ (0, U.jsx)(Wa, {
@@ -29365,7 +29366,7 @@ function Yv({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: 
 						})
 					]
 				}), /* @__PURE__ */ (0, U.jsxs)("form", {
-					className: "terminal-composer" + (P ? " is-shown" : ""),
+					className: "terminal-composer" + (F ? " is-shown" : ""),
 					onSubmit: (e) => {
 						e.preventDefault(), he();
 					},
@@ -29378,14 +29379,14 @@ function Yv({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: 
 						/* @__PURE__ */ (0, U.jsx)("textarea", {
 							id: "command-" + e.id,
 							ref: h,
-							value: N,
+							value: te,
 							rows: 1,
 							disabled: !z,
 							autoCorrect: "off",
 							autoCapitalize: "off",
 							spellCheck: !1,
 							placeholder: d("输入命令，支持中文与粘贴…", "Write a command, then send…"),
-							onChange: (e) => ne(e.target.value),
+							onChange: (e) => P(e.target.value),
 							onCompositionStart: () => {
 								ue.current = !0;
 							},
@@ -29433,7 +29434,7 @@ function ey({ visible: e = !0 }) {
 	let { t, includeLocal: n, localNode: r, manage: i } = Dr(), { nodes: a, displayName: o } = Lc(), s = Qn(), { select: c, consume: l, report: u, launch: d } = s, f = s.selection.node || r || "", p = s.selection.id, m = Xv({
 		node: f,
 		id: p
-	}), [h, g] = (0, y.useState)($v), [_, v] = (0, y.useState)(""), [b, x] = (0, y.useState)(null), [S, C] = (0, y.useState)(!0), [w, T] = (0, y.useState)(""), [E, D] = (0, y.useState)(""), [O, k] = (0, y.useState)(!1), [ee, A] = (0, y.useState)(!1), [j, M] = (0, y.useState)(""), [te, N] = (0, y.useState)(""), [ne, P] = (0, y.useState)(""), [F, I] = (0, y.useState)(null), [re, L] = (0, y.useState)(""), ie = (0, y.useRef)(!0), R = (0, y.useRef)(!1), ae = (0, y.useRef)(0), oe = (0, y.useRef)(!1), se = (0, y.useRef)(""), ce = (0, y.useRef)(null), le = (e) => a.find((t) => t.id === e) || a.find((t) => t.aliases?.includes(e)), ue = le(f), z = f ? !!ue?.available : n, B = (e) => o(e) || (n ? t("当前工作区", "This workspace") : t("选择设备", "Choose a device")), V = (e) => e ? !!le(e)?.available : n, de = b?.sessions || [], fe = de.filter((e) => (e.name + " " + e.cwd).toLowerCase().includes(E.toLowerCase())), pe = h.find((e) => Xv(e) === m), me = (0, y.useRef)(h), he = (0, y.useRef)(V);
+	}), [h, g] = (0, y.useState)($v), [_, v] = (0, y.useState)(""), [b, x] = (0, y.useState)(null), [S, C] = (0, y.useState)(!0), [w, T] = (0, y.useState)(""), [E, D] = (0, y.useState)(""), [O, k] = (0, y.useState)(!1), [A, j] = (0, y.useState)(!1), [M, N] = (0, y.useState)(""), [ee, te] = (0, y.useState)(""), [P, F] = (0, y.useState)(""), [I, L] = (0, y.useState)(null), [ne, R] = (0, y.useState)(""), re = (0, y.useRef)(!0), ie = (0, y.useRef)(!1), ae = (0, y.useRef)(0), oe = (0, y.useRef)(!1), se = (0, y.useRef)(""), ce = (0, y.useRef)(null), le = (e) => a.find((t) => t.id === e) || a.find((t) => t.aliases?.includes(e)), ue = le(f), z = f ? !!ue?.available : n, B = (e) => o(e) || (n ? t("当前工作区", "This workspace") : t("选择设备", "Choose a device")), V = (e) => e ? !!le(e)?.available : n, de = b?.sessions || [], fe = de.filter((e) => (e.name + " " + e.cwd).toLowerCase().includes(E.toLowerCase())), pe = h.find((e) => Xv(e) === m), me = (0, y.useRef)(h), he = (0, y.useRef)(V);
 	me.current = h, he.current = V, (0, y.useEffect)(() => {
 		let e = (e) => (a.find((t) => t.id === e) || a.find((t) => t.aliases?.includes(e)))?.id || e;
 		g((t) => t.some((t) => e(t.node) !== t.node) ? t.map((t) => ({
@@ -29471,7 +29472,7 @@ function ey({ visible: e = !0 }) {
 				node: e,
 				value: await i(e, { operation: "list" })
 			})));
-			if (!ie.current || t !== ae.current) return;
+			if (!re.current || t !== ae.current) return;
 			let r = /* @__PURE__ */ new Map();
 			n.forEach((t, n) => {
 				t.status === "fulfilled" ? r.set(t.value.node, t.value.value) : e[n] === f && T(t.reason instanceof Error ? t.reason.message : String(t.reason));
@@ -29492,21 +29493,21 @@ function ey({ visible: e = !0 }) {
 				};
 			}));
 		} catch (e) {
-			ie.current && t === ae.current && T(e instanceof Error ? e.message : String(e));
+			re.current && t === ae.current && T(e instanceof Error ? e.message : String(e));
 		} finally {
-			ie.current && t === ae.current && C(!1);
+			re.current && t === ae.current && C(!1);
 		}
 	}, [
 		f,
 		z,
 		i
 	]);
-	(0, y.useEffect)(() => (ie.current = !0, () => {
-		ie.current = !1, ae.current++;
+	(0, y.useEffect)(() => (re.current = !0, () => {
+		re.current = !1, ae.current++;
 	}), []), (0, y.useEffect)(() => {
 		ce.current = null, x(null), D(""), T(""), ge(!0);
 		let e = globalThis.setInterval(() => {
-			!document.hidden && !R.current && ge();
+			!document.hidden && !ie.current && ge();
 		}, 15e3);
 		return () => {
 			ae.current++, globalThis.clearInterval(e);
@@ -29564,7 +29565,7 @@ function ey({ visible: e = !0 }) {
 		c(e || {
 			node: "",
 			id: ""
-		}), A(!1), T("");
+		}), j(!1), T("");
 	}
 	function ve(e, n = !1) {
 		let r = {
@@ -29580,7 +29581,7 @@ function ey({ visible: e = !0 }) {
 			}
 			g((e) => [...e, r]);
 		}
-		n && pe && m !== i ? (v(i), A(!1)) : (_ === i && v(m), _e(r));
+		n && pe && m !== i ? (v(i), j(!1)) : (_ === i && v(m), _e(r));
 	}
 	function ye(e) {
 		e === m && (se.current = e);
@@ -29599,7 +29600,7 @@ function ey({ visible: e = !0 }) {
 			inline: "nearest"
 		});
 	}, [m, e]), (0, y.useEffect)(() => {
-		if (!(!d || !e || S || R.current || f !== (d.node === void 0 ? f : d.node || r || "") || z && ce.current !== f) && (l(d.serial), !d.session)) {
+		if (!(!d || !e || S || ie.current || f !== (d.node === void 0 ? f : d.node || r || "") || z && ce.current !== f) && (l(d.serial), !d.session)) {
 			if (!z || !b?.installed) T(f && f !== r ? t("节点终端暂不可用，请检查客户端连接。", "Terminals are unavailable. Check the node connection.") : t("工作区终端暂不可用，请检查 herdr。", "Workspace terminals are unavailable. Check herdr."));
 			else {
 				if (!d.command && !d.fresh) {
@@ -29609,12 +29610,12 @@ function ey({ visible: e = !0 }) {
 						return;
 					}
 				}
-				h.length >= Qv ? T(t("最多同时打开 4 个标签。先关闭一个标签，后台会话会保留。", "Up to 4 tabs can be open. Close a tab to keep its session running.")) : (R.current = !0, k(!0), T(""), i(f, {
+				h.length >= Qv ? T(t("最多同时打开 4 个标签。先关闭一个标签，后台会话会保留。", "Up to 4 tabs can be open. Close a tab to keep its session running.")) : (ie.current = !0, k(!0), T(""), i(f, {
 					operation: "create",
 					name: d.name || Ce(f, d.cwd, d.fresh ? d.command : void 0),
 					cwd: d.cwd || null
 				}).then((e) => {
-					ie.current && (g((t) => [...t, {
+					re.current && (g((t) => [...t, {
 						node: f,
 						id: e.session.id,
 						name: e.session.name,
@@ -29625,9 +29626,9 @@ function ey({ visible: e = !0 }) {
 						id: e.session.id
 					}), ge());
 				}).catch((e) => {
-					ie.current && T(e instanceof Error ? e.message : String(e));
+					re.current && T(e instanceof Error ? e.message : String(e));
 				}).finally(() => {
-					R.current = !1, ie.current && k(!1);
+					ie.current = !1, re.current && k(!1);
 				}));
 			}
 		}
@@ -29644,10 +29645,10 @@ function ey({ visible: e = !0 }) {
 		l
 	]);
 	function xe() {
-		M(""), N(""), P(""), T(""), A(!1), I({ operation: "create" });
+		N(""), te(""), F(""), T(""), j(!1), L({ operation: "create" });
 	}
 	function Se(e, t, n = f) {
-		L(t.name), T(""), A(!1), I({
+		R(t.name), T(""), j(!1), L({
 			operation: e,
 			session: t,
 			node: n
@@ -29659,8 +29660,8 @@ function ey({ visible: e = !0 }) {
 		return i + " " + o;
 	}
 	async function we(e = f, n = "", r = "", a = "", o) {
-		if (R.current) return !1;
-		R.current = !0, ae.current++, k(!0), T("");
+		if (ie.current) return !1;
+		ie.current = !0, ae.current++, k(!0), T("");
 		try {
 			if (!V(e)) throw Error(t("设备离线，请恢复连接后再试。", "Device offline. Try again when it reconnects."));
 			if (!o && h.length >= Qv) throw Error(t("先关闭一个标签再创建；后台会话不会停止。", "Close a tab before creating another. Its session keeps running."));
@@ -29669,7 +29670,7 @@ function ey({ visible: e = !0 }) {
 				name: r.trim() || Ce(e, n),
 				cwd: n.trim() || null
 			});
-			if (!ie.current) return !1;
+			if (!re.current) return !1;
 			let c = {
 				node: e,
 				id: s.session.id,
@@ -29679,9 +29680,9 @@ function ey({ visible: e = !0 }) {
 			};
 			return g((e) => o ? e.map((e) => Xv(e) === Xv(o) ? c : e) : [...e, c]), o && _ === Xv(o) && v(Xv(c)), _e(c), !0;
 		} catch (e) {
-			return ie.current && T(e instanceof Error ? e.message : String(e)), !1;
+			return re.current && T(e instanceof Error ? e.message : String(e)), !1;
 		} finally {
-			R.current = !1, ie.current && (k(!1), ge());
+			ie.current = !1, re.current && (k(!1), ge());
 		}
 	}
 	function Te(e) {
@@ -29691,31 +29692,31 @@ function ey({ visible: e = !0 }) {
 		} : t));
 	}
 	async function Ee() {
-		if (!F || R.current) return;
-		if (F.operation === "create") {
-			await we(f, te, j, ne) && I(null);
+		if (!I || ie.current) return;
+		if (I.operation === "create") {
+			await we(f, ee, M, P) && L(null);
 			return;
 		}
-		let e = F.node;
-		R.current = !0, k(!0), T("");
+		let e = I.node;
+		ie.current = !0, k(!0), T("");
 		try {
 			if (await i(e, {
-				operation: F.operation,
-				id: F.session.id,
-				...F.operation === "rename" ? { name: re.trim() } : {}
-			}), !ie.current) return;
+				operation: I.operation,
+				id: I.session.id,
+				...I.operation === "rename" ? { name: ne.trim() } : {}
+			}), !re.current) return;
 			let t = Xv({
 				node: e,
-				id: F.session.id
+				id: I.session.id
 			});
-			F.operation === "end" ? ye(t) : g((e) => e.map((e) => Xv(e) === t ? {
+			I.operation === "end" ? ye(t) : g((e) => e.map((e) => Xv(e) === t ? {
 				...e,
-				name: re.trim()
-			} : e)), I(null), await ge();
+				name: ne.trim()
+			} : e)), L(null), await ge();
 		} catch (e) {
-			ie.current && T(e instanceof Error ? e.message : String(e));
+			re.current && T(e instanceof Error ? e.message : String(e));
 		} finally {
-			R.current = !1, ie.current && k(!1);
+			ie.current = !1, re.current && k(!1);
 		}
 	}
 	let De = (e) => ({
@@ -29925,8 +29926,8 @@ function ey({ visible: e = !0 }) {
 								className: "terminal-drawer-toggle",
 								type: "button",
 								"aria-label": t("打开会话列表", "Open session list"),
-								"aria-expanded": ee,
-								onClick: () => A(!0),
+								"aria-expanded": A,
+								onClick: () => j(!0),
 								children: /* @__PURE__ */ (0, U.jsx)(xo, {
 									size: 19,
 									"aria-hidden": "true"
@@ -29989,7 +29990,7 @@ function ey({ visible: e = !0 }) {
 							})
 						]
 					}),
-					w && !F && /* @__PURE__ */ (0, U.jsxs)("div", {
+					w && !I && /* @__PURE__ */ (0, U.jsxs)("div", {
 						className: "terminal-alert",
 						role: "alert",
 						children: [/* @__PURE__ */ (0, U.jsx)("span", { children: w }), /* @__PURE__ */ (0, U.jsx)(Hu, {
@@ -30066,16 +30067,16 @@ function ey({ visible: e = !0 }) {
 					})
 				]
 			}),
-			ee && /* @__PURE__ */ (0, U.jsx)(Wu, {
+			A && /* @__PURE__ */ (0, U.jsx)(Wu, {
 				title: t("会话", "Sessions"),
 				className: "terminal-session-drawer",
-				onCancel: () => A(!1),
+				onCancel: () => j(!1),
 				children: ke
 			}),
-			F && /* @__PURE__ */ (0, U.jsx)(Wu, {
-				title: F.operation === "create" ? t("新建会话", "New session") : F.operation === "rename" ? t("重命名会话", "Rename session") : t("结束会话", "End session"),
+			I && /* @__PURE__ */ (0, U.jsx)(Wu, {
+				title: I.operation === "create" ? t("新建会话", "New session") : I.operation === "rename" ? t("重命名会话", "Rename session") : t("结束会话", "End session"),
 				onCancel: () => {
-					O || (I(null), T(""));
+					O || (L(null), T(""));
 				},
 				className: "terminal-session-dialog",
 				children: /* @__PURE__ */ (0, U.jsxs)("form", {
@@ -30086,19 +30087,19 @@ function ey({ visible: e = !0 }) {
 						/* @__PURE__ */ (0, U.jsxs)("p", {
 							className: "terminal-dialog-machine",
 							children: [/* @__PURE__ */ (0, U.jsx)(uc, {
-								node: F.operation === "create" ? f : F.node,
+								node: I.operation === "create" ? f : I.node,
 								size: 16
-							}), B(F.operation === "create" ? f : F.node)]
+							}), B(I.operation === "create" ? f : I.node)]
 						}),
-						F.operation === "create" ? /* @__PURE__ */ (0, U.jsxs)(U.Fragment, { children: [
+						I.operation === "create" ? /* @__PURE__ */ (0, U.jsxs)(U.Fragment, { children: [
 							/* @__PURE__ */ (0, U.jsxs)("label", {
 								className: "field",
 								children: [/* @__PURE__ */ (0, U.jsx)("span", { children: t("会话名称", "Session name") }), /* @__PURE__ */ (0, U.jsx)("input", {
 									autoFocus: !0,
 									maxLength: 80,
-									value: j,
+									value: M,
 									disabled: O,
-									onChange: (e) => M(e.target.value),
+									onChange: (e) => N(e.target.value),
 									placeholder: t("例如：构建任务", "e.g. Build task")
 								})]
 							}),
@@ -30107,9 +30108,9 @@ function ey({ visible: e = !0 }) {
 								children: [/* @__PURE__ */ (0, U.jsx)("summary", { children: t("指定工作目录", "Choose a working directory") }), /* @__PURE__ */ (0, U.jsxs)("label", {
 									className: "field",
 									children: [/* @__PURE__ */ (0, U.jsx)("span", { children: t("工作目录（可选）", "Working directory (optional)") }), /* @__PURE__ */ (0, U.jsx)("input", {
-										value: te,
+										value: ee,
 										disabled: O,
-										onChange: (e) => N(e.target.value),
+										onChange: (e) => te(e.target.value),
 										placeholder: t("使用默认工作目录", "Use the default working directory")
 									})]
 								})]
@@ -30117,9 +30118,9 @@ function ey({ visible: e = !0 }) {
 							/* @__PURE__ */ (0, U.jsxs)("label", {
 								className: "field",
 								children: [/* @__PURE__ */ (0, U.jsx)("span", { children: t("启动命令（可选）", "Start command (optional)") }), /* @__PURE__ */ (0, U.jsx)("input", {
-									value: ne,
+									value: P,
 									disabled: O,
-									onChange: (e) => P(e.target.value),
+									onChange: (e) => F(e.target.value),
 									placeholder: t("例如：npm run dev", "e.g. npm run dev")
 								})]
 							}),
@@ -30127,19 +30128,19 @@ function ey({ visible: e = !0 }) {
 								className: "muted",
 								children: t("创建后自动打开，关闭窗口也不会中断。", "Opens automatically. Closing this window keeps it running.")
 							})
-						] }) : F.operation === "rename" ? /* @__PURE__ */ (0, U.jsxs)("label", {
+						] }) : I.operation === "rename" ? /* @__PURE__ */ (0, U.jsxs)("label", {
 							className: "field",
 							children: [/* @__PURE__ */ (0, U.jsx)("span", { children: t("会话名称", "Session name") }), /* @__PURE__ */ (0, U.jsx)("input", {
 								autoFocus: !0,
 								required: !0,
 								maxLength: 80,
-								value: re,
+								value: ne,
 								disabled: O,
-								onChange: (e) => L(e.target.value)
+								onChange: (e) => R(e.target.value)
 							})]
 						}) : /* @__PURE__ */ (0, U.jsxs)("p", { children: [
 							t("结束“", "End “"),
-							F.session.name,
+							I.session.name,
 							t("”？此会话的命令与后台任务将停止。关闭标签可以保留它们。", "”? Commands and background tasks will stop. Close its tab to keep them running.")
 						] }),
 						w && /* @__PURE__ */ (0, U.jsx)("p", {
@@ -30153,15 +30154,15 @@ function ey({ visible: e = !0 }) {
 								local: !0,
 								disabled: O,
 								onClick: () => {
-									I(null), T("");
+									L(null), T("");
 								},
 								children: t("取消", "Cancel")
 							}), /* @__PURE__ */ (0, U.jsx)(Hu, {
 								local: !0,
 								type: "submit",
-								tone: F.operation === "end" ? "danger" : "primary",
+								tone: I.operation === "end" ? "danger" : "primary",
 								disabled: O,
-								children: O ? t("正在处理…", "Working…") : F.operation === "create" ? t("创建并打开", "Create and open") : F.operation === "rename" ? t("保存", "Save") : t("结束会话", "End session")
+								children: O ? t("正在处理…", "Working…") : I.operation === "create" ? t("创建并打开", "Create and open") : I.operation === "rename" ? t("保存", "Save") : t("结束会话", "End session")
 							})]
 						})
 					]
@@ -31219,13 +31220,13 @@ var Ty = [
 	"latest",
 	"next",
 	"dev"
-], Ey = (e) => e?.phase === "rolled_back" && e.spec === "rollback", Dy = (e) => e?.phase === "failed" || e?.phase === "rolled_back" && !Ey(e), Oy = (e) => e.includes("already in progress"), ky = (e, t) => !!t && e.runtime.version === t && e.runtime.state === "confirmed", Ay = (e, t) => {
+], Ey = (e) => e?.phase === "rolled_back" && e.spec === "rollback", Dy = (e) => e?.phase === "failed" || e?.phase === "rolled_back" && !Ey(e), Oy = (e) => e.includes("already in progress"), ky = (e, t) => !!t && e.version === t && e.runtime.version === t && e.runtime.state === "confirmed", Ay = (e, t) => {
 	if (!t || t.phase !== "failed" && t.phase !== "rolled_back") return !1;
 	let n = e.runtime.version, r = e.runtime.state === "confirmed" && !!n && n !== t.from && n !== t.to, i = !!t.updated_at && Date.now() / 1e3 - t.updated_at > 86400;
 	return r || i;
 }, jy = (e) => e instanceof Error ? e.message : String(e), My = (e) => /not started by the cranibox launcher|cranibox update launch/i.test(e);
 function Ny(e, t) {
-	return My(e) ? /* @__PURE__ */ (0, U.jsxs)(U.Fragment, { children: [
+	return e.startsWith("Active remote sessions") ? t("有远程会话正在使用这台设备。请结束桌面、终端、命令或电脑操作后重新检查。", "Remote sessions are active. End desktop, terminal, command or computer sessions and check again.") : My(e) ? /* @__PURE__ */ (0, U.jsxs)(U.Fragment, { children: [
 		/* @__PURE__ */ (0, U.jsx)("span", { children: t("当前进程未通过启动器运行，暂不支持自动就地重启更新。", "Started outside the Cranibox launcher — automatic in-place restart is unavailable.") }),
 		/* @__PURE__ */ (0, U.jsxs)("details", {
 			className: "cx-inline-details",
@@ -31245,139 +31246,176 @@ function Ny(e, t) {
 		})
 	] }) : e;
 }
-function Py({ node: e }) {
-	return /* @__PURE__ */ (0, U.jsx)(Fy, { node: e }, e);
+function Py(e, t) {
+	let n = (e) => e.split("+")[0].split(/-(.*)/, 2), [r, i] = n(e), [a, o] = n(t), s = (e, t) => {
+		let n = e.split("."), r = t.split(".");
+		for (let e = 0; e < Math.min(n.length, r.length); e++) {
+			let t = n[e], i = r[e];
+			if (t === i) continue;
+			let a = /^\d+$/.test(t);
+			return a === /^\d+$/.test(i) ? a && t.length !== i.length ? t.length - i.length : t > i ? 1 : -1 : a ? -1 : 1;
+		}
+		return n.length - r.length;
+	}, c = s(r, a);
+	return c ? c > 0 : i ? !!o && s(i, o) > 0 : !!o;
 }
 function Fy({ node: e }) {
-	let { api: t, t: n } = G(), [r, i] = (0, y.useState)(null), [a, o] = (0, y.useState)(null), [s, c] = (0, y.useState)("latest"), [l, u] = (0, y.useState)(null), [d, f] = (0, y.useState)(!1), [p, m] = (0, y.useState)(""), [h, g] = (0, y.useState)(!1), [_, v] = (0, y.useState)(!1), [b, x] = (0, y.useState)(!1), [S, C] = (0, y.useState)(!1), [w, T] = (0, y.useState)(!1), [E, D] = (0, y.useState)(!1), O = (0, y.useRef)(!1), k = "/update?node=" + encodeURIComponent(e), ee = (0, y.useCallback)((e, t, n, r = !1) => {
-		x(!1), C(!1), v(!1), u({
+	let { t } = G(), { view: n, reload: r } = dl(), [i, a] = (0, y.useState)(""), o = (0, y.useSyncExternalStore)(Rn, Ln).find((t) => t.target === e && t.capability === "update" && t.state === "pending"), s = n?.devices.find((t) => t.node === e), c = s?.requests.find((e) => e.request.id === o?.requestId && e.request.capability === "update");
+	return !o || !s || !c || !n?.approver.owner_device ? null : /* @__PURE__ */ (0, U.jsxs)("div", {
+		className: "cx-actions",
+		children: [/* @__PURE__ */ (0, U.jsx)("button", {
+			className: "cx-btn primary",
+			onClick: () => a(c.request.id),
+			children: t("在本机审核更新", "Review update here")
+		}), i === c.request.id && /* @__PURE__ */ (0, U.jsx)(bl, {
+			device: s,
+			item: c,
+			approver: n.approver,
+			close: () => a(""),
+			decided: () => {
+				a(""), r();
+			}
+		})]
+	});
+}
+function Iy({ node: e }) {
+	return /* @__PURE__ */ (0, U.jsx)(Ly, { node: e }, e);
+}
+function Ly({ node: e }) {
+	let { api: t, t: n, devices: r } = G(), i = r.find((t) => t.node_id === e)?.name, [a, o] = (0, y.useState)(null), [s, c] = (0, y.useState)(null), [l, u] = (0, y.useState)("latest"), [d, f] = (0, y.useState)(null), [p, m] = (0, y.useState)(!1), [h, g] = (0, y.useState)(""), [_, v] = (0, y.useState)(!1), [b, x] = (0, y.useState)(!1), [S, C] = (0, y.useState)(!1), [w, T] = (0, y.useState)(!1), [E, D] = (0, y.useState)(!1), [O, k] = (0, y.useState)(!1), A = (0, y.useRef)(!1), j = "/update?node=" + encodeURIComponent(e), M = (0, y.useCallback)((e, t, n, r = !1) => {
+		C(!1), T(!1), x(!1), f({
 			id: e,
 			target: t,
 			phase: n,
 			started: Date.now(),
 			full: r
 		});
-	}, []), A = (0, y.useCallback)(async (e = !1, n = !1) => {
-		f(!0), m("");
+	}, []), N = (0, y.useCallback)(async (e = !1, n = !1) => {
+		m(!0), g("");
 		try {
-			let r = await t.call("GET", k + (e ? "&check=1" : ""), void 0, { background: !n });
-			if (!O.current) return;
-			g(!1);
-			let a = Ay(r, r.status) ? null : r.status;
-			i(r), o(a), C(!1);
-			let s = !!a && (a.phase === "done" || Ey(a)) && ky(r, a.to);
-			x(s);
-			let c = a?.phase === "done" && r.runtime.state === "confirmed";
-			a && !Dy(a) && !s && !c ? ee(a.id, a.to, a.phase, !!a.full) : (u(null), v(!1));
+			let r = await t.call("GET", j + (e ? "&check=1" : ""), void 0, { background: !n });
+			if (!A.current) return;
+			v(!1);
+			let i = Ay(r, r.status) ? null : r.status;
+			!e && r.runtime.version?.includes("-dev.") && u("dev"), o(r), c(i), T(!1);
+			let a = !!i && (i.phase === "done" || Ey(i)) && ky(r, i.to) && (!i.full || r.shell?.version === i.to);
+			C(a);
+			let s = i?.phase === "done" && r.runtime.state === "confirmed";
+			i && !Dy(i) && !a && !s ? M(i.id, i.to, i.phase, !!i.full) : (f(null), x(!1));
 		} catch (e) {
-			if (!O.current) return;
+			if (!A.current) return;
 			let t = e && typeof e == "object" && "code" in e ? String(e.code) : "", r = jy(e);
-			!n && (t === "capability_off" || r === "capability_off") ? g(!0) : m(r);
+			!n && (t === "capability_off" || r === "capability_off") ? v(!0) : g(r);
 		} finally {
-			O.current && f(!1);
+			A.current && m(!1);
 		}
 	}, [
 		t,
-		k,
-		ee
+		j,
+		M
 	]);
-	(0, y.useEffect)(() => (O.current = !0, A(!1, !1), () => {
-		O.current = !1;
-	}), [A]), (0, y.useEffect)(() => {
-		if (!l) return;
-		let n = !1, r, a = l.target, s = l.phase, c = () => {
-			n = !0, clearTimeout(r), clearTimeout(d), u(null), v(!1);
-		}, d = setTimeout(() => {
-			c(), C(!0);
-		}, Math.max(0, 3e5 - (Date.now() - l.started)));
-		async function f() {
-			let u = null, d = "";
+	(0, y.useEffect)(() => (A.current = !0, N(!1, !1), () => {
+		A.current = !1;
+	}), [N]), (0, y.useEffect)(() => {
+		if (!d) return;
+		let r = !1, i, a = d.target, s = d.phase, l = () => {
+			r = !0, clearTimeout(i), clearTimeout(u), f(null), x(!1);
+		}, u = setTimeout(() => {
+			l(), T(!0);
+		}, Math.max(0, 3e5 - (Date.now() - d.started)));
+		async function p() {
+			let u = null, f = "";
 			try {
-				u = await t.call("GET", "/update/" + encodeURIComponent(l.id) + "?node=" + encodeURIComponent(e));
+				u = await t.call("GET", "/update/" + encodeURIComponent(d.id) + "?node=" + encodeURIComponent(e));
 			} catch (e) {
-				d = jy(e);
+				f = jy(e);
 			}
-			if (!n) {
-				if (u && (s = u.phase, a = u.to || a, o(u), m(""), Dy(u))) c();
+			if (!r) {
+				if (u && (s = u.phase, a = u.to || a, c(u), g(""), Dy(u))) l();
 				else {
 					if (s === "activated" || s === "done" || s === "rolled_back" || !u) {
-						v(!0);
+						x(!0);
 						try {
-							let e = await t.call("GET", k);
-							if (n) return;
-							i((t) => ({
+							let e = await t.call("GET", j);
+							if (r) return;
+							o((t) => ({
 								...e,
 								available: t?.available,
 								available_error: t?.available_error
 							}));
-							let r = e.status;
-							if (r?.id === l.id && (o(r), s = r.phase, a = r.to || a, Dy(r))) {
-								m(""), c();
+							let i = e.status;
+							if (i?.id === d.id && (c(i), s = i.phase, a = i.to || a, Dy(i))) {
+								g(""), l();
 								return;
 							}
-							if (ky(e, a)) {
-								m(""), x(!0), c();
+							if (d.full && ky(e, a) && e.shell?.version !== a) {
+								if (i?.warning || i?.phase === "done" && i.from !== i.to) {
+									g(n("运行时已更新，桌面应用未切换到目标版本。", "Runtime updated, but the desktop app is still on another version.")), l();
+									return;
+								}
+							} else if (ky(e, a)) {
+								g(""), C(!0), l();
 								return;
 							}
-							let d = u?.from || r?.from;
-							if (s === "done" && e.runtime.state === "confirmed" && e.runtime.version && d && e.runtime.version !== d) {
-								m(""), x(!1), c();
+							let f = u?.from || i?.from;
+							if (e.runtime.version !== a && s === "done" && e.runtime.state === "confirmed" && e.runtime.version && f && e.runtime.version !== f) {
+								g(""), C(!1), l();
 								return;
 							}
 						} catch (e) {
-							d = jy(e);
+							f = jy(e);
 						}
-						if (n) return;
+						if (r) return;
 						let e = s === "activated" || s === "done" || s === "rolled_back";
-						v(e || l.full), m(e || l.full ? "" : d);
+						x(e || d.full), g(e || d.full ? "" : f);
 					}
-					n || (r = setTimeout(() => void f(), 2e3));
+					r || (i = setTimeout(() => void p(), 2e3));
 				}
 			}
 		}
-		return r = setTimeout(() => void f(), 2e3), () => {
-			n = !0, clearTimeout(r), clearTimeout(d);
+		return i = setTimeout(() => void p(), 2e3), () => {
+			r = !0, clearTimeout(i), clearTimeout(u);
 		};
 	}, [
 		t,
 		e,
-		k,
-		l
+		j,
+		d
 	]);
-	async function j(n, i, a = !1) {
-		f(!0), m(""), C(!1), x(!1);
+	async function ee(n, r, i = !1) {
+		m(!0), g(""), T(!1), C(!1);
 		try {
 			if (n === "apply") {
-				let c = {
+				let o = {
 					node: e,
 					action: n,
-					spec: i || s,
-					...a || P ? { full: !0 } : {}
-				}, l = await t.call("POST", "/update", c);
-				if (!O.current) return;
-				o(null), ee(l.id, i || r?.available?.[s] || null, "resolving", a || P);
+					spec: r || (e === "self" ? l : F || l),
+					...i || L ? { full: !0 } : {}
+				}, s = await t.call("POST", "/update", o);
+				if (!A.current) return;
+				c(null), M(s.id, r || a?.available?.[l] || null, "resolving", i || L);
 			} else if (n === "rollback") {
 				let r = await t.call("POST", "/update", {
 					node: e,
 					action: n
 				});
-				if (!O.current) return;
-				T(!1), o(r), Dy(r) || ee(r.id, r.to, r.phase);
+				if (!A.current) return;
+				D(!1), c(r), Dy(r) || M(r.id, r.to, r.phase);
 			} else {
 				let r = await t.call("POST", "/update", {
 					node: e,
 					action: n
 				});
-				if (!O.current) return;
-				r.needs_restart ? (D(!0), Gn() && (await Kn("restart"), O.current && v(!0))) : await A();
+				if (!A.current) return;
+				r.needs_restart ? (k(!0), Gn() && (await Kn("restart"), A.current && x(!0))) : await N();
 			}
 		} catch (e) {
-			O.current && m(jy(e));
+			A.current && g(jy(e));
 		} finally {
-			O.current && f(!1);
+			A.current && m(!1);
 		}
 	}
-	let M = {
+	let te = {
 		resolving: n("正在解析版本…", "Resolving version…"),
 		downloading: n("正在下载…", "Downloading…"),
 		verifying: n("正在验证…", "Verifying…"),
@@ -31386,7 +31424,7 @@ function Fy({ node: e }) {
 		done: n("已完成", "Done"),
 		failed: n("更新失败", "Update failed"),
 		rolled_back: n("已回滚", "Rolled back")
-	}, te = d || !!l || E, N = r?.available?.[s], ne = r?.shell, P = !!r?.self && Gn() && !!ne?.can_install, F = !!N && N !== r?.runtime.version, I = a?.phase === "done" && !!r?.runtime.version && r.runtime.version !== a.to, re = a?.total && a.total > 0 ? Math.max(0, Math.min(100, a.downloaded / a.total * 100)) : void 0;
+	}, P = p || !!d || O, F = a?.available?.[l], I = a?.shell, L = !!I?.can_install && (a?.self ? Gn() : !!a?.remote_full), ne = !!F && Py(F, a?.runtime.version || a?.version || "0.0.0"), R = s?.phase === "done" && !!a?.runtime.version && a.runtime.version !== s.to, re = s?.total && s.total > 0 ? Math.max(0, Math.min(100, s.downloaded / s.total * 100)) : void 0;
 	return /* @__PURE__ */ (0, U.jsxs)(dc, {
 		label: n("更新", "Updates"),
 		className: "cx-update-panel cx-stack",
@@ -31401,76 +31439,77 @@ function Fy({ node: e }) {
 					})
 				}), /* @__PURE__ */ (0, U.jsx)("div", {
 					className: "cx-grow",
-					children: /* @__PURE__ */ (0, U.jsx)("h3", { children: n("更新", "Updates") })
+					children: /* @__PURE__ */ (0, U.jsxs)("h3", { children: [n("更新", "Updates"), i && " · " + i] })
 				})]
 			}),
-			!r && d && /* @__PURE__ */ (0, U.jsx)("p", {
+			e !== "self" && p && /* @__PURE__ */ (0, U.jsx)(Fy, { node: e }),
+			!a && p && /* @__PURE__ */ (0, U.jsx)("p", {
 				role: "status",
 				className: "cx-muted",
 				children: n("正在读取更新状态…", "Loading update status…")
 			}),
-			p && /* @__PURE__ */ (0, U.jsx)(q, {
-				action: !te && /* @__PURE__ */ (0, U.jsx)("button", {
+			h && /* @__PURE__ */ (0, U.jsx)(q, {
+				action: !P && /* @__PURE__ */ (0, U.jsx)("button", {
 					className: "cx-btn small",
-					onClick: () => void A(!1, !0),
+					onClick: () => void N(!1, !0),
 					children: n("重试", "Retry")
 				}),
-				children: p
+				children: h
 			}),
-			!p && !r && h && /* @__PURE__ */ (0, U.jsx)("p", {
+			!h && !a && _ && /* @__PURE__ */ (0, U.jsx)("p", {
 				className: "cx-muted cx-small",
 				children: n("目标设备未开启远程更新权限。如需远程检查或安装更新，请先在对方设备的访问权限中开启「远程更新」。", "Remote updates are turned off on this device. Enable Remote updates in its access settings to check or install updates remotely.")
 			}),
-			S && /* @__PURE__ */ (0, U.jsxs)(q, { children: [
+			w && /* @__PURE__ */ (0, U.jsxs)(q, { children: [
 				n("5 分钟内未能确认更新。请检查设备是否在线，然后重试读取状态。", "The update could not be confirmed within 5 minutes. Check that the device is online, then retry loading its status."),
 				" ",
 				/* @__PURE__ */ (0, U.jsx)("button", {
 					className: "cx-btn small",
-					onClick: () => void A(!1, !0),
+					onClick: () => void N(!1, !0),
 					children: n("重试", "Retry")
 				})
 			] }),
-			r && /* @__PURE__ */ (0, U.jsxs)(U.Fragment, { children: [
+			a && /* @__PURE__ */ (0, U.jsxs)(U.Fragment, { children: [
 				/* @__PURE__ */ (0, U.jsxs)("dl", {
 					className: "cx-facts",
 					children: [
-						/* @__PURE__ */ (0, U.jsxs)("div", { children: [/* @__PURE__ */ (0, U.jsx)("dt", { children: n("运行版本", "Running version") }), /* @__PURE__ */ (0, U.jsx)("dd", { children: r.version })] }),
+						/* @__PURE__ */ (0, U.jsxs)("div", { children: [/* @__PURE__ */ (0, U.jsx)("dt", { children: n("运行版本", "Running version") }), /* @__PURE__ */ (0, U.jsx)("dd", { children: a.version })] }),
 						/* @__PURE__ */ (0, U.jsxs)("div", { children: [/* @__PURE__ */ (0, U.jsx)("dt", { children: n("平台", "Platform") }), /* @__PURE__ */ (0, U.jsxs)("dd", { children: [
-							r.runtime.os,
+							a.runtime.os,
 							" / ",
-							r.runtime.arch
+							a.runtime.arch
 						] })] }),
-						/* @__PURE__ */ (0, U.jsxs)("div", { children: [/* @__PURE__ */ (0, U.jsx)("dt", { children: n("状态", "State") }), /* @__PURE__ */ (0, U.jsx)("dd", { children: r.runtime.state === "pending" ? n("等待确认", "Awaiting confirmation") : r.runtime.state === "confirmed" ? n("已确认", "Confirmed") : "—" })] }),
-						ne && /* @__PURE__ */ (0, U.jsxs)("div", { children: [/* @__PURE__ */ (0, U.jsx)("dt", { children: n("桌面应用", "Desktop app") }), /* @__PURE__ */ (0, U.jsx)("dd", { children: ne.version || "—" })] })
+						/* @__PURE__ */ (0, U.jsxs)("div", { children: [/* @__PURE__ */ (0, U.jsx)("dt", { children: n("状态", "State") }), /* @__PURE__ */ (0, U.jsx)("dd", { children: a.runtime.state === "pending" ? n("等待确认", "Awaiting confirmation") : a.runtime.state === "confirmed" ? n("已确认", "Confirmed") : "—" })] }),
+						I && /* @__PURE__ */ (0, U.jsxs)("div", { children: [/* @__PURE__ */ (0, U.jsx)("dt", { children: n("桌面应用", "Desktop app") }), /* @__PURE__ */ (0, U.jsx)("dd", { children: I.version || "—" })] })
 					]
 				}),
-				ne?.outdated && !(P && F) && /* @__PURE__ */ (0, U.jsxs)(q, {
+				I?.outdated && !(L && ne) && /* @__PURE__ */ (0, U.jsxs)(q, {
 					tone: "info",
 					children: [
 						n("桌面应用版本较旧，部分功能需要完整更新。", "The desktop app is older than this version; some features need a full update."),
 						" ",
-						P && r.runtime.version ? /* @__PURE__ */ (0, U.jsx)("button", {
+						L && a.runtime.version ? /* @__PURE__ */ (0, U.jsx)("button", {
 							className: "cx-btn small",
-							disabled: te || !r.runtime.can_update,
-							onClick: () => void j("apply", r.runtime.version, !0),
+							disabled: P || !a.runtime.can_update,
+							onClick: () => void ee("apply", a.runtime.version, !0),
 							children: n("完整更新", "Full update")
 						}) : /* @__PURE__ */ (0, U.jsx)("span", {
 							className: "cx-muted",
-							children: r.self ? ne.reason : n("请在那台设备上打开 Cranibox 完成更新。", "Open Cranibox on that device to finish the update.")
+							children: a.self ? I.reason : n("请在那台设备上打开 Cranibox 完成更新。", "Open Cranibox on that device to finish the update.")
 						})
 					]
 				}),
-				!r.runtime.managed && /* @__PURE__ */ (0, U.jsx)("p", {
+				!a.runtime.managed && /* @__PURE__ */ (0, U.jsx)("p", {
 					className: "cx-muted",
 					children: e === "self" ? n("远程更新需要由 Cranibox 管理版本并在更新后重启设备进程。请先在这台设备上启用远程更新，再重启 Cranibox 使其生效。", "Remote updates require Cranibox to manage versions and restart the device process after updating. Enable remote updates on this device, then restart Cranibox to activate them.") : n("远程更新需要由 Cranibox 管理版本。请在那台设备上启用远程更新并重启 Cranibox。", "Remote updates require Cranibox to manage versions. Enable remote updates on that device itself and restart Cranibox.")
 				}),
-				r.runtime.reasons.some(Oy) && !l && /* @__PURE__ */ (0, U.jsx)("p", {
+				a.runtime.reasons.some(Oy) && !d && /* @__PURE__ */ (0, U.jsx)("p", {
 					role: "status",
 					className: "cx-muted cx-small",
-					children: r.runtime.state === "pending" ? n("新版本已启动，稳定运行约 20 秒后自动确认；确认前不能开始新的更新。", "The new version is running and is confirmed after about 20 seconds of stable operation. A new update can start after that.") : n("正在更新，完成前不能开始新的更新。", "An update is in progress. A new update can start after it finishes.")
+					children: a.runtime.state === "pending" ? n("新版本已启动，稳定运行约 20 秒后自动确认；确认前不能开始新的更新。", "The new version is running and is confirmed after about 20 seconds of stable operation. A new update can start after that.") : n("正在更新，完成前不能开始新的更新。", "An update is in progress. A new update can start after it finishes.")
 				}),
-				!r.runtime.can_update && r.runtime.reasons.some((e) => !Oy(e)) && (() => {
-					let e = r.runtime.reasons.filter((e) => !Oy(e));
+				!a.runtime.can_update && a.runtime.reasons.some((e) => !Oy(e)) && (() => {
+					let e = a.runtime.reasons.filter((e) => !Oy(e));
 					return e.length === 1 && My(e[0]) ? /* @__PURE__ */ (0, U.jsx)(q, {
 						tone: "info",
 						children: Ny(e[0], n)
@@ -31479,27 +31518,35 @@ function Fy({ node: e }) {
 						children: [n("这台设备目前无法自行更新。", "This device cannot update itself right now."), /* @__PURE__ */ (0, U.jsx)("ul", { children: e.map((e, t) => /* @__PURE__ */ (0, U.jsx)("li", { children: Ny(e, n) }, t)) })]
 					});
 				})(),
-				r.available_error && /* @__PURE__ */ (0, U.jsx)(q, {
+				a.available_error && /* @__PURE__ */ (0, U.jsx)(q, {
 					tone: "info",
-					children: r.available_error
+					children: a.available_error
 				}),
-				r.available && /* @__PURE__ */ (0, U.jsxs)("label", {
+				a.available && /* @__PURE__ */ (0, U.jsxs)("label", {
 					className: "cx-field",
 					children: [n("更新频道", "Update channel"), /* @__PURE__ */ (0, U.jsx)("select", {
-						value: s,
-						disabled: te,
-						onChange: (e) => c(e.target.value),
+						value: l,
+						disabled: P,
+						onChange: (e) => u(e.target.value),
 						children: Ty.map((e) => /* @__PURE__ */ (0, U.jsxs)("option", {
 							value: e,
 							children: [
 								e,
 								" · ",
-								r.available?.[e] || n("暂无可用版本", "No version available")
+								a.available?.[e] || n("暂无可用版本", "No version available")
 							]
 						}, e))
 					})]
 				}),
-				P && F && /* @__PURE__ */ (0, U.jsx)("p", {
+				a.available && F && !ne && /* @__PURE__ */ (0, U.jsx)("p", {
+					className: "cx-muted cx-small",
+					children: n("当前版本已是该频道的最新版本或更高。", "Already at or ahead of this channel.")
+				}),
+				!a.self && !L && I && /* @__PURE__ */ (0, U.jsx)("p", {
+					className: "cx-muted cx-small",
+					children: n("此设备仅支持远程更新运行时，桌面应用将保留现有版本。", "Remote updates on this device replace only the runtime.")
+				}),
+				L && ne && /* @__PURE__ */ (0, U.jsx)("p", {
 					className: "cx-muted cx-small",
 					children: n("将同时更新桌面应用，完成后 Cranibox 会整体重启。", "The desktop app is updated too; Cranibox then restarts.")
 				}),
@@ -31508,89 +31555,89 @@ function Fy({ node: e }) {
 					children: [
 						/* @__PURE__ */ (0, U.jsx)("button", {
 							className: "cx-btn",
-							disabled: te,
-							onClick: () => void A(!0, !0),
+							disabled: P,
+							onClick: () => void N(!0, !0),
 							children: n("检查更新", "Check for updates")
 						}),
-						r.available && /* @__PURE__ */ (0, U.jsx)("button", {
+						a.available && /* @__PURE__ */ (0, U.jsx)("button", {
 							className: "cx-btn primary",
-							disabled: te || !r.runtime.can_update || !N,
-							onClick: () => void j("apply"),
-							children: N ? n("更新到 " + N, "Update to " + N) : n("暂无可用版本", "No version available")
+							disabled: P || !a.runtime.can_update || !ne,
+							onClick: () => void ee("apply"),
+							children: F ? ne ? n("更新到 " + F, "Update to " + F) : n("已是最新", "Up to date") : n("暂无可用版本", "No version available")
 						}),
-						r.runtime.managed && /* @__PURE__ */ (0, U.jsx)("button", {
+						a.runtime.managed && /* @__PURE__ */ (0, U.jsx)("button", {
 							className: "cx-btn",
-							disabled: te,
-							onClick: () => T(!0),
+							disabled: P || !a.runtime.can_update,
+							onClick: () => D(!0),
 							children: n("回滚到上一版本", "Roll back")
 						}),
-						e === "self" && !r.runtime.managed && /* @__PURE__ */ (0, U.jsx)("button", {
+						e === "self" && !a.runtime.managed && /* @__PURE__ */ (0, U.jsx)("button", {
 							className: "cx-btn primary",
-							disabled: te,
-							onClick: () => void j("adopt"),
+							disabled: P,
+							onClick: () => void ee("adopt"),
 							children: n("启用远程更新", "Enable remote updates")
 						})
 					]
 				})
 			] }),
-			(a || l || b) && /* @__PURE__ */ (0, U.jsxs)("div", {
+			(s || d || S) && /* @__PURE__ */ (0, U.jsxs)("div", {
 				className: "cx-stack",
 				"aria-live": "polite",
 				children: [
 					/* @__PURE__ */ (0, U.jsxs)("div", { children: [/* @__PURE__ */ (0, U.jsx)(fc, {
-						tone: Dy(a) ? "bad" : b ? "good" : "info",
-						children: b ? Ey(a) ? n("已回滚", "Rolled back") : n("已更新", "Updated") : Ey(a) ? n("正在回滚", "Rolling back") : M[a?.phase || "resolving"]
-					}), a && /* @__PURE__ */ (0, U.jsxs)("span", {
+						tone: Dy(s) ? "bad" : S ? "good" : "info",
+						children: S ? Ey(s) ? n("已回滚", "Rolled back") : n("已更新", "Updated") : Ey(s) ? n("正在回滚", "Rolling back") : te[s?.phase || "resolving"]
+					}), s && /* @__PURE__ */ (0, U.jsxs)("span", {
 						className: "cx-muted cx-small",
 						children: [
 							" ",
-							I && n("上次更新：", "Previous update: "),
-							a.from || "—",
+							R && n("上次更新：", "Previous update: "),
+							s.from || "—",
 							" → ",
-							a.to || a.spec
+							s.to || s.spec
 						]
 					})] }),
-					a?.phase === "downloading" && /* @__PURE__ */ (0, U.jsx)("progress", {
+					s?.phase === "downloading" && /* @__PURE__ */ (0, U.jsx)("progress", {
 						className: "cx-update-progress",
 						"aria-label": n("下载进度", "Download progress"),
 						max: 100,
 						value: re
 					}),
-					a?.warning && /* @__PURE__ */ (0, U.jsx)(q, {
+					s?.warning && /* @__PURE__ */ (0, U.jsx)(q, {
 						tone: "warn",
-						children: a.warning
+						children: s.warning
 					}),
-					Dy(a) && /* @__PURE__ */ (0, U.jsxs)(q, { children: [a?.phase === "rolled_back" && /* @__PURE__ */ (0, U.jsx)("p", { children: n("新版本没有通过健康检查，已自动恢复。", "The new version was not healthy and was restored automatically.") }), a?.error || (a?.phase === "failed" ? n("更新失败，请重试。", "The update failed. Please try again.") : "")] })
+					Dy(s) && /* @__PURE__ */ (0, U.jsxs)(q, { children: [s?.phase === "rolled_back" && /* @__PURE__ */ (0, U.jsx)("p", { children: n("新版本没有通过健康检查，已自动恢复。", "The new version was not healthy and was restored automatically.") }), s?.error || (s?.phase === "failed" ? n("更新失败，请重试。", "The update failed. Please try again.") : "")] })
 				]
 			}),
-			_ && !E && /* @__PURE__ */ (0, U.jsx)("p", {
+			b && !O && /* @__PURE__ */ (0, U.jsx)("p", {
 				role: "status",
-				children: Ey(a) ? n("正在重启到上一版本…", "Restarting into the previous version…") : l?.full ? n("正在更新并重启 Cranibox…", "Updating and restarting Cranibox…") : n("正在重启，等待设备确认新版本…", "Restarting… waiting for the device to confirm the new version.")
+				children: Ey(s) ? n("正在重启到上一版本…", "Restarting into the previous version…") : d?.full ? n("正在更新并重启 Cranibox…", "Updating and restarting Cranibox…") : n("正在重启，等待设备确认新版本…", "Restarting… waiting for the device to confirm the new version.")
 			}),
-			E && /* @__PURE__ */ (0, U.jsxs)(q, {
+			O && /* @__PURE__ */ (0, U.jsxs)(q, {
 				tone: "info",
-				children: [n("已启用远程更新。", "Remote updates are enabled. "), Gn() && !p ? n("正在重启 Cranibox…", "Restarting Cranibox…") : /* @__PURE__ */ (0, U.jsxs)(U.Fragment, { children: [n("请重启设备进程：", "Restart the device process with: "), /* @__PURE__ */ (0, U.jsx)("code", { children: "cranibox update launch" })] })]
+				children: [n("已启用远程更新。", "Remote updates are enabled. "), Gn() && !h ? n("正在重启 Cranibox…", "Restarting Cranibox…") : /* @__PURE__ */ (0, U.jsxs)(U.Fragment, { children: [n("请重启设备进程：", "Restart the device process with: "), /* @__PURE__ */ (0, U.jsx)("code", { children: "cranibox update launch" })] })]
 			}),
-			w && /* @__PURE__ */ (0, U.jsxs)(yc, {
+			E && /* @__PURE__ */ (0, U.jsxs)(yc, {
 				title: n("回滚到上一版本？", "Roll back to the previous version?"),
 				t: n,
 				onClose: () => {
-					d || T(!1);
+					p || D(!1);
 				},
 				children: [
 					/* @__PURE__ */ (0, U.jsx)("p", { children: n("设备将切换到上一版本并重启，连接会暂时中断。", "The device will switch to the previous version and restart. Its connection will be interrupted briefly.") }),
-					p && /* @__PURE__ */ (0, U.jsx)(q, { children: p }),
+					h && /* @__PURE__ */ (0, U.jsx)(q, { children: h }),
 					/* @__PURE__ */ (0, U.jsxs)("div", {
 						className: "cx-actions",
 						children: [/* @__PURE__ */ (0, U.jsx)("button", {
 							className: "cx-btn",
-							disabled: d,
-							onClick: () => T(!1),
+							disabled: p,
+							onClick: () => D(!1),
 							children: n("取消", "Cancel")
 						}), /* @__PURE__ */ (0, U.jsx)("button", {
 							className: "cx-btn danger",
-							disabled: d,
-							onClick: () => void j("rollback"),
+							disabled: p,
+							onClick: () => void ee("rollback"),
 							children: n("确认回滚", "Confirm rollback")
 						})]
 					})
@@ -31601,7 +31648,40 @@ function Fy({ node: e }) {
 }
 //#endregion
 //#region src/app/Connections.tsx
-function Iy() {
+function Ry() {
+	let { devices: e, t } = G(), [n, r] = (0, y.useState)("self"), i = e.filter((e) => Ec(e) || e.same_identity), a = i.find((e) => n === "self" ? Ec(e) : e.node_id === n);
+	return /* @__PURE__ */ (0, U.jsxs)("div", {
+		className: "cx-stack",
+		children: [i.length > 1 && /* @__PURE__ */ (0, U.jsx)("div", {
+			className: "cx-actions",
+			role: "group",
+			"aria-label": t("更新设备", "Update device"),
+			children: i.map((e) => {
+				let i = Ec(e) ? "self" : e.node_id, a = i !== "self" && !e.online;
+				return /* @__PURE__ */ (0, U.jsxs)("button", {
+					type: "button",
+					className: "cx-btn small" + (i === n ? " primary" : ""),
+					"aria-pressed": i === n,
+					disabled: a,
+					onClick: () => r(i),
+					children: [
+						/* @__PURE__ */ (0, U.jsx)(lc, {
+							device: e,
+							size: 15
+						}),
+						e.name,
+						i === "self" ? t(" · 本机", " · This device") : a ? t(" · 离线", " · Offline") : ""
+					]
+				}, i);
+			})
+		}), n === "self" || a ? /* @__PURE__ */ (0, U.jsx)(Iy, { node: n }) : /* @__PURE__ */ (0, U.jsx)("button", {
+			className: "cx-btn",
+			onClick: () => r("self"),
+			children: t("返回本机更新", "Back to this device")
+		})]
+	});
+}
+function zy() {
 	let { t: e, theme: t, setTheme: n, locale: r, setLocale: i } = G(), a = [
 		[
 			"system",
@@ -31623,7 +31703,7 @@ function Iy() {
 		className: "cx-stack loose",
 		children: [
 			Gn() && /* @__PURE__ */ (0, U.jsx)(wy, { section: "app" }),
-			/* @__PURE__ */ (0, U.jsx)(Py, { node: "self" }),
+			/* @__PURE__ */ (0, U.jsx)(Ry, {}),
 			/* @__PURE__ */ (0, U.jsxs)("div", {
 				className: "cx-grouped-list cx-preferences",
 				children: [
@@ -31729,7 +31809,7 @@ function Iy() {
 }
 //#endregion
 //#region src/devices/BrowserTargetPanel.tsx
-function Ly({ client: e, node: t, language: n }) {
+function By({ client: e, node: t, language: n }) {
 	let r = (e, t) => n.startsWith("zh") ? e : t, [i, a] = (0, y.useState)(!1), [o, s] = (0, y.useState)(!1), [c, l] = (0, y.useState)(""), [u, d] = (0, y.useState)(), f = (0, y.useRef)(0), p = (0, y.useRef)(!0);
 	(0, y.useEffect)(() => (p.current = !0, () => {
 		p.current = !1, ++f.current;
@@ -31815,14 +31895,14 @@ function Ly({ client: e, node: t, language: n }) {
 }
 //#endregion
 //#region src/app/DeviceGraph.tsx
-var Ry = 960, zy = 520, By = {
+var Vy = 960, Hy = 520, Uy = {
 	x: 480,
 	y: 262
-}, Vy = 30, Hy = {
+}, Wy = 30, Gy = {
 	w: 184,
 	h: 56
-}, Uy = 128, Wy = 832, Gy = 92, Ky = 432, qy = 6, Jy = 9e5;
-function Yy() {
+}, Ky = 128, qy = 832, Jy = 92, Yy = 432, Xy = 6, Zy = 9e5;
+function Qy() {
 	let { api: e } = G(), [t, n] = (0, y.useState)(null);
 	return (0, y.useEffect)(() => {
 		let t = !0, r = !1;
@@ -31844,15 +31924,15 @@ function Yy() {
 		};
 	}, [e]), t;
 }
-function Xy(e, t) {
+function $y(e, t) {
 	return e.length > t ? e.slice(0, t - 1) + "…" : e;
 }
-function Zy(e, t = Gy, n = Ky) {
+function eb(e, t = Jy, n = Yy) {
 	if (e <= 1) return [(t + n) / 2];
 	let r = Math.min(84, (n - t) / (e - 1)), i = (t + n) / 2 - r * (e - 1) / 2;
 	return Array.from({ length: e }, (e, t) => i + t * r);
 }
-function Qy(e, t, n) {
+function tb(e, t, n) {
 	let r = new Map(e.map((e) => [e.node_id, e])), i = e.find(Ec)?.node_id || "", a = /* @__PURE__ */ new Map();
 	for (let e of t?.nodes || []) a.set(e.id, {
 		name: e.name,
@@ -31893,7 +31973,7 @@ function Qy(e, t, n) {
 		...f("guest"),
 		...f("controller"),
 		...f("host")
-	], h = Math.max(0, p.length - qy) + Math.max(0, m.length - qy), g = /* @__PURE__ */ new Map(), _ = d.length <= 1 ? 0 : Math.min(158, 64 + d.length * 24), v = _ * .68, y = (e, t) => e.map(c).join(t), b = (e, t, n) => o.filter((r) => r.kind === t && (n ? r.from === e : r.to === e)).map((e) => n ? e.to : e.from), x = (e, t) => {
+	], h = Math.max(0, p.length - Xy) + Math.max(0, m.length - Xy), g = /* @__PURE__ */ new Map(), _ = d.length <= 1 ? 0 : Math.min(158, 64 + d.length * 24), v = _ * .68, y = (e, t) => e.map(c).join(t), b = (e, t, n) => o.filter((r) => r.kind === t && (n ? r.from === e : r.to === e)).map((e) => n ? e.to : e.from), x = (e, t) => {
 		let a = r.get(e), o = n("、", ", ");
 		if (t === "peer") return e === i ? n("本机", "This device") : a && !a.online ? n("离线", "Offline") : a?.badges.includes("hub") ? n("常驻节点", "Always on") : "";
 		if (t === "controlled") {
@@ -31926,22 +32006,22 @@ function Qy(e, t, n) {
 	d.forEach((e, t) => {
 		let n = (-150 + t * 360 / d.length) * Math.PI / 180;
 		S(e, {
-			x: By.x + _ * Math.cos(n),
-			y: By.y + v * Math.sin(n)
+			x: Uy.x + _ * Math.cos(n),
+			y: Uy.y + v * Math.sin(n)
 		});
 	});
-	let C = Zy(Math.min(p.length, qy));
-	p.slice(0, qy).forEach((e, t) => S(e, {
-		x: Wy,
+	let C = eb(Math.min(p.length, Xy));
+	p.slice(0, Xy).forEach((e, t) => S(e, {
+		x: qy,
 		y: C[t]
 	}));
-	let w = Zy(Math.min(m.length, qy));
-	m.slice(0, qy).forEach((e, t) => S(e, {
-		x: Uy,
+	let w = eb(Math.min(m.length, Xy));
+	m.slice(0, Xy).forEach((e, t) => S(e, {
+		x: Ky,
 		y: w[t]
 	}));
 	let T = [], E = Date.now();
-	for (let e of [...t?.paths || []].sort((e, t) => Number(t.from === i) - Number(e.from === i))) !g.get(e.from)?.ring || !g.get(e.to)?.ring || E - e.at > Jy || T.some((t) => t.a === e.from && t.b === e.to || t.a === e.to && t.b === e.from) || T.push({
+	for (let e of [...t?.paths || []].sort((e, t) => Number(t.from === i) - Number(e.from === i))) !g.get(e.from)?.ring || !g.get(e.to)?.ring || E - e.at > Zy || T.some((t) => t.a === e.from && t.b === e.to || t.a === e.to && t.b === e.from) || T.push({
 		a: e.from,
 		b: e.to,
 		kind: e.kind,
@@ -31961,7 +32041,7 @@ function Qy(e, t, n) {
 		label: c
 	};
 }
-function $y(e, t) {
+function nb(e, t) {
 	if (e.ring) {
 		let n = t.x - e.x, r = t.y - e.y, i = Math.hypot(n, r) || 1;
 		return {
@@ -31970,28 +32050,28 @@ function $y(e, t) {
 		};
 	}
 	return {
-		x: e.x + (t.x > e.x ? Hy.w / 2 + 4 : -Hy.w / 2 - 4),
+		x: e.x + (t.x > e.x ? Gy.w / 2 + 4 : -Gy.w / 2 - 4),
 		y: e.y
 	};
 }
-function eb(e, t, n, r, i) {
+function rb(e, t, n, r, i) {
 	let a = 1 - i;
 	return {
 		x: a * a * a * e.x + 3 * a * a * i * t.x + 3 * a * i * i * n.x + i * i * i * r.x,
 		y: a * a * a * e.y + 3 * a * a * i * t.y + 3 * a * i * i * n.y + i * i * i * r.y
 	};
 }
-function tb(e, t) {
-	return e.ring ? Math.abs(t.x - e.x) < 64 && t.y - e.y > -44 && t.y - e.y < 74 : Math.abs(t.x - e.x) < Hy.w / 2 + 8 && Math.abs(t.y - e.y) < Hy.h / 2 + 8;
+function ib(e, t) {
+	return e.ring ? Math.abs(t.x - e.x) < 64 && t.y - e.y > -44 && t.y - e.y < 74 : Math.abs(t.x - e.x) < Gy.w / 2 + 8 && Math.abs(t.y - e.y) < Gy.h / 2 + 8;
 }
-function nb(e, t, n) {
+function ab(e, t, n) {
 	let r = t.ring ? t : {
-		x: t.x + (e.x > t.x ? Hy.w / 2 : -Hy.w / 2),
+		x: t.x + (e.x > t.x ? Gy.w / 2 : -Gy.w / 2),
 		y: t.y
 	}, i = e.ring ? e : {
-		x: e.x + (t.x > e.x ? Hy.w / 2 : -Hy.w / 2),
+		x: e.x + (t.x > e.x ? Gy.w / 2 : -Gy.w / 2),
 		y: e.y
-	}, a = $y(e, r), o = $y(t, i), s = (o.x - a.x) * .5, c = n.filter((n) => n.id !== e.id && n.id !== t.id), l = {
+	}, a = nb(e, r), o = nb(t, i), s = (o.x - a.x) * .5, c = n.filter((n) => n.id !== e.id && n.id !== t.id), l = {
 		lift: 0,
 		blocked: Infinity
 	};
@@ -32012,8 +32092,8 @@ function nb(e, t, n) {
 			y: o.y + e
 		}, r = 0;
 		for (let e = 1; e < 32; e++) {
-			let i = eb(a, t, n, o, e / 32);
-			r += c.filter((e) => tb(e, i)).length;
+			let i = rb(a, t, n, o, e / 32);
+			r += c.filter((e) => ib(e, i)).length;
 		}
 		if (r < l.blocked && (l = {
 			lift: e,
@@ -32029,20 +32109,20 @@ function nb(e, t, n) {
 	}, f = (e) => e.toFixed(1);
 	return {
 		d: `M${f(a.x)},${f(a.y)} C${f(u.x)},${f(u.y)} ${f(d.x)},${f(d.y)} ${f(o.x)},${f(o.y)}`,
-		mid: eb(a, u, d, o, .5)
+		mid: rb(a, u, d, o, .5)
 	};
 }
-var rb = (e) => ({
+var ob = (e) => ({
 	control: e("控制", "Controls"),
 	guest: e("访客使用", "Guest use"),
 	shared: e("使用", "Uses")
 });
-function ib() {
-	let { t: e, devices: t, deviceName: n } = G(), r = Yy(), i = (0, y.useMemo)(() => Qy(t, r, e), [
+function sb() {
+	let { t: e, devices: t, deviceName: n } = G(), r = Qy(), i = (0, y.useMemo)(() => tb(t, r, e), [
 		t,
 		r,
 		e
-	]), [a, o] = (0, y.useState)(""), [s, c] = (0, y.useState)(""), [l, u] = (0, y.useState)(() => gr("cranibox.graph.uses", "1") === "1"), [d, f] = (0, y.useState)(() => gr("cranibox.graph.paths", "1") === "1"), p = rb(e), m = a || s, h = (0, y.useMemo)(() => {
+	]), [a, o] = (0, y.useState)(""), [s, c] = (0, y.useState)(""), [l, u] = (0, y.useState)(() => gr("cranibox.graph.uses", "1") === "1"), [d, f] = (0, y.useState)(() => gr("cranibox.graph.paths", "1") === "1"), p = ob(e), m = a || s, h = (0, y.useMemo)(() => {
 		let e = /* @__PURE__ */ new Set();
 		if (!m) return e;
 		e.add(m);
@@ -32059,7 +32139,7 @@ function ib() {
 		"guest",
 		"host",
 		"controller"
-	].map((e) => [e, g.filter((t) => t.relation === e).length]).filter(([, e]) => e), b = i.nodes.get(s), x = Math.max(0, Math.min(By.y - i.zone.ry, ...g.map((e) => e.y - (e.ring ? 50 : Hy.h / 2))) - 24), S = Math.min(zy, Math.max(By.y + i.zone.ry, ...g.map((e) => e.y + (e.ring ? 74 : Hy.h / 2))) + 24), C = e("设备网络", "Device network");
+	].map((e) => [e, g.filter((t) => t.relation === e).length]).filter(([, e]) => e), b = i.nodes.get(s), x = Math.max(0, Math.min(Uy.y - i.zone.ry, ...g.map((e) => e.y - (e.ring ? 50 : Gy.h / 2))) - 24), S = Math.min(Hy, Math.max(Uy.y + i.zone.ry, ...g.map((e) => e.y + (e.ring ? 74 : Gy.h / 2))) + 24), C = e("设备网络", "Device network");
 	return /* @__PURE__ */ (0, U.jsxs)("section", {
 		className: "cx-graph-card",
 		"aria-label": C,
@@ -32093,7 +32173,7 @@ function ib() {
 					className: "cx-graph-stage",
 					children: [/* @__PURE__ */ (0, U.jsxs)("svg", {
 						className: "cx-graph" + (m ? " has-focus" : ""),
-						viewBox: `0 ${x} ${Ry} ${S - x}`,
+						viewBox: `0 ${x} ${Vy} ${S - x}`,
 						role: "group",
 						"aria-label": C,
 						onClick: (e) => {
@@ -32181,7 +32261,7 @@ function ib() {
 							] }),
 							/* @__PURE__ */ (0, U.jsx)("rect", {
 								y: x,
-								width: Ry,
+								width: Vy,
 								height: S - x,
 								fill: "url(#cxg-dots)",
 								className: "cxg-backdrop"
@@ -32190,22 +32270,22 @@ function ib() {
 								className: "cxg-zone",
 								children: [
 									/* @__PURE__ */ (0, U.jsx)("ellipse", {
-										cx: By.x,
-										cy: By.y,
+										cx: Uy.x,
+										cy: Uy.y,
 										rx: i.zone.rx,
 										ry: i.zone.ry,
 										fill: "url(#cxg-zone)"
 									}),
 									/* @__PURE__ */ (0, U.jsx)("ellipse", {
-										cx: By.x,
-										cy: By.y,
+										cx: Uy.x,
+										cy: Uy.y,
 										rx: i.zone.rx,
 										ry: i.zone.ry,
 										className: "cxg-zone-line"
 									}),
 									/* @__PURE__ */ (0, U.jsx)("text", {
-										x: By.x,
-										y: By.y - i.zone.ry + 24,
+										x: Uy.x,
+										y: Uy.y - i.zone.ry + 24,
 										textAnchor: "middle",
 										className: "cxg-zone-label",
 										children: e("我的身份 · 对等设备", "My identity · peer devices")
@@ -32213,10 +32293,10 @@ function ib() {
 								]
 							}),
 							d && i.links.map((t) => {
-								let r = i.nodes.get(t.a), a = i.nodes.get(t.b), o = $y(r, a), s = $y(a, r), c = {
+								let r = i.nodes.get(t.a), a = i.nodes.get(t.b), o = nb(r, a), s = nb(a, r), c = {
 									x: (o.x + s.x) / 2,
 									y: (o.y + s.y) / 2
-								}, l = t.via ? n(t.via) : "", u = (t.via ? e("经 " + Xy(l, 10), "via " + Xy(l, 10)) : t.kind === "direct" ? e("直连", "Direct") : e("中继", "Relay")) + (t.rtt == null ? "" : " " + t.rtt + " ms"), d = h.has(t.a) && h.has(t.b) && (m === t.a || m === t.b), f = u.length * 6.4 + 16;
+								}, l = t.via ? n(t.via) : "", u = (t.via ? e("经 " + $y(l, 10), "via " + $y(l, 10)) : t.kind === "direct" ? e("直连", "Direct") : e("中继", "Relay")) + (t.rtt == null ? "" : " " + t.rtt + " ms"), d = h.has(t.a) && h.has(t.b) && (m === t.a || m === t.b), f = u.length * 6.4 + 16;
 								return /* @__PURE__ */ (0, U.jsxs)("g", {
 									className: "cxg-link " + (t.via ? "hop" : t.kind) + (d ? " lit" : ""),
 									children: [/* @__PURE__ */ (0, U.jsx)("line", {
@@ -32242,7 +32322,7 @@ function ib() {
 								}, t.a + t.b);
 							}),
 							l && i.edges.map((e) => {
-								let { d: t, mid: n } = nb(i.nodes.get(e.from), i.nodes.get(e.to), g), r = m === e.from || m === e.to;
+								let { d: t, mid: n } = ab(i.nodes.get(e.from), i.nodes.get(e.to), g), r = m === e.from || m === e.to;
 								return /* @__PURE__ */ (0, U.jsxs)("g", {
 									className: "cxg-edge " + e.kind + (r ? " lit" : ""),
 									children: [
@@ -32297,11 +32377,11 @@ function ib() {
 											filter: "url(#cxg-soft)"
 										}),
 										/* @__PURE__ */ (0, U.jsx)("circle", {
-											r: Vy,
+											r: Wy,
 											className: "cxg-disc"
 										}),
 										/* @__PURE__ */ (0, U.jsx)("circle", {
-											r: Vy,
+											r: Wy,
 											className: "cxg-ring"
 										}),
 										/* @__PURE__ */ (0, U.jsx)("g", {
@@ -32316,7 +32396,7 @@ function ib() {
 											y: 50,
 											textAnchor: "middle",
 											className: "cxg-name",
-											children: Xy(t.name, 18)
+											children: $y(t.name, 18)
 										}),
 										t.sub && /* @__PURE__ */ (0, U.jsx)("text", {
 											y: 65,
@@ -32327,7 +32407,7 @@ function ib() {
 									]
 								}, t.id) : /* @__PURE__ */ (0, U.jsxs)("g", {
 									className: i,
-									transform: `translate(${t.x - Hy.w / 2},${t.y - Hy.h / 2})`,
+									transform: `translate(${t.x - Gy.w / 2},${t.y - Gy.h / 2})`,
 									tabIndex: 0,
 									role: "button",
 									"aria-pressed": s === t.id,
@@ -32335,26 +32415,26 @@ function ib() {
 									...l,
 									children: [
 										/* @__PURE__ */ (0, U.jsx)("rect", {
-											width: Hy.w,
-											height: Hy.h,
+											width: Gy.w,
+											height: Gy.h,
 											rx: 16,
 											className: "cxg-card-shadow",
 											filter: "url(#cxg-soft)"
 										}),
 										/* @__PURE__ */ (0, U.jsx)("rect", {
-											width: Hy.w,
-											height: Hy.h,
+											width: Gy.w,
+											height: Gy.h,
 											rx: 16,
 											className: "cxg-card"
 										}),
 										/* @__PURE__ */ (0, U.jsx)("circle", {
 											cx: 28,
-											cy: Hy.h / 2,
+											cy: Gy.h / 2,
 											r: 16,
 											className: "cxg-badge"
 										}),
 										/* @__PURE__ */ (0, U.jsx)("g", {
-											transform: `translate(19,${Hy.h / 2 - 9})`,
+											transform: `translate(19,${Gy.h / 2 - 9})`,
 											className: "cxg-badge-icon",
 											children: /* @__PURE__ */ (0, U.jsx)(n, { size: 18 })
 										}),
@@ -32362,16 +32442,16 @@ function ib() {
 											x: 52,
 											y: 24,
 											className: "cxg-name",
-											children: Xy(t.name, 15)
+											children: $y(t.name, 15)
 										}),
 										/* @__PURE__ */ (0, U.jsx)("text", {
 											x: 52,
 											y: 41,
 											className: "cxg-sub",
-											children: Xy(t.sub, 20)
+											children: $y(t.sub, 20)
 										}),
 										!r && /* @__PURE__ */ (0, U.jsx)("circle", {
-											cx: Hy.w - 14,
+											cx: Gy.w - 14,
 											cy: 14,
 											r: 4,
 											className: "cxg-off"
@@ -32387,7 +32467,7 @@ function ib() {
 				}), /* @__PURE__ */ (0, U.jsx)("aside", {
 					className: "cx-graph-panel",
 					"aria-live": "polite",
-					children: b ? /* @__PURE__ */ (0, U.jsx)(ab, {
+					children: b ? /* @__PURE__ */ (0, U.jsx)(cb, {
 						node: b,
 						graph: i,
 						onClose: () => c("")
@@ -32472,7 +32552,7 @@ function ib() {
 		]
 	});
 }
-function ab({ node: e, graph: t, onClose: n }) {
+function cb({ node: e, graph: t, onClose: n }) {
 	let { t: r, deviceName: i } = G(), a = Ys[e.relation], o = r("、", ", "), s = (e) => e.map(t.label), c = (n) => s(t.edges.filter((t) => t.kind === n && t.to === e.id).map((e) => e.from)), l = (n) => s(t.edges.filter((t) => t.kind === n && t.from === e.id).map((e) => e.to)), u = e.relation === "controlled" ? c("control") : e.relation === "controller" ? l("control") : e.relation === "guest" ? l("guest") : e.relation === "host" ? c("shared") : [], d = e.local ? r("这是你正在使用的设备。", "This is the device you are using.") : Qs(e.relation, e.name, r, u), f = t.edges.filter((t) => t.from === e.id).map((e) => t.label(e.to)), p = t.edges.filter((t) => t.to === e.id).map((e) => t.label(e.from)), m = e.device;
 	return /* @__PURE__ */ (0, U.jsxs)("div", {
 		className: "cx-graph-detail " + Xs[e.relation],
@@ -32532,7 +32612,7 @@ function ab({ node: e, graph: t, onClose: n }) {
 			}),
 			m ? /* @__PURE__ */ (0, U.jsxs)(H, {
 				className: "cx-btn small",
-				to: ub(m),
+				to: pb(m),
 				children: [r("打开设备", "Open device"), /* @__PURE__ */ (0, U.jsx)(bi, {
 					size: 14,
 					"aria-hidden": "true"
@@ -32546,11 +32626,11 @@ function ab({ node: e, graph: t, onClose: n }) {
 }
 //#endregion
 //#region src/app/RenameDevice.tsx
-var ob = 64;
-function sb(e) {
+var lb = 64;
+function ub(e) {
 	return e.trim();
 }
-function cb({ device: e }) {
+function db({ device: e }) {
 	let { t } = G(), [n, r] = (0, y.useState)(!1), i = Pc(e.name, e.node_id, t);
 	return /* @__PURE__ */ (0, U.jsxs)(U.Fragment, { children: [/* @__PURE__ */ (0, U.jsx)("button", {
 		type: "button",
@@ -32563,13 +32643,13 @@ function cb({ device: e }) {
 			size: 15,
 			"aria-hidden": "true"
 		})
-	}), n && /* @__PURE__ */ (0, U.jsx)(lb, {
+	}), n && /* @__PURE__ */ (0, U.jsx)(fb, {
 		device: e,
 		onClose: () => r(!1)
 	})] });
 }
-function lb({ device: e, onClose: t }) {
-	let { t: n, api: r, run: i, busy: a, devices: o, setNotice: s } = G(), [c, l] = (0, y.useState)(e.name), u = sb(c), d = [...u].length > ob, f = d || [...u].some((e) => e.charCodeAt(0) < 32), p = (0, y.useMemo)(() => u ? o.some((t) => t.node_id !== e.node_id && t.name.trim().toLowerCase() === u.toLowerCase()) : !1, [
+function fb({ device: e, onClose: t }) {
+	let { t: n, api: r, run: i, busy: a, devices: o, setNotice: s } = G(), [c, l] = (0, y.useState)(e.name), u = ub(c), d = [...u].length > lb, f = d || [...u].some((e) => e.charCodeAt(0) < 32), p = (0, y.useMemo)(() => u ? o.some((t) => t.node_id !== e.node_id && t.name.trim().toLowerCase() === u.toLowerCase()) : !1, [
 		o,
 		e.node_id,
 		u
@@ -32592,7 +32672,7 @@ function lb({ device: e, onClose: t }) {
 					className: "cx-field",
 					children: [n("名称", "Name"), /* @__PURE__ */ (0, U.jsx)("input", {
 						autoFocus: !0,
-						maxLength: ob,
+						maxLength: lb,
 						value: c,
 						disabled: a,
 						autoComplete: "off",
@@ -32639,15 +32719,15 @@ function lb({ device: e, onClose: t }) {
 }
 //#endregion
 //#region src/app/Home.tsx
-function ub(e, t = "") {
+function pb(e, t = "") {
 	return "/app/device/" + encodeURIComponent(e.node_id) + (t ? "/" + t : "");
 }
-function db(e, t) {
+function mb(e, t) {
 	if (!e) return "";
 	let n = Math.max(0, Math.round(Date.now() / 1e3 - e));
 	return n < 60 ? t("刚刚", "just now") : n < 3600 ? t(Math.round(n / 60) + " 分钟前", Math.round(n / 60) + " min ago") : n < 86400 ? t(Math.round(n / 3600) + " 小时前", Math.round(n / 3600) + " h ago") : (/* @__PURE__ */ new Date(e * 1e3)).toLocaleDateString();
 }
-function fb() {
+function hb() {
 	let { t: e, api: t } = G(), [n, r] = (0, y.useState)(null), [i, a] = (0, y.useState)(!1), o = _y((0, y.useCallback)(async () => {
 		try {
 			r(gy(await t.call("GET", "/capabilities")) ?? null);
@@ -32713,8 +32793,8 @@ function fb() {
 		]
 	});
 }
-function pb({ device: e }) {
-	let { t, deviceName: n } = G(), r = wr(), i = st(), { openTerminal: a } = Qn(), o = Rc(), s = Ec(e), c = s || e.online, l = Js(e), u = Pc(e.name, e.node_id, t), d = e.caps.terminals !== !1, f = e.caps.desktop !== !1, p = e.caps.browser !== !1, m = db(e.last_seen, t), h = !!e.last_seen && Date.now() / 1e3 - e.last_seen < 120;
+function gb({ device: e }) {
+	let { t, deviceName: n } = G(), r = wr(), i = st(), { openTerminal: a } = Qn(), o = Rc(), s = Ec(e), c = s || e.online, l = Js(e), u = Pc(e.name, e.node_id, t), d = e.caps.terminals !== !1, f = e.caps.desktop !== !1, p = e.caps.browser !== !1, m = mb(e.last_seen, t), h = !!e.last_seen && Date.now() / 1e3 - e.last_seen < 120;
 	return /* @__PURE__ */ (0, U.jsxs)("section", {
 		className: "cx-device " + (c ? "" : "offline"),
 		"aria-label": e.name,
@@ -32733,13 +32813,13 @@ function pb({ device: e }) {
 					children: [
 						/* @__PURE__ */ (0, U.jsx)(H, {
 							className: "cx-device-name",
-							to: ub(e),
+							to: pb(e),
 							children: /* @__PURE__ */ (0, U.jsxs)("h3", { children: [u.label, u.rawHidden && /* @__PURE__ */ (0, U.jsxs)("span", {
 								className: "cx-sr",
 								children: [" ", u.rawHidden]
 							})] })
 						}),
-						/* @__PURE__ */ (0, U.jsx)(cb, { device: e }),
+						/* @__PURE__ */ (0, U.jsx)(db, { device: e }),
 						u.shortId && /* @__PURE__ */ (0, U.jsx)("span", {
 							className: "cx-id-pill",
 							children: u.shortId
@@ -32800,7 +32880,7 @@ function pb({ device: e }) {
 					}),
 					p && /* @__PURE__ */ (0, U.jsxs)("button", {
 						className: "cx-btn small",
-						onClick: () => i(ub(e, "browser")),
+						onClick: () => i(pb(e, "browser")),
 						children: [/* @__PURE__ */ (0, U.jsx)(oa, {
 							size: 15,
 							"aria-hidden": "true"
@@ -32808,14 +32888,14 @@ function pb({ device: e }) {
 					}),
 					!d && !f && !p && /* @__PURE__ */ (0, U.jsx)(H, {
 						className: "cx-device-none",
-						to: ub(e, "access"),
+						to: pb(e, "access"),
 						children: t("它还没有向你开放功能", "Nothing shared with you yet")
 					})
 				] })]
 			}),
 			/* @__PURE__ */ (0, U.jsx)(H, {
 				className: "cx-icon-btn cx-device-open",
-				to: ub(e),
+				to: pb(e),
 				"aria-label": t("查看 " + u.label, "Open " + u.label),
 				children: /* @__PURE__ */ (0, U.jsx)(bi, {
 					size: 18,
@@ -32825,7 +32905,7 @@ function pb({ device: e }) {
 		]
 	});
 }
-function mb() {
+function _b() {
 	let { t: e, devices: t, approvals: n, setPairing: r, deviceName: i } = G(), [a, o] = Dn(), s = a.get("view") === "map" && t.length > 1, [c, l] = (0, y.useState)(""), [u, d] = (0, y.useState)(!1), f = (e, t) => Number(Ec(t)) - Number(Ec(e)) || Number(t.online) - Number(e.online) || e.name.localeCompare(t.name), p = (e) => t.filter((t) => (Ec(t) ? "peer" : Js(t)) === e && (!u || Ec(t) || t.online) && [
 		t.name,
 		t.os_version,
@@ -32893,7 +32973,7 @@ function mb() {
 				})
 			})]
 		}),
-		/* @__PURE__ */ (0, U.jsx)(fb, {}),
+		/* @__PURE__ */ (0, U.jsx)(hb, {}),
 		b && /* @__PURE__ */ (0, U.jsxs)(H, {
 			className: "cx-approval-strip",
 			to: "/app/inbox",
@@ -32952,12 +33032,12 @@ function mb() {
 				})]
 			})]
 		}),
-		s ? /* @__PURE__ */ (0, U.jsx)(ib, {}) : m.length ? m.map((e) => /* @__PURE__ */ (0, U.jsxs)("div", { children: [m.length > 1 && /* @__PURE__ */ (0, U.jsxs)("div", {
+		s ? /* @__PURE__ */ (0, U.jsx)(sb, {}) : m.length ? m.map((e) => /* @__PURE__ */ (0, U.jsxs)("div", { children: [m.length > 1 && /* @__PURE__ */ (0, U.jsxs)("div", {
 			className: "cx-list-title",
 			children: [/* @__PURE__ */ (0, U.jsx)("h2", { children: e.title }), /* @__PURE__ */ (0, U.jsx)("small", { children: e.note })]
 		}), /* @__PURE__ */ (0, U.jsx)("div", {
 			className: "cx-device-list",
-			children: e.list.map((e) => /* @__PURE__ */ (0, U.jsx)(pb, { device: e }, e.node_id))
+			children: e.list.map((e) => /* @__PURE__ */ (0, U.jsx)(gb, { device: e }, e.node_id))
 		})] }, e.relation)) : /* @__PURE__ */ (0, U.jsx)("p", {
 			className: "cb-note",
 			children: e("没有匹配的设备", "No matching devices")
@@ -32981,20 +33061,20 @@ function mb() {
 }
 //#endregion
 //#region src/app/DeviceDetail.tsx
-var hb = [
+var vb = [
 	"overview",
 	"desktop",
 	"browser",
 	"access"
-], gb = {
+], yb = {
 	overview: Ea,
 	desktop: co,
 	browser: oa,
 	access: ss
 };
-function _b() {
+function bb() {
 	let { t: e, devices: t, loading: n, deviceName: r } = G(), i = lt(), { openTerminal: a } = Qn(), o = Rc(), s = decodeURIComponent(i.id || ""), c = i.tab || "overview", l = t.find((e) => e.node_id === s);
-	if (!hb.includes(c)) return /* @__PURE__ */ (0, U.jsx)(jt, {
+	if (!vb.includes(c)) return /* @__PURE__ */ (0, U.jsx)(jt, {
 		to: "/app/device/" + encodeURIComponent(s),
 		replace: !0
 	});
@@ -33013,7 +33093,7 @@ function _b() {
 		desktop: e("桌面", "Desktop"),
 		browser: e("浏览器", "Browser"),
 		access: e("权限", "Access")
-	}, p = l.caps.terminals !== !1 && d, m = db(l.last_seen, e), h = !!l.last_seen && Date.now() / 1e3 - l.last_seen < 120;
+	}, p = l.caps.terminals !== !1 && d, m = mb(l.last_seen, e), h = !!l.last_seen && Date.now() / 1e3 - l.last_seen < 120;
 	return /* @__PURE__ */ (0, U.jsxs)(U.Fragment, { children: [
 		/* @__PURE__ */ (0, U.jsxs)("div", {
 			className: "cx-device-head",
@@ -33037,7 +33117,7 @@ function _b() {
 									children: [" ", t.rawHidden]
 								})] });
 							})(),
-							/* @__PURE__ */ (0, U.jsx)(cb, { device: l }),
+							/* @__PURE__ */ (0, U.jsx)(db, { device: l }),
 							u ? /* @__PURE__ */ (0, U.jsx)(fc, {
 								tone: "accent",
 								children: e("本机", "This device")
@@ -33089,37 +33169,37 @@ function _b() {
 		}),
 		/* @__PURE__ */ (0, U.jsx)(mc, {
 			label: e("设备分区", "Device sections"),
-			items: hb.map((e) => ({
-				to: ub(l, e === "overview" ? "" : e),
+			items: vb.map((e) => ({
+				to: pb(l, e === "overview" ? "" : e),
 				label: f[e],
-				icon: gb[e]
+				icon: yb[e]
 			}))
 		}),
-		c === "overview" && /* @__PURE__ */ (0, U.jsx)(vb, { device: l }),
-		c === "desktop" && /* @__PURE__ */ (0, U.jsx)(xb, { device: l }),
-		c === "browser" && /* @__PURE__ */ (0, U.jsx)(Cb, { device: l }),
-		c === "access" && /* @__PURE__ */ (0, U.jsx)(wb, { device: l })
+		c === "overview" && /* @__PURE__ */ (0, U.jsx)(xb, { device: l }),
+		c === "desktop" && /* @__PURE__ */ (0, U.jsx)(wb, { device: l }),
+		c === "browser" && /* @__PURE__ */ (0, U.jsx)(Eb, { device: l }),
+		c === "access" && /* @__PURE__ */ (0, U.jsx)(Db, { device: l })
 	] });
 }
-function vb({ device: e }) {
+function xb({ device: e }) {
 	let { t } = G(), n = st(), r = wr(), i = Ec(e), a = i || e.online, o = [
 		{
 			cap: "desktop",
 			detail: i ? t("让其他设备查看和操作这块屏幕。", "Let your other devices see and control this screen.") : t("查看并操作它的屏幕。", "See and control its screen."),
 			action: t("连接", "Connect"),
-			to: ub(e, "desktop")
+			to: pb(e, "desktop")
 		},
 		{
 			cap: "browser",
 			detail: i ? t("让 Agent 使用这台设备上的浏览器。", "Let agents use the browser on this device.") : t("让 Agent 使用它已登录的浏览器。", "Let agents use its signed-in browser."),
 			action: t("打开", "Open"),
-			to: ub(e, "browser")
+			to: pb(e, "browser")
 		},
 		{
 			cap: "computer",
 			detail: i ? t("让 Agent 看到屏幕并使用鼠标和键盘。", "Let agents see the screen and use the mouse and keyboard.") : t("Agent 可以看到它的屏幕并使用鼠标和键盘。", "Agents can see its screen and use the mouse and keyboard."),
 			action: t("权限", "Access"),
-			to: ub(e, "access")
+			to: pb(e, "access")
 		}
 	];
 	return /* @__PURE__ */ (0, U.jsxs)("div", {
@@ -33171,7 +33251,7 @@ function vb({ device: e }) {
 						children: [
 							/* @__PURE__ */ (0, U.jsxs)("div", { children: [/* @__PURE__ */ (0, U.jsx)("dt", { children: t("连接路径", "Path") }), /* @__PURE__ */ (0, U.jsx)("dd", { children: i ? t("本机", "This device") : a ? e.path === "direct" ? t("对等直连", "Direct peer connection") : e.path === "relay" ? t("经中继（端到端加密）", "Relayed (end-to-end encrypted)") : t("未知", "Unknown") : t("离线", "Offline") })] }),
 							/* @__PURE__ */ (0, U.jsxs)("div", { children: [/* @__PURE__ */ (0, U.jsx)("dt", { children: t("延迟", "Latency") }), /* @__PURE__ */ (0, U.jsx)("dd", { children: i || e.rtt_ms == null ? "—" : e.rtt_ms + " ms" })] }),
-							/* @__PURE__ */ (0, U.jsxs)("div", { children: [/* @__PURE__ */ (0, U.jsx)("dt", { children: t("最近在线", "Last seen") }), /* @__PURE__ */ (0, U.jsx)("dd", { children: a ? t("现在", "Now") : db(e.last_seen, t) || "—" })] })
+							/* @__PURE__ */ (0, U.jsxs)("div", { children: [/* @__PURE__ */ (0, U.jsx)("dt", { children: t("最近在线", "Last seen") }), /* @__PURE__ */ (0, U.jsx)("dd", { children: a ? t("现在", "Now") : mb(e.last_seen, t) || "—" })] })
 						]
 					})]
 				}), /* @__PURE__ */ (0, U.jsxs)(dc, {
@@ -33199,13 +33279,13 @@ function vb({ device: e }) {
 					})]
 				})]
 			}),
-			!i && Js(e) === "peer" && e.same_identity === !1 && /* @__PURE__ */ (0, U.jsx)(yb, {}),
-			!i && /* @__PURE__ */ (0, U.jsx)(Py, { node: e.node_id }),
-			!i && /* @__PURE__ */ (0, U.jsx)(bb, { device: e })
+			!i && Js(e) === "peer" && e.same_identity === !1 && /* @__PURE__ */ (0, U.jsx)(Sb, {}),
+			!i && e.same_identity !== !1 && /* @__PURE__ */ (0, U.jsx)(Iy, { node: e.node_id }),
+			!i && /* @__PURE__ */ (0, U.jsx)(Cb, { device: e })
 		]
 	});
 }
-function yb() {
+function Sb() {
 	let { t: e } = G();
 	return /* @__PURE__ */ (0, U.jsx)(dc, {
 		label: e("不在你的身份中", "Not in your identity"),
@@ -33228,7 +33308,7 @@ function yb() {
 		})
 	});
 }
-function bb({ device: e }) {
+function Cb({ device: e }) {
 	let { t, api: n, run: r, busy: i, setNotice: a } = G(), o = st(), [s, c] = (0, y.useState)(!1);
 	return /* @__PURE__ */ (0, U.jsxs)(dc, {
 		label: t("移除设备", "Remove device"),
@@ -33288,7 +33368,7 @@ function bb({ device: e }) {
 		})]
 	});
 }
-function xb({ device: e }) {
+function wb({ device: e }) {
 	let { t, locale: n, openExternal: r } = G(), i = wr(), [a, o] = (0, y.useState)(!1);
 	if (Ec(e)) return /* @__PURE__ */ (0, U.jsxs)(dc, {
 		className: "cx-stack",
@@ -33366,8 +33446,8 @@ function xb({ device: e }) {
 		})]
 	});
 }
-var Sb = (e) => ur("/api/peers", e);
-function Cb({ device: e }) {
+var Tb = (e) => ur("/api/peers", e);
+function Eb({ device: e }) {
 	let { t, locale: n } = G();
 	return Ec(e) ? /* @__PURE__ */ (0, U.jsxs)(dc, {
 		className: "cx-stack",
@@ -33397,18 +33477,18 @@ function Cb({ device: e }) {
 	}) : e.caps.browser === !1 ? /* @__PURE__ */ (0, U.jsx)(q, {
 		tone: "warn",
 		children: t("这台设备没有共享浏览器给你。", "This device does not share its browser with you.")
-	}) : /* @__PURE__ */ (0, U.jsx)(dc, { children: /* @__PURE__ */ (0, U.jsx)(Ly, {
-		client: Sb,
+	}) : /* @__PURE__ */ (0, U.jsx)(dc, { children: /* @__PURE__ */ (0, U.jsx)(By, {
+		client: Tb,
 		node: e.node_id,
 		language: n
 	}) });
 }
-function wb({ device: e }) {
+function Db({ device: e }) {
 	return /* @__PURE__ */ (0, U.jsx)(jl, { device: e });
 }
 //#endregion
 //#region src/devices/DirectListenerPanel.tsx
-function Tb({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a }) {
+function Ob({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a }) {
 	let o = (e, t) => n.startsWith("zh") ? e : t, s = t.listener_runtime, [c, l] = (0, y.useState)(!1), [u, d] = (0, y.useState)(""), [f, p] = (0, y.useState)(!1), [m, h] = (0, y.useState)(""), [g, _] = (0, y.useState)(!1), v = (0, y.useRef)(null), b = (0, y.useRef)(null), x = (0, y.useRef)(!0), S = (0, y.useId)(), C = (0, y.useId)(), w = (0, y.useId)();
 	(0, y.useEffect)(() => (x.current = !0, () => {
 		x.current = !1;
@@ -33558,7 +33638,7 @@ function Tb({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a 
 }
 //#endregion
 //#region src/devices/BrowserSharingPanel.tsx
-function Eb({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a }) {
+function kb({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a }) {
 	let o = (e, t) => n.startsWith("zh") ? e : t, s = (0, y.useId)(), c = t.browser?.address || "", [l, u] = (0, y.useState)(c), [d, f] = (0, y.useState)(), [p, m] = (0, y.useState)(!1), [h, g] = (0, y.useState)(!1), [_, v] = (0, y.useState)(""), b = (0, y.useRef)(0), x = (0, y.useRef)(!0);
 	(0, y.useEffect)(() => (x.current = !0, () => {
 		x.current = !1, ++b.current;
@@ -33711,7 +33791,7 @@ function Eb({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a 
 }
 //#endregion
 //#region src/devices/ComputerSharingPanel.tsx
-function Db({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a }) {
+function Ab({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a }) {
 	let o = (e, t) => n.startsWith("zh") ? e : t, s = (0, y.useId)(), c = t.computer?.address || "", [l, u] = (0, y.useState)(c), [d, f] = (0, y.useState)(!1), [p, m] = (0, y.useState)(), [h, g] = (0, y.useState)(!1), [_, v] = (0, y.useState)("");
 	(0, y.useEffect)(() => {
 		u(c), m(void 0);
@@ -33843,7 +33923,7 @@ function Db({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a 
 }
 //#endregion
 //#region src/devices/ProjectCopyRootPanel.tsx
-function Ob({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a }) {
+function jb({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a }) {
 	let o = (e, t) => n.startsWith("zh") ? e : t, s = (0, y.useId)(), [c, l] = (0, y.useState)(t.copy_root || ""), [u, d] = (0, y.useState)(!1);
 	return (0, y.useEffect)(() => {
 		l(t.copy_root || "");
@@ -33894,24 +33974,24 @@ function Ob({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a 
 }
 //#endregion
 //#region src/devices/DirectAccessPanel.tsx
-function kb({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a }) {
-	let o = (e, t) => n.startsWith("zh") ? e : t, [s, c] = (0, y.useState)(!1), [l, u] = (0, y.useState)(""), [d, f] = (0, y.useState)(!1), [p, m] = (0, y.useState)(!1), [h, g] = (0, y.useState)(!1), [_, v] = (0, y.useState)(!1), [b, x] = (0, y.useState)(!1), [S, C] = (0, y.useState)(!1), [w, T] = (0, y.useState)(!1), [E, D] = (0, y.useState)(!1), [O, k] = (0, y.useState)(!1), [ee, A] = (0, y.useState)(!1), [j, M] = (0, y.useState)({}), [te, N] = (0, y.useState)({}), [ne, P] = (0, y.useState)(), [F, I] = (0, y.useState)(!1), [re, L] = (0, y.useState)(""), ie = (0, y.useRef)(null), R = (0, y.useRef)(null), ae = (0, y.useRef)(null), oe = (0, y.useRef)(null), se = (0, y.useRef)(!0), ce = (0, y.useRef)(0), le = (0, y.useId)(), ue = (0, y.useId)();
+function Mb({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a }) {
+	let o = (e, t) => n.startsWith("zh") ? e : t, [s, c] = (0, y.useState)(!1), [l, u] = (0, y.useState)(""), [d, f] = (0, y.useState)(!1), [p, m] = (0, y.useState)(!1), [h, g] = (0, y.useState)(!1), [_, v] = (0, y.useState)(!1), [b, x] = (0, y.useState)(!1), [S, C] = (0, y.useState)(!1), [w, T] = (0, y.useState)(!1), [E, D] = (0, y.useState)(!1), [O, k] = (0, y.useState)(!1), [A, j] = (0, y.useState)(!1), [M, N] = (0, y.useState)({}), [ee, te] = (0, y.useState)({}), [P, F] = (0, y.useState)(), [I, L] = (0, y.useState)(!1), [ne, R] = (0, y.useState)(""), re = (0, y.useRef)(null), ie = (0, y.useRef)(null), ae = (0, y.useRef)(null), oe = (0, y.useRef)(null), se = (0, y.useRef)(!0), ce = (0, y.useRef)(0), le = (0, y.useId)(), ue = (0, y.useId)();
 	(0, y.useEffect)(() => (se.current = !0, () => {
 		se.current = !1, ce.current++;
 	}), []), (0, y.useEffect)(() => {
 		s && ae.current?.focus();
 	}, [s]), (0, y.useEffect)(() => {
-		ne ? ie.current?.showModal() : ie.current?.close();
-	}, [ne]);
+		P ? re.current?.showModal() : re.current?.close();
+	}, [P]);
 	function z() {
-		ce.current++, P(void 0), I(!1), L(""), requestAnimationFrame(() => oe.current?.focus());
+		ce.current++, F(void 0), L(!1), R(""), requestAnimationFrame(() => oe.current?.focus());
 	}
 	async function B(t) {
 		t.preventDefault(), await i(async () => {
 			let t = await e({
 				operation: "grant",
 				node: l.trim(),
-				require_verified: !ee,
+				require_verified: !A,
 				permissions: {
 					exec: d,
 					terminals: p,
@@ -33924,24 +34004,24 @@ function kb({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a 
 					spaces: _
 				}
 			});
-			se.current && (a(t.catalog), c(!1), u(""), f(!1), m(!1), D(!1), k(!1), C(!1), T(!1), g(!1), x(!1), v(!1), A(!1), I(!1), L(""), ce.current++, P({
+			se.current && (a(t.catalog), c(!1), u(""), f(!1), m(!1), D(!1), k(!1), C(!1), T(!1), g(!1), x(!1), v(!1), j(!1), L(!1), R(""), ce.current++, F({
 				node: t.node,
 				token: t.token
 			}));
 		});
 	}
 	async function V() {
-		if (!ne) return;
+		if (!P) return;
 		let e = ce.current;
 		try {
-			await navigator.clipboard.writeText(ne.token), se.current && e === ce.current && (I(!0), L(""));
+			await navigator.clipboard.writeText(P.token), se.current && e === ce.current && (L(!0), R(""));
 		} catch {
-			se.current && e === ce.current && (R.current?.focus(), R.current?.select(), L(o("无法自动复制。Token 已选中，请手动复制。", "Automatic copy unavailable. The token is selected for manual copying.")));
+			se.current && e === ce.current && (ie.current?.focus(), ie.current?.select(), R(o("无法自动复制。Token 已选中，请手动复制。", "Automatic copy unavailable. The token is selected for manual copying.")));
 		}
 	}
 	function de(t, n) {
 		t.preventDefault();
-		let r = (j[n.node] || "").trim();
+		let r = (M[n.node] || "").trim();
 		i(async () => {
 			try {
 				let t = await e({
@@ -33950,15 +34030,15 @@ function kb({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a 
 					code: r
 				});
 				if (!se.current) return;
-				M((e) => ({
+				N((e) => ({
 					...e,
 					[n.node]: ""
-				})), N((e) => ({
+				})), te((e) => ({
 					...e,
 					[n.node]: ""
 				})), a(t.catalog);
 			} catch (e) {
-				se.current && N((t) => ({
+				se.current && te((t) => ({
 					...t,
 					[n.node]: e instanceof Error ? e.message : String(e)
 				}));
@@ -33991,9 +34071,9 @@ function kb({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a 
 					autoComplete: "off",
 					pattern: "[0-9 -]{12,16}",
 					required: !0,
-					value: j[e.node] || "",
+					value: M[e.node] || "",
 					disabled: r,
-					onChange: (t) => M((n) => ({
+					onChange: (t) => N((n) => ({
 						...n,
 						[e.node]: t.target.value
 					}))
@@ -34006,10 +34086,10 @@ function kb({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a 
 						"aria-hidden": "true"
 					}), o("核对并信任", "Verify and trust")]
 				}),
-				te[e.node] && /* @__PURE__ */ (0, U.jsx)("span", {
+				ee[e.node] && /* @__PURE__ */ (0, U.jsx)("span", {
 					className: "direct-error",
 					role: "alert",
-					children: te[e.node]
+					children: ee[e.node]
 				})
 			]
 		}) : /* @__PURE__ */ (0, U.jsx)("p", {
@@ -34044,14 +34124,6 @@ function kb({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a 
 					}), s ? o("收起授权表单", "Close grant form") : o("授权设备", "Grant device access")]
 				})]
 			}),
-			/* @__PURE__ */ (0, U.jsx)(Tb, {
-				client: e,
-				catalog: t,
-				language: n,
-				busy: r,
-				run: i,
-				onCatalog: a
-			}),
 			/* @__PURE__ */ (0, U.jsx)(Ob, {
 				client: e,
 				catalog: t,
@@ -34060,7 +34132,7 @@ function kb({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a 
 				run: i,
 				onCatalog: a
 			}),
-			/* @__PURE__ */ (0, U.jsx)(Db, {
+			/* @__PURE__ */ (0, U.jsx)(jb, {
 				client: e,
 				catalog: t,
 				language: n,
@@ -34068,7 +34140,15 @@ function kb({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a 
 				run: i,
 				onCatalog: a
 			}),
-			/* @__PURE__ */ (0, U.jsx)(Eb, {
+			/* @__PURE__ */ (0, U.jsx)(Ab, {
+				client: e,
+				catalog: t,
+				language: n,
+				busy: r,
+				run: i,
+				onCatalog: a
+			}),
+			/* @__PURE__ */ (0, U.jsx)(kb, {
 				client: e,
 				catalog: t,
 				language: n,
@@ -34217,9 +34297,9 @@ function kb({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a 
 						className: "direct-check",
 						children: [/* @__PURE__ */ (0, U.jsx)("input", {
 							type: "checkbox",
-							checked: ee,
+							checked: A,
 							disabled: r,
-							onChange: (e) => A(e.target.checked)
+							onChange: (e) => j(e.target.checked)
 						}), o("允许在核对配对码之前使用（不推荐）", "Allow before the pairing code is verified (not recommended)")]
 					}),
 					/* @__PURE__ */ (0, U.jsx)("p", {
@@ -34282,16 +34362,16 @@ function kb({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a 
 				})]
 			}),
 			/* @__PURE__ */ (0, U.jsx)("dialog", {
-				ref: ie,
+				ref: re,
 				className: "direct-token-dialog",
 				"aria-labelledby": le,
 				onCancel: (e) => {
 					e.preventDefault(), z();
 				},
 				onClose: () => {
-					ne && z();
+					P && z();
 				},
-				children: ne && /* @__PURE__ */ (0, U.jsxs)(U.Fragment, { children: [
+				children: P && /* @__PURE__ */ (0, U.jsxs)(U.Fragment, { children: [
 					/* @__PURE__ */ (0, U.jsxs)("div", {
 						className: "direct-heading",
 						children: [/* @__PURE__ */ (0, U.jsx)("h3", {
@@ -34311,7 +34391,7 @@ function kb({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a 
 					/* @__PURE__ */ (0, U.jsx)("code", { children: t.node_id }),
 					/* @__PURE__ */ (0, U.jsxs)("p", {
 						className: "direct-note",
-						children: [o("被授权设备：", "Granted device: "), ne.node]
+						children: [o("被授权设备：", "Granted device: "), P.node]
 					}),
 					/* @__PURE__ */ (0, U.jsx)("label", {
 						htmlFor: ue,
@@ -34319,9 +34399,9 @@ function kb({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a 
 					}),
 					/* @__PURE__ */ (0, U.jsx)("textarea", {
 						id: ue,
-						ref: R,
+						ref: ie,
 						readOnly: !0,
-						value: ne.token,
+						value: P.token,
 						rows: 3,
 						spellCheck: !1,
 						autoComplete: "off"
@@ -34330,10 +34410,10 @@ function kb({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a 
 						className: "direct-note",
 						children: o("关闭窗口后无法再次查看；如果丢失，请撤销授权后重新创建。", "You cannot view it again after closing this window. If lost, revoke access and create a new grant.")
 					}),
-					re && /* @__PURE__ */ (0, U.jsx)("p", {
+					ne && /* @__PURE__ */ (0, U.jsx)("p", {
 						className: "direct-error",
 						role: "alert",
-						children: re
+						children: ne
 					}),
 					/* @__PURE__ */ (0, U.jsxs)("div", {
 						className: "direct-actions",
@@ -34342,7 +34422,7 @@ function kb({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a 
 							children: [/* @__PURE__ */ (0, U.jsx)(Ri, {
 								size: 16,
 								"aria-hidden": "true"
-							}), F ? o("已复制", "Copied") : o("复制 Token", "Copy token")]
+							}), I ? o("已复制", "Copied") : o("复制 Token", "Copy token")]
 						}), /* @__PURE__ */ (0, U.jsx)("button", {
 							className: "direct-primary",
 							onClick: z,
@@ -34356,7 +34436,7 @@ function kb({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a 
 }
 //#endregion
 //#region src/devices/DirectPathsPanel.tsx
-function Ab({ route: e, connection: t, client: n, busy: r, run: i, onCatalog: a, t: o }) {
+function Nb({ route: e, connection: t, client: n, busy: r, run: i, onCatalog: a, t: o }) {
 	let [s, c] = (0, y.useState)(!1), [l, u] = (0, y.useState)(""), [d, f] = (0, y.useState)(""), [p, m] = (0, y.useState)(!1), [h, g] = (0, y.useState)(""), [_, v] = (0, y.useState)(""), b = (0, y.useId)(), x = (0, y.useRef)(null), S = (0, y.useRef)(null), C = (0, y.useRef)(null), w = (0, y.useRef)(!1), T = (0, y.useRef)(!0), E = e.paths || [{
 		url: e.url,
 		allow_private_http: e.allow_private_http
@@ -34544,7 +34624,7 @@ function Ab({ route: e, connection: t, client: n, busy: r, run: i, onCatalog: a,
 }
 //#endregion
 //#region src/devices/RoutePairing.tsx
-function jb({ route: e, client: t, language: n, busy: r, run: i, onCatalog: a }) {
+function Pb({ route: e, client: t, language: n, busy: r, run: i, onCatalog: a }) {
 	let o = (e, t) => n.startsWith("zh") ? e : t, [s, c] = (0, y.useState)(""), [l, u] = (0, y.useState)(""), d = e.identity;
 	if (!d) return /* @__PURE__ */ (0, U.jsx)("p", {
 		className: "direct-pairing",
@@ -34617,15 +34697,15 @@ function jb({ route: e, client: t, language: n, busy: r, run: i, onCatalog: a })
 }
 //#endregion
 //#region src/devices/DirectDevicesView.tsx
-var Mb = {
+var Fb = {
 	node: "",
 	url: "",
 	token: "",
 	allow_private_http: !1
-}, Nb = (e) => e instanceof Error ? e.message : String(e), Pb = "cranibox.direct.jobs";
-function Fb() {
+}, Ib = (e) => e instanceof Error ? e.message : String(e), Lb = "cranibox.direct.jobs";
+function Rb() {
 	try {
-		let e = JSON.parse(sessionStorage.getItem(Pb) || "[]");
+		let e = JSON.parse(sessionStorage.getItem(Lb) || "[]");
 		if (Array.isArray(e)) return e.filter((e) => typeof e?.id == "string" && typeof e?.node == "string").slice(-20).map((e) => ({
 			id: e.id,
 			node: e.node,
@@ -34634,22 +34714,22 @@ function Fb() {
 	} catch {}
 	return [];
 }
-function Ib({ client: e, language: t = "en", onOpenTerminal: n }) {
-	let r = (e, n) => t.startsWith("zh") ? e : n, [i, a] = (0, y.useState)(), [o, s] = (0, y.useState)(""), [c, l] = (0, y.useState)(!1), [u, d] = (0, y.useState)(Mb), [f, p] = (0, y.useState)(!1), [m, h] = (0, y.useState)(""), [g, _] = (0, y.useState)(!0), [v, b] = (0, y.useState)(!1), [x, S] = (0, y.useState)(""), [C, w] = (0, y.useState)(), [T, E] = (0, y.useState)(!1), [D, O] = (0, y.useState)(""), [k, ee] = (0, y.useState)("[]"), [A, j] = (0, y.useState)(""), [M, te] = (0, y.useState)("60"), [N, ne] = (0, y.useState)(Fb), [P, F] = (0, y.useState)(""), [I, re] = (0, y.useState)(""), [L, ie] = (0, y.useState)(0), R = (0, y.useRef)(!0), ae = (0, y.useRef)(!1), oe = (0, y.useRef)(0), se = (0, y.useRef)(0), ce = (0, y.useRef)(null), le = i?.routes.find((e) => e.node === o) || i?.routes[0], ue = N.filter((e) => e.node === le?.node), z = ue.find((e) => e.id === P) || ue.at(-1), B = C?.node === le?.node ? C : void 0, V = (e) => {
+function zb({ client: e, language: t = "en", onOpenTerminal: n }) {
+	let r = (e, n) => t.startsWith("zh") ? e : n, [i, a] = (0, y.useState)(), [o, s] = (0, y.useState)(""), [c, l] = (0, y.useState)(!1), [u, d] = (0, y.useState)(Fb), [f, p] = (0, y.useState)(!1), [m, h] = (0, y.useState)(""), [g, _] = (0, y.useState)(!0), [v, b] = (0, y.useState)(!1), [x, S] = (0, y.useState)(""), [C, w] = (0, y.useState)(), [T, E] = (0, y.useState)(!1), [D, O] = (0, y.useState)(""), [k, A] = (0, y.useState)("[]"), [j, M] = (0, y.useState)(""), [N, ee] = (0, y.useState)("60"), [te, P] = (0, y.useState)(Rb), [F, I] = (0, y.useState)(""), [L, ne] = (0, y.useState)(""), [R, re] = (0, y.useState)(0), ie = (0, y.useRef)(!0), ae = (0, y.useRef)(!1), oe = (0, y.useRef)(0), se = (0, y.useRef)(0), ce = (0, y.useRef)(null), le = i?.routes.find((e) => e.node === o) || i?.routes[0], ue = te.filter((e) => e.node === le?.node), z = ue.find((e) => e.id === F) || ue.at(-1), B = C?.node === le?.node ? C : void 0, V = (e) => {
 		++se.current, a(e), w(void 0), ++oe.current, E(!1), window.dispatchEvent(new Event("cranibox:peers-changed"));
 	}, de = (0, y.useCallback)(async () => {
 		let t = ++se.current;
 		try {
 			let n = await e({ operation: "list" });
-			R.current && t === se.current && (a(n), w(void 0), ++oe.current, E(!1), h(""));
+			ie.current && t === se.current && (a(n), w(void 0), ++oe.current, E(!1), h(""));
 		} catch (e) {
-			R.current && t === se.current && h(Nb(e));
+			ie.current && t === se.current && h(Ib(e));
 		} finally {
-			R.current && t === se.current && _(!1);
+			ie.current && t === se.current && _(!1);
 		}
 	}, [e]);
-	(0, y.useEffect)(() => (R.current = !0, de(), () => {
-		R.current = !1, ++oe.current;
+	(0, y.useEffect)(() => (ie.current = !0, de(), () => {
+		ie.current = !1, ++oe.current;
 	}), [de]), (0, y.useEffect)(() => {
 		let e = () => void de();
 		return window.addEventListener("cranibox:network-routes-changed", e), () => window.removeEventListener("cranibox:network-routes-changed", e);
@@ -34657,12 +34737,12 @@ function Ib({ client: e, language: t = "en", onOpenTerminal: n }) {
 		c && ce.current?.focus();
 	}, [c]), (0, y.useEffect)(() => {
 		try {
-			sessionStorage.setItem(Pb, JSON.stringify(N.map(({ node: e, id: t }) => ({
+			sessionStorage.setItem(Lb, JSON.stringify(te.map(({ node: e, id: t }) => ({
 				node: e,
 				id: t
 			}))));
 		} catch {}
-	}, [N]), (0, y.useEffect)(() => {
+	}, [te]), (0, y.useEffect)(() => {
 		if (!z || !le) return;
 		let t = !1, n = !1, r, { id: i, node: a } = z;
 		async function o() {
@@ -34675,15 +34755,15 @@ function Ib({ client: e, language: t = "en", onOpenTerminal: n }) {
 						id: i
 					});
 					if (t) return;
-					ne((e) => e.map((e) => e.id === i && e.node === a ? n : e)), re(""), n.outcome === "running" && (r = setTimeout(o, 1e3));
+					P((e) => e.map((e) => e.id === i && e.node === a ? n : e)), ne(""), n.outcome === "running" && (r = setTimeout(o, 1e3));
 				} catch (e) {
-					t || re(Nb(e));
+					t || ne(Ib(e));
 				} finally {
 					n = !1;
 				}
 			}
 		}
-		re(""), o();
+		ne(""), o();
 		let s = () => {
 			clearTimeout(r), o();
 		};
@@ -34694,7 +34774,7 @@ function Ib({ client: e, language: t = "en", onOpenTerminal: n }) {
 		e,
 		z?.id,
 		le?.node,
-		L
+		R
 	]);
 	async function fe(e) {
 		if (!ae.current) {
@@ -34702,9 +34782,9 @@ function Ib({ client: e, language: t = "en", onOpenTerminal: n }) {
 			try {
 				await e();
 			} catch (e) {
-				R.current && h(Nb(e));
+				ie.current && h(Ib(e));
 			} finally {
-				ae.current = !1, R.current && b(!1);
+				ae.current = !1, ie.current && b(!1);
 			}
 		}
 	}
@@ -34716,7 +34796,7 @@ function Ib({ client: e, language: t = "en", onOpenTerminal: n }) {
 				node: t,
 				url: u.url.trim()
 			});
-			R.current && (V(n), s(t), l(!1), d(Mb), S(r("连接已保存。检查连接后即可查看目标设备授予的能力。", "Connection saved. Check it to see the capabilities granted by the target.")));
+			ie.current && (V(n), s(t), l(!1), d(Fb), S(r("连接已保存。检查连接后即可查看目标设备授予的能力。", "Connection saved. Check it to see the capabilities granted by the target.")));
 		});
 	}
 	async function me() {
@@ -34728,20 +34808,20 @@ function Ib({ client: e, language: t = "en", onOpenTerminal: n }) {
 				operation: "probe",
 				node: t
 			});
-			R.current && n === oe.current && w({
+			ie.current && n === oe.current && w({
 				node: t,
 				peer: r.nodes[0],
 				connection: r.connection,
 				checked: Date.now()
 			});
 		} catch (e) {
-			R.current && n === oe.current && w({
+			ie.current && n === oe.current && w({
 				node: t,
-				error: Nb(e),
+				error: Ib(e),
 				checked: Date.now()
 			});
 		} finally {
-			R.current && n === oe.current && E(!1);
+			ie.current && n === oe.current && E(!1);
 		}
 	}
 	async function he(t) {
@@ -34754,12 +34834,12 @@ function Ib({ client: e, language: t = "en", onOpenTerminal: n }) {
 				request: {
 					program: D,
 					args: t,
-					cwd: A || null,
+					cwd: j || null,
 					env: {},
-					timeout_secs: Number(M)
+					timeout_secs: Number(N)
 				}
 			});
-			R.current && (ne((e) => [...e, n].slice(-20)), F(n.id));
+			ie.current && (P((e) => [...e, n].slice(-20)), I(n.id));
 		});
 	}
 	return /* @__PURE__ */ (0, U.jsxs)("section", {
@@ -34781,7 +34861,7 @@ function Ib({ client: e, language: t = "en", onOpenTerminal: n }) {
 					}), /* @__PURE__ */ (0, U.jsxs)("button", {
 						disabled: v,
 						onClick: () => {
-							l(!0), p(!1), d(Mb);
+							l(!0), p(!1), d(Fb);
 						},
 						children: [/* @__PURE__ */ (0, U.jsx)(No, {
 							size: 16,
@@ -34800,7 +34880,7 @@ function Ib({ client: e, language: t = "en", onOpenTerminal: n }) {
 					disabled: v,
 					onClick: () => void fe(async () => {
 						let t = await e({ operation: "identity" });
-						R.current && V(t);
+						ie.current && V(t);
 					}),
 					children: r("创建直连身份", "Create direct identity")
 				})] })
@@ -34818,7 +34898,7 @@ function Ib({ client: e, language: t = "en", onOpenTerminal: n }) {
 					"aria-hidden": "true"
 				}), x]
 			}),
-			i?.node_id && /* @__PURE__ */ (0, U.jsx)(kb, {
+			i?.node_id && /* @__PURE__ */ (0, U.jsx)(Mb, {
 				client: e,
 				catalog: i,
 				language: t,
@@ -34837,7 +34917,7 @@ function Ib({ client: e, language: t = "en", onOpenTerminal: n }) {
 							disabled: v,
 							"aria-label": r("关闭连接表单", "Close connection form"),
 							onClick: () => {
-								l(!1), d(Mb);
+								l(!1), d(Fb);
 							},
 							children: /* @__PURE__ */ (0, U.jsx)(Us, {
 								size: 16,
@@ -34923,7 +35003,7 @@ function Ib({ client: e, language: t = "en", onOpenTerminal: n }) {
 						disabled: v,
 						"aria-pressed": le?.node === e.node,
 						onClick: () => {
-							s(e.node), F(""), l(!1), d(Mb), ++oe.current, E(!1);
+							s(e.node), I(""), l(!1), d(Fb), ++oe.current, E(!1);
 						},
 						children: [/* @__PURE__ */ (0, U.jsx)(mi, {
 							size: 18,
@@ -34944,7 +35024,7 @@ function Ib({ client: e, language: t = "en", onOpenTerminal: n }) {
 								}), T ? r("检查中…", "Checking…") : r("检查连接", "Check connection")]
 							})]
 						}),
-						/* @__PURE__ */ (0, U.jsx)(jb, {
+						/* @__PURE__ */ (0, U.jsx)(Pb, {
 							route: le,
 							client: e,
 							language: t,
@@ -35001,7 +35081,7 @@ function Ib({ client: e, language: t = "en", onOpenTerminal: n }) {
 												operation: "forget",
 												node: le.node
 											});
-											R.current && V(t);
+											ie.current && V(t);
 										});
 									},
 									children: [/* @__PURE__ */ (0, U.jsx)(ks, {
@@ -35011,12 +35091,12 @@ function Ib({ client: e, language: t = "en", onOpenTerminal: n }) {
 								})
 							]
 						}),
-						B?.peer?.browser && /* @__PURE__ */ (0, U.jsx)(Ly, {
+						B?.peer?.browser && /* @__PURE__ */ (0, U.jsx)(By, {
 							client: e,
 							node: le.node,
 							language: t
 						}, le.node),
-						/* @__PURE__ */ (0, U.jsx)(Ab, {
+						/* @__PURE__ */ (0, U.jsx)(Nb, {
 							route: le,
 							connection: B?.connection,
 							client: e,
@@ -35042,23 +35122,23 @@ function Ib({ client: e, language: t = "en", onOpenTerminal: n }) {
 										onChange: (e) => O(e.target.value),
 										placeholder: "git"
 									})] }), /* @__PURE__ */ (0, U.jsxs)("label", { children: [r("工作目录（可选）", "Working directory (optional)"), /* @__PURE__ */ (0, U.jsx)("input", {
-										value: A,
-										onChange: (e) => j(e.target.value)
+										value: j,
+										onChange: (e) => M(e.target.value)
 									})] })]
 								}),
 								/* @__PURE__ */ (0, U.jsxs)("label", { children: [r("参数（JSON 数组）", "Arguments (JSON array)"), /* @__PURE__ */ (0, U.jsx)("textarea", {
 									rows: 2,
 									required: !0,
 									value: k,
-									onChange: (e) => ee(e.target.value)
+									onChange: (e) => A(e.target.value)
 								})] }),
 								/* @__PURE__ */ (0, U.jsxs)("label", { children: [r("超时（秒）", "Timeout (seconds)"), /* @__PURE__ */ (0, U.jsx)("input", {
 									type: "number",
 									min: 1,
 									max: 3600,
 									required: !0,
-									value: M,
-									onChange: (e) => te(e.target.value)
+									value: N,
+									onChange: (e) => ee(e.target.value)
 								})] }),
 								/* @__PURE__ */ (0, U.jsxs)("button", {
 									className: "direct-primary",
@@ -35076,7 +35156,7 @@ function Ib({ client: e, language: t = "en", onOpenTerminal: n }) {
 							children: [
 								/* @__PURE__ */ (0, U.jsxs)("label", { children: [r("任务记录", "Task records"), /* @__PURE__ */ (0, U.jsx)("select", {
 									value: z?.id || "",
-									onChange: (e) => F(e.target.value),
+									onChange: (e) => I(e.target.value),
 									children: [...ue].reverse().map((e) => /* @__PURE__ */ (0, U.jsx)("option", {
 										value: e.id,
 										children: e.id
@@ -35096,7 +35176,7 @@ function Ib({ client: e, language: t = "en", onOpenTerminal: n }) {
 											className: "direct-actions",
 											children: [/* @__PURE__ */ (0, U.jsx)("button", {
 												"aria-label": r("刷新任务输出", "Refresh task output"),
-												onClick: () => ie((e) => e + 1),
+												onClick: () => re((e) => e + 1),
 												children: /* @__PURE__ */ (0, U.jsx)(zo, {
 													size: 16,
 													"aria-hidden": "true"
@@ -35108,16 +35188,16 @@ function Ib({ client: e, language: t = "en", onOpenTerminal: n }) {
 														operation: "cancel",
 														node: z.node,
 														id: z.id
-													}), R.current && ie((e) => e + 1);
+													}), ie.current && re((e) => e + 1);
 												}),
 												children: r("取消任务", "Cancel task")
 											})]
 										})]
 									}),
-									(I || z.error) && /* @__PURE__ */ (0, U.jsx)("p", {
+									(L || z.error) && /* @__PURE__ */ (0, U.jsx)("p", {
 										className: "direct-error",
 										role: "alert",
-										children: I || z.error
+										children: L || z.error
 									}),
 									z.truncated && /* @__PURE__ */ (0, U.jsx)("p", {
 										role: "status",
@@ -35154,9 +35234,9 @@ function Ib({ client: e, language: t = "en", onOpenTerminal: n }) {
 }
 //#endregion
 //#region src/pages/Nodes.tsx
-function Lb() {
+function Bb() {
 	let { openTerminal: e } = Qn(), t = (0, y.useCallback)((e) => ur("/api/peers", e), []);
-	return /* @__PURE__ */ (0, U.jsx)(Ib, {
+	return /* @__PURE__ */ (0, U.jsx)(zb, {
 		client: t,
 		language: window.workspaceWeb.language,
 		onOpenTerminal: (t) => e({
@@ -35167,14 +35247,14 @@ function Lb() {
 }
 //#endregion
 //#region src/app/NetworkPaths.tsx
-var Rb = {
+var Vb = {
 	lan: "⌂",
 	internet: "↗",
 	relay: "⇄",
 	overlay: "◇",
 	unknown: "?"
-}, zb = (e) => e == null ? "unknown" : e < 30 ? "fast" : e < 100 ? "good" : e < 250 ? "slow" : "high";
-function Bb() {
+}, Hb = (e) => e == null ? "unknown" : e < 30 ? "fast" : e < 100 ? "good" : e < 250 ? "slow" : "high";
+function Ub() {
 	let { api: e, devices: t, t: n, deviceName: r } = G(), [i, a] = (0, y.useState)(null), [o, s] = (0, y.useState)(""), [c, l] = (0, y.useState)(Date.now);
 	(0, y.useEffect)(() => {
 		let t = !0, n = !1;
@@ -35225,10 +35305,10 @@ function Bb() {
 				tabIndex: 0,
 				title: y,
 				"aria-label": y,
-				className: "cx-path-value cx-latency-" + zb(i?.rtt_ms) + (_ ? " cx-path-stale" : ""),
+				className: "cx-path-value cx-latency-" + Hb(i?.rtt_ms) + (_ ? " cx-path-stale" : ""),
 				children: [/* @__PURE__ */ (0, U.jsx)("span", {
 					"aria-hidden": "true",
-					children: Rb[a]
+					children: Vb[a]
 				}), /* @__PURE__ */ (0, U.jsx)("span", {
 					"aria-hidden": "true",
 					children: i?.rtt_ms == null ? "—" : i.rtt_ms + " ms"
@@ -35298,7 +35378,7 @@ function Bb() {
 				className: "cx-path-legend cx-small",
 				"aria-label": n("连接图例", "Connection legend"),
 				children: [/* @__PURE__ */ (0, U.jsx)("div", { children: Object.entries(f).map(([e, t]) => /* @__PURE__ */ (0, U.jsxs)("span", { children: [
-					Rb[e],
+					Vb[e],
 					" ",
 					t
 				] }, e)) }), /* @__PURE__ */ (0, U.jsx)("div", { children: [
@@ -35317,7 +35397,7 @@ function Bb() {
 }
 //#endregion
 //#region src/app/RelaySettings.tsx
-function Vb({ status: e, onSaved: t }) {
+function Wb({ status: e, onSaved: t }) {
 	let { t: n } = G(), [r, i] = (0, y.useState)({
 		enabled: e.enabled,
 		public_url: e.public_url || "",
@@ -35448,7 +35528,7 @@ function Vb({ status: e, onSaved: t }) {
 }
 //#endregion
 //#region src/app/Network.tsx
-function Hb() {
+function Gb() {
 	let { api: e } = G(), [t, n] = (0, y.useState)(null), [r, i] = (0, y.useState)(""), a = () => e.call("GET", "/identity").then((e) => {
 		n(e), i("");
 	}, (e) => i(e instanceof Error ? e.message : String(e)));
@@ -35461,11 +35541,11 @@ function Hb() {
 		reload: a
 	};
 }
-function Ub(e) {
+function Kb(e) {
 	return navigator.clipboard.writeText(e).then(() => !0, () => !1);
 }
-function Wb({ compact: e = !1 }) {
-	let { t } = G(), { identity: n, error: r } = Hb(), [i, a] = (0, y.useState)(!1);
+function qb({ compact: e = !1 }) {
+	let { t } = G(), { identity: n, error: r } = Gb(), [i, a] = (0, y.useState)(!1);
 	return /* @__PURE__ */ (0, U.jsxs)(dc, {
 		label: t("身份", "Identity"),
 		children: [/* @__PURE__ */ (0, U.jsxs)("div", {
@@ -35491,7 +35571,7 @@ function Wb({ compact: e = !1 }) {
 				children: n.code
 			}), /* @__PURE__ */ (0, U.jsxs)("button", {
 				className: "cx-btn small",
-				onClick: () => void Ub(n.code).then(a),
+				onClick: () => void Kb(n.code).then(a),
 				children: [/* @__PURE__ */ (0, U.jsx)(Ri, {
 					size: 14,
 					"aria-hidden": "true"
@@ -35520,7 +35600,7 @@ function Wb({ compact: e = !1 }) {
 		})]
 	});
 }
-function Gb() {
+function Jb() {
 	let { api: e, t } = G(), [n, r] = (0, y.useState)(null), [i, a] = (0, y.useState)(""), [o, s] = (0, y.useState)(!1);
 	(0, y.useEffect)(() => {
 		e.call("GET", "/network/routing").then(r, (e) => a(e instanceof Error ? e.message : String(e)));
@@ -35561,7 +35641,7 @@ function Gb() {
 		]
 	});
 }
-function Kb({ title: e, detail: t, children: n }) {
+function Yb({ title: e, detail: t, children: n }) {
 	return /* @__PURE__ */ (0, U.jsxs)("div", {
 		className: "cx-setting-row",
 		children: [/* @__PURE__ */ (0, U.jsxs)("div", {
@@ -35576,7 +35656,7 @@ function Kb({ title: e, detail: t, children: n }) {
 		})]
 	});
 }
-function qb({ id: e, title: t, detail: n, children: r }) {
+function Xb({ id: e, title: t, detail: n, children: r }) {
 	let i = "cranibox.network." + e, [a, o] = (0, y.useState)(() => gr(i, "") === "1");
 	return /* @__PURE__ */ (0, U.jsxs)("details", {
 		className: "cx-settings-group cx-disclosure",
@@ -35591,7 +35671,7 @@ function qb({ id: e, title: t, detail: n, children: r }) {
 		})] }), a && r]
 	});
 }
-function Jb() {
+function Zb() {
 	let { t: e, devices: t } = G(), [n, r] = (0, y.useState)(null), [i, a] = (0, y.useState)(""), [o, s] = (0, y.useState)(!1), [c, l] = (0, y.useState)(!1), [u, d] = (0, y.useState)(""), [f, p] = (0, y.useState)("");
 	(0, y.useEffect)(() => {
 		ur("/api/network", { operation: "status" }).then((e) => r(e.iroh || null), (e) => a(e instanceof Error ? e.message : String(e)));
@@ -35639,7 +35719,7 @@ function Jb() {
 				"aria-label": e("连接", "Connection"),
 				children: [
 					/* @__PURE__ */ (0, U.jsx)("h2", { children: e("连接", "Connection") }),
-					/* @__PURE__ */ (0, U.jsx)(Kb, {
+					/* @__PURE__ */ (0, U.jsx)(Yb, {
 						title: e("当前连接", "Right now"),
 						detail: e("优先直连，打洞失败时经中继转发；两种都端到端加密。", "Direct when possible, through a relay otherwise; both end-to-end encrypted."),
 						children: /* @__PURE__ */ (0, U.jsxs)("span", {
@@ -35666,14 +35746,14 @@ function Jb() {
 					})
 				]
 			}),
-			/* @__PURE__ */ (0, U.jsx)(Bb, {}),
-			/* @__PURE__ */ (0, U.jsx)(Gb, {}),
+			/* @__PURE__ */ (0, U.jsx)(Ub, {}),
+			/* @__PURE__ */ (0, U.jsx)(Jb, {}),
 			n && /* @__PURE__ */ (0, U.jsxs)("section", {
 				className: "cx-settings-group",
 				"aria-label": e("中继", "Relays"),
 				children: [
 					/* @__PURE__ */ (0, U.jsx)("h2", { children: e("中继", "Relays") }),
-					/* @__PURE__ */ (0, U.jsx)(Kb, {
+					/* @__PURE__ */ (0, U.jsx)(Yb, {
 						title: e("使用的中继", "Relays in use"),
 						detail: b.length ? /* @__PURE__ */ (0, U.jsx)("span", {
 							className: "cx-mono",
@@ -35728,26 +35808,26 @@ function Jb() {
 					})
 				]
 			}),
-			n && /* @__PURE__ */ (0, U.jsx)(Vb, {
+			n && /* @__PURE__ */ (0, U.jsx)(Wb, {
 				status: n.this_relay,
 				onSaved: (e) => r((t) => t && {
 					...t,
 					this_relay: e
 				})
 			}),
-			/* @__PURE__ */ (0, U.jsx)(qb, {
+			/* @__PURE__ */ (0, U.jsx)(Xb, {
 				id: "troubleshooting",
 				title: e("排障", "Troubleshooting"),
 				detail: e("直连路由、监听地址", "Direct routes, listener"),
-				children: /* @__PURE__ */ (0, U.jsx)(Lb, {})
+				children: /* @__PURE__ */ (0, U.jsx)(Bb, {})
 			})
 		]
 	});
 }
 //#endregion
 //#region src/app/Identity.tsx
-function Yb() {
-	let { t: e, api: t, devices: n } = G(), { identity: r, setIdentity: i } = Hb(), [a, o] = (0, y.useState)(""), [s, c] = (0, y.useState)([]), [l, u] = (0, y.useState)(!1), [d, f] = (0, y.useState)(""), [p, m] = (0, y.useState)("");
+function Qb() {
+	let { t: e, api: t, devices: n } = G(), { identity: r, setIdentity: i } = Gb(), [a, o] = (0, y.useState)(""), [s, c] = (0, y.useState)([]), [l, u] = (0, y.useState)(!1), [d, f] = (0, y.useState)(""), [p, m] = (0, y.useState)("");
 	async function h(e) {
 		u(!0), f(""), m("");
 		try {
@@ -35762,7 +35842,7 @@ function Yb() {
 	return /* @__PURE__ */ (0, U.jsxs)("div", {
 		className: "cx-stack loose",
 		children: [
-			/* @__PURE__ */ (0, U.jsx)(Wb, {}),
+			/* @__PURE__ */ (0, U.jsx)(qb, {}),
 			/* @__PURE__ */ (0, U.jsxs)(dc, {
 				label: e("恢复口令", "Recovery passphrase"),
 				children: [/* @__PURE__ */ (0, U.jsxs)("div", {
@@ -35784,9 +35864,9 @@ function Yb() {
 					className: "cx-muted",
 					style: { marginTop: 12 },
 					children: r.recovery_kind === "passphrase" ? e("已设置恢复口令。", "A recovery passphrase is set.") : e("已设置恢复码。", "A recovery code is set.")
-				}) : /* @__PURE__ */ (0, U.jsx)(Qb, { onCreated: i })]
+				}) : /* @__PURE__ */ (0, U.jsx)(tx, { onCreated: i })]
 			}),
-			r?.recovery && /* @__PURE__ */ (0, U.jsx)(Zb, {
+			r?.recovery && /* @__PURE__ */ (0, U.jsx)(ex, {
 				kind: r.recovery_kind === "code" ? "code" : "passphrase",
 				onRotated: i
 			}),
@@ -35870,12 +35950,12 @@ function Yb() {
 		]
 	});
 }
-function Xb(e, t, n) {
+function $b(e, t, n) {
 	let r = [...e.trim()].length, i = new Set(e.trim()).size;
 	return e ? r < 12 ? n("至少 12 个字符（可以是一句话）", "At least 12 characters (a sentence works)") : i < 5 ? n("太简单了，换一些不同的字符", "Too simple; mix more characters") : t && t.trim() !== e.trim() ? n("两次输入不一致", "The two entries differ") : "" : "";
 }
-function Zb({ kind: e, onRotated: t }) {
-	let { t: n, api: r } = G(), [i, a] = (0, y.useState)(!1), [o, s] = (0, y.useState)("passphrase"), [c, l] = (0, y.useState)(""), [u, d] = (0, y.useState)(""), [f, p] = (0, y.useState)(""), [m, h] = (0, y.useState)(""), [g, _] = (0, y.useState)(!1), [v, b] = (0, y.useState)(""), [x, S] = (0, y.useState)(""), [C, w] = (0, y.useState)(!1), T = o === "passphrase" ? Xb(u, f, n) : "", E = c.trim() && (o === "code" || !T && !!f);
+function ex({ kind: e, onRotated: t }) {
+	let { t: n, api: r } = G(), [i, a] = (0, y.useState)(!1), [o, s] = (0, y.useState)("passphrase"), [c, l] = (0, y.useState)(""), [u, d] = (0, y.useState)(""), [f, p] = (0, y.useState)(""), [m, h] = (0, y.useState)(""), [g, _] = (0, y.useState)(!1), [v, b] = (0, y.useState)(""), [x, S] = (0, y.useState)(""), [C, w] = (0, y.useState)(!1), T = o === "passphrase" ? $b(u, f, n) : "", E = c.trim() && (o === "code" || !T && !!f);
 	async function D() {
 		_(!0), b(""), S("");
 		try {
@@ -35934,7 +36014,7 @@ function Zb({ kind: e, onRotated: t }) {
 						className: "cx-actions",
 						children: [/* @__PURE__ */ (0, U.jsxs)("button", {
 							className: "cx-btn",
-							onClick: () => void Ub(m).then(w),
+							onClick: () => void Kb(m).then(w),
 							children: [/* @__PURE__ */ (0, U.jsx)(Ri, {
 								size: 14,
 								"aria-hidden": "true"
@@ -36034,7 +36114,7 @@ function Zb({ kind: e, onRotated: t }) {
 		]
 	});
 }
-function Qb({ onCreated: e }) {
+function tx({ onCreated: e }) {
 	let { t, api: n } = G(), [r, i] = (0, y.useState)("passphrase"), [a, o] = (0, y.useState)(""), [s, c] = (0, y.useState)(""), [l, u] = (0, y.useState)(""), [d, f] = (0, y.useState)(!1), [p, m] = (0, y.useState)(""), [h, g] = (0, y.useState)(!1), _ = [...a.trim()].length, v = new Set(a.trim()).size, b = a ? _ < 12 ? t("至少 12 个字符（可以是一句话）", "At least 12 characters (a sentence works)") : v < 5 ? t("太简单了，换一些不同的字符", "Too simple; mix more characters") : s && s.trim() !== a.trim() ? t("两次输入不一致", "The two entries differ") : "" : "", x = _ >= 20 && v >= 10 ? t("强", "Strong") : _ >= 14 ? t("中", "Fair") : t("弱", "Weak");
 	async function S(t) {
 		f(!0), m("");
@@ -36066,7 +36146,7 @@ function Qb({ onCreated: e }) {
 				className: "cx-actions",
 				children: [/* @__PURE__ */ (0, U.jsxs)("button", {
 					className: "cx-btn",
-					onClick: () => void Ub(l).then(g),
+					onClick: () => void Kb(l).then(g),
 					children: [/* @__PURE__ */ (0, U.jsx)(Ri, {
 						size: 14,
 						"aria-hidden": "true"
@@ -36148,7 +36228,7 @@ function Qb({ onCreated: e }) {
 		}), p && /* @__PURE__ */ (0, U.jsx)(q, { children: p })]
 	});
 }
-function $b() {
+function nx() {
 	let { t: e } = G();
 	return Gn() ? /* @__PURE__ */ (0, U.jsx)("div", {
 		className: "cx-stack loose",
@@ -36182,7 +36262,7 @@ function $b() {
 }
 //#endregion
 //#region src/app/Inbox.tsx
-function ex() {
+function rx() {
 	let { t: e, api: t, approvals: n, busy: r, run: i, deviceName: a } = G(), { view: o } = dl(), s = (o?.devices || []).reduce((e, t) => e + t.requests.length, 0), c = n.length + s;
 	return /* @__PURE__ */ (0, U.jsx)(U.Fragment, { children: c ? /* @__PURE__ */ (0, U.jsxs)("div", {
 		className: "cx-stack",
@@ -36201,7 +36281,7 @@ function ex() {
 }
 //#endregion
 //#region src/app/Pairing.tsx
-function tx({ onPaired: e }) {
+function ix({ onPaired: e }) {
 	let { api: t, t: n, refresh: r, setNotice: i } = G(), [a, o] = (0, y.useState)(!1), [s, c] = (0, y.useState)("owner_device"), [l, u] = (0, y.useState)(null), [d, f] = (0, y.useState)(""), [p, m] = (0, y.useState)(null), [h, g] = (0, y.useState)(!1), [_, v] = (0, y.useState)(""), [b, x] = (0, y.useState)(null);
 	(0, y.useEffect)(() => {
 		if (!b) return;
@@ -36433,22 +36513,22 @@ function tx({ onPaired: e }) {
 		})
 	] });
 }
-function nx() {
+function ax() {
 	let { t: e, pairing: t, setPairing: n } = G();
 	return t ? /* @__PURE__ */ (0, U.jsx)(yc, {
 		title: e("添加设备", "Add device"),
 		t: e,
 		onClose: () => n(!1),
-		children: /* @__PURE__ */ (0, U.jsx)(tx, { onPaired: () => n(!1) })
+		children: /* @__PURE__ */ (0, U.jsx)(ix, { onPaired: () => n(!1) })
 	}) : null;
 }
 //#endregion
 //#region src/app/Palette.tsx
-function rx(e, t) {
+function ox(e, t) {
 	let n = (e.label + " " + (e.hint || "") + " " + (e.words || "") + " " + e.group).toLowerCase();
 	return t.toLowerCase().split(/\s+/).filter(Boolean).every((e) => n.includes(e));
 }
-function ix({ commands: e, onClose: t, t: n }) {
+function sx({ commands: e, onClose: t, t: n }) {
 	let r = (0, y.useRef)(null), i = (0, y.useRef)(null), [a, o] = (0, y.useState)(""), [s, c] = (0, y.useState)(0), l = (0, y.useRef)(t);
 	l.current = t, (0, y.useEffect)(() => {
 		let e = r.current, t = document.activeElement;
@@ -36456,7 +36536,7 @@ function ix({ commands: e, onClose: t, t: n }) {
 			e?.close(), t?.isConnected && t.focus();
 		};
 	}, []);
-	let u = (0, y.useMemo)(() => e.filter((e) => rx(e, a)), [e, a]), d = Math.min(s, Math.max(0, u.length - 1));
+	let u = (0, y.useMemo)(() => e.filter((e) => ox(e, a)), [e, a]), d = Math.min(s, Math.max(0, u.length - 1));
 	(0, y.useEffect)(() => {
 		i.current?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" });
 	}, [d, a]);
@@ -36552,12 +36632,12 @@ function ix({ commands: e, onClose: t, t: n }) {
 }
 //#endregion
 //#region src/app/Setup.tsx
-var ax = [
+var cx = [
 	"permissions",
 	"identity",
 	"devices"
 ];
-function ox() {
+function lx() {
 	let { t: e, api: t, setPairing: n, thisDevice: r } = G(), i = st(), [a, o] = (0, y.useState)("permissions"), s = async (e = !1) => {
 		_r("cranibox.onboarded", "1"), i("/app/home", { replace: !0 }), await vr(t, { onboarded: !0 }), e && n(!0);
 	}, c = {
@@ -36582,20 +36662,20 @@ function ox() {
 			/* @__PURE__ */ (0, U.jsx)("ol", {
 				className: "cx-steps",
 				"aria-label": e("设置步骤", "Setup steps"),
-				children: ax.map((e, t) => /* @__PURE__ */ (0, U.jsx)("li", {
+				children: cx.map((e, t) => /* @__PURE__ */ (0, U.jsx)("li", {
 					"aria-current": e === a ? "step" : void 0,
-					className: ax.indexOf(a) > t ? "done" : "",
+					className: cx.indexOf(a) > t ? "done" : "",
 					children: /* @__PURE__ */ (0, U.jsxs)("button", {
 						onClick: () => o(e),
-						children: [/* @__PURE__ */ (0, U.jsx)("span", { children: ax.indexOf(a) > t ? /* @__PURE__ */ (0, U.jsx)(gi, {
+						children: [/* @__PURE__ */ (0, U.jsx)("span", { children: cx.indexOf(a) > t ? /* @__PURE__ */ (0, U.jsx)(gi, {
 							size: 14,
 							"aria-hidden": "true"
 						}) : t + 1 }), c[e]]
 					})
 				}, e))
 			}),
-			a === "permissions" && /* @__PURE__ */ (0, U.jsx)(cx, { next: () => o("identity") }),
-			a === "identity" && /* @__PURE__ */ (0, U.jsx)(ux, {
+			a === "permissions" && /* @__PURE__ */ (0, U.jsx)(dx, { next: () => o("identity") }),
+			a === "identity" && /* @__PURE__ */ (0, U.jsx)(px, {
 				back: () => o("permissions"),
 				next: () => o("devices")
 			}),
@@ -36644,7 +36724,7 @@ function ox() {
 		]
 	});
 }
-function sx(e, t, n, r, i) {
+function ux(e, t, n, r, i) {
 	let a = (t) => e?.items.find((e) => e.id === t), o = (e, t) => !!e?.actions.includes(t), s = [], c = a("desktop");
 	if (c) {
 		let e = c.permissions.some((e) => e.id === "screen_recording" && e.state === "denied"), t = c.permissions.some((e) => e.id === "accessibility" && e.state === "denied"), r = c.sharing.enabled && c.provider.running;
@@ -36695,7 +36775,7 @@ function sx(e, t, n, r, i) {
 		fix: () => r(!0)
 	}), s;
 }
-function cx({ next: e }) {
+function dx({ next: e }) {
 	let { t, api: n } = G(), [r, i] = (0, y.useState)(null), [a, o] = (0, y.useState)(null), [s, c] = (0, y.useState)(""), [l, u] = (0, y.useState)(""), [d, f] = (0, y.useState)(null), p = (0, y.useCallback)(async () => {
 		try {
 			i(await n.call("GET", "/capabilities"));
@@ -36707,7 +36787,7 @@ function cx({ next: e }) {
 		} catch {}
 	}, [n]), m = gy(r), h = !!m?.permissions.some(hy), g = _y(p, h), _ = (0, y.useCallback)(async (e, t, r) => {
 		await n.call("POST", "/capabilities/" + encodeURIComponent(e.id) + "/" + t, r ?? {});
-	}, [n]), v = sx(r, a, _, (0, y.useCallback)(async (e) => {
+	}, [n]), v = ux(r, a, _, (0, y.useCallback)(async (e) => {
 		o(await Kn("autostart", { enabled: e }));
 	}, []), t);
 	async function b(e, n) {
@@ -36842,7 +36922,7 @@ function cx({ next: e }) {
 							})
 						]
 					}),
-					/* @__PURE__ */ (0, U.jsx)(lx, {
+					/* @__PURE__ */ (0, U.jsx)(fx, {
 						state: e.state,
 						t,
 						children: e.id === "computer" && e.state === "manual" ? /* @__PURE__ */ (0, U.jsx)("button", {
@@ -36877,15 +36957,15 @@ function cx({ next: e }) {
 		]
 	});
 }
-function lx({ state: e, t, children: n }) {
+function fx({ state: e, t, children: n }) {
 	return e === "ready" ? /* @__PURE__ */ (0, U.jsx)(fc, {
 		tone: "good",
 		icon: gi,
 		children: t("已开启", "On")
 	}) : e === "unavailable" ? /* @__PURE__ */ (0, U.jsx)(fc, { children: t("不可用", "Unavailable") }) : /* @__PURE__ */ (0, U.jsx)(U.Fragment, { children: n });
 }
-function ux({ back: e, next: t }) {
-	let { t: n } = G(), { identity: r, setIdentity: i } = Hb();
+function px({ back: e, next: t }) {
+	let { t: n } = G(), { identity: r, setIdentity: i } = Gb();
 	return /* @__PURE__ */ (0, U.jsxs)(dc, {
 		label: n("身份与恢复口令", "Identity"),
 		children: [
@@ -36919,7 +36999,7 @@ function ux({ back: e, next: t }) {
 					" ",
 					r.recovery_kind === "passphrase" ? n("已设置恢复口令。", "A recovery passphrase is set.") : n("已设置恢复码。", "A recovery code is set.")
 				]
-			}) : r && /* @__PURE__ */ (0, U.jsx)(Qb, { onCreated: i }),
+			}) : r && /* @__PURE__ */ (0, U.jsx)(tx, { onCreated: i }),
 			/* @__PURE__ */ (0, U.jsxs)("div", {
 				className: "cx-actions",
 				style: { marginTop: 16 },
@@ -36938,26 +37018,26 @@ function ux({ back: e, next: t }) {
 }
 //#endregion
 //#region src/app/Studio.tsx
-function dx(e, t) {
+function mx(e, t) {
 	return Pc(e.name, e.node_id, t).label;
 }
-var fx = (e) => Ec(e) || e.online, px = (e) => fx(e) && e.caps.terminals !== !1, mx = (e, t) => Number(Ec(t)) - Number(Ec(e)) || Number(t.online) - Number(e.online) || e.name.localeCompare(t.name), hx = {
+var hx = (e) => Ec(e) || e.online, gx = (e) => hx(e) && e.caps.terminals !== !1, _x = (e, t) => Number(Ec(t)) - Number(Ec(e)) || Number(t.online) - Number(e.online) || e.name.localeCompare(t.name), vx = {
 	codex: "codex",
 	"claude-code": "claude",
 	hermes: "hermes",
 	pi: "pi",
 	openclaw: "openclaw tui",
 	"deepseek-harness": "deepseek-harness"
-}, gx = (e) => Ks[e] || e;
-function _x(e = "", t = "") {
+}, yx = (e) => Ks[e] || e;
+function bx(e = "", t = "") {
 	return "?" + new URLSearchParams({
 		start: e,
 		target: t
 	});
 }
-function vx() {
+function xx() {
 	let [e, t] = Dn();
-	return e.has("start") ? /* @__PURE__ */ (0, U.jsx)(yx, {
+	return e.has("start") ? /* @__PURE__ */ (0, U.jsx)(Sx, {
 		agent: e.get("start") || "",
 		target: e.get("target") || "",
 		close: () => {
@@ -36966,8 +37046,8 @@ function vx() {
 		}
 	}, e.toString()) : null;
 }
-function yx({ agent: e, target: t, close: n }) {
-	let { t: r, devices: i, thisDevice: a, agents: o } = G(), s = i.filter(px).sort(mx), [c, l] = (0, y.useState)(t || a?.node_id || s[0]?.node_id || ""), [u, d] = (0, y.useState)(e), [f, p] = (0, y.useState)(""), m = s.find((e) => e.node_id === c), h = !!m && Ec(m), g = o.filter((e) => Object.hasOwn(hx, e.id) && (!h || e.installed)), _ = g.find((e) => e.id === u), v = Rc(), { openTerminal: b } = Qn();
+function Sx({ agent: e, target: t, close: n }) {
+	let { t: r, devices: i, thisDevice: a, agents: o } = G(), s = i.filter(gx).sort(_x), [c, l] = (0, y.useState)(t || a?.node_id || s[0]?.node_id || ""), [u, d] = (0, y.useState)(e), [f, p] = (0, y.useState)(""), m = s.find((e) => e.node_id === c), h = !!m && Ec(m), g = o.filter((e) => Object.hasOwn(vx, e.id) && (!h || e.installed)), _ = g.find((e) => e.id === u), v = Rc(), { openTerminal: b } = Qn();
 	return /* @__PURE__ */ (0, U.jsx)(yc, {
 		title: r("新建会话", "New session"),
 		onClose: n,
@@ -36979,7 +37059,7 @@ function yx({ agent: e, target: t, close: n }) {
 					create: !0,
 					fresh: !0,
 					cwd: f.trim() || void 0,
-					command: _ ? hx[_.id] : void 0
+					command: _ ? vx[_.id] : void 0
 				}), n());
 			},
 			children: [
@@ -36997,7 +37077,7 @@ function yx({ agent: e, target: t, close: n }) {
 						}), s.map((e) => /* @__PURE__ */ (0, U.jsxs)("option", {
 							value: e.node_id,
 							children: [
-								dx(e, r),
+								mx(e, r),
 								" · ",
 								Dc(e, r)
 							]
@@ -37021,7 +37101,7 @@ function yx({ agent: e, target: t, close: n }) {
 							}),
 							g.map((e) => /* @__PURE__ */ (0, U.jsx)("option", {
 								value: e.id,
-								children: gx(e.id)
+								children: yx(e.id)
 							}, e.id))
 						]
 					})]
@@ -37036,7 +37116,7 @@ function yx({ agent: e, target: t, close: n }) {
 				}),
 				_ && /* @__PURE__ */ (0, U.jsxs)("div", {
 					className: "cb-preview",
-					children: [/* @__PURE__ */ (0, U.jsxs)("code", { children: ["$ ", hx[_.id]] }), /* @__PURE__ */ (0, U.jsxs)("p", { children: [!h && r("远端安装状态未知。", "Remote installation is unverified. "), r("启动命令会填入新终端，按回车执行。", "Press Enter in the new terminal to run the prepared command.")] })]
+					children: [/* @__PURE__ */ (0, U.jsxs)("code", { children: ["$ ", vx[_.id]] }), /* @__PURE__ */ (0, U.jsxs)("p", { children: [!h && r("远端安装状态未知。", "Remote installation is unverified. "), r("启动命令会填入新终端，按回车执行。", "Press Enter in the new terminal to run the prepared command.")] })]
 				}),
 				/* @__PURE__ */ (0, U.jsxs)("div", {
 					className: "cx-actions cb-end",
@@ -37055,16 +37135,16 @@ function yx({ agent: e, target: t, close: n }) {
 		}) : /* @__PURE__ */ (0, U.jsx)("p", { children: r("没有可用的终端，请先检查设备连接和共享权限。", "No terminal available. Check device connections and sharing permissions.") })
 	});
 }
-function bx({ target: e }) {
+function Cx({ target: e }) {
 	let { t } = G();
 	return /* @__PURE__ */ (0, U.jsxs)(H, {
 		className: "cx-btn primary",
-		to: _x("", e),
+		to: bx("", e),
 		children: [/* @__PURE__ */ (0, U.jsx)(No, { size: 16 }), t("新建会话", "New session")]
 	});
 }
-function xx() {
-	let { t: e, devices: t, thisDevice: n, setPairing: r, deviceName: i } = G(), a = t.filter((e) => !Ec(e)).sort(mx), o = a.slice(0, 4), s = o.length, c = o.map((e, t) => ({
+function wx() {
+	let { t: e, devices: t, thisDevice: n, setPairing: r, deviceName: i } = G(), a = t.filter((e) => !Ec(e)).sort(_x), o = a.slice(0, 4), s = o.length, c = o.map((e, t) => ({
 		x: t % 2 ? 79 : 21,
 		y: s <= 2 || s === 3 && t === 1 ? 50 : t < 2 ? 29 : 71
 	}));
@@ -37100,19 +37180,19 @@ function xx() {
 					}),
 					n && /* @__PURE__ */ (0, U.jsxs)(H, {
 						className: "cb-core-link",
-						to: ub(n),
+						to: pb(n),
 						children: [
 							/* @__PURE__ */ (0, U.jsx)("span", {
 								className: "cx-brand-mark",
 								"aria-hidden": "true"
 							}),
-							/* @__PURE__ */ (0, U.jsx)("b", { children: dx(n, e) }),
+							/* @__PURE__ */ (0, U.jsx)("b", { children: mx(n, e) }),
 							/* @__PURE__ */ (0, U.jsxs)("small", { children: [/* @__PURE__ */ (0, U.jsx)("i", { className: "cb-dot on" }), e("本机", "This device")] })
 						]
 					}),
 					o.map((t, n) => /* @__PURE__ */ (0, U.jsxs)(H, {
-						to: ub(t),
-						title: dx(t, e),
+						to: pb(t),
+						title: mx(t, e),
 						className: "cb-node " + (t.online ? "live" : "idle"),
 						style: {
 							left: c[n].x + "%",
@@ -37126,7 +37206,7 @@ function xx() {
 							}), /* @__PURE__ */ (0, U.jsx)("i", { className: "cb-dot " + (t.online ? "on" : "") })]
 						}), /* @__PURE__ */ (0, U.jsxs)("span", {
 							className: "cx-grow",
-							children: [/* @__PURE__ */ (0, U.jsx)("b", { children: dx(t, e) }), /* @__PURE__ */ (0, U.jsx)("small", { children: Dc(t, e, i) })]
+							children: [/* @__PURE__ */ (0, U.jsx)("b", { children: mx(t, e) }), /* @__PURE__ */ (0, U.jsx)("small", { children: Dc(t, e, i) })]
 						})]
 					}, t.node_id)),
 					s < 2 && /* @__PURE__ */ (0, U.jsxs)("button", {
@@ -37146,8 +37226,8 @@ function xx() {
 		]
 	});
 }
-function Sx({ agent: e, compact: t = !1 }) {
-	let { t: n, api: r, refresh: i } = G(), [a, o] = (0, y.useState)(!1), [s, c] = (0, y.useState)(!1), [l, u] = (0, y.useState)(""), d = gx(e.id);
+function Tx({ agent: e, compact: t = !1 }) {
+	let { t: n, api: r, refresh: i } = G(), [a, o] = (0, y.useState)(!1), [s, c] = (0, y.useState)(!1), [l, u] = (0, y.useState)(""), d = yx(e.id);
 	async function f() {
 		c(!0), u("");
 		try {
@@ -37174,9 +37254,9 @@ function Sx({ agent: e, compact: t = !1 }) {
 				onClick: () => o(!0),
 				children: e.managed ? n("断开接入", "Disconnect") : n("接入 MCP", "Connect MCP")
 			}),
-			e.installed && Object.hasOwn(hx, e.id) && /* @__PURE__ */ (0, U.jsxs)(H, {
+			e.installed && Object.hasOwn(vx, e.id) && /* @__PURE__ */ (0, U.jsxs)(H, {
 				className: "cx-btn small",
-				to: _x(e.id),
+				to: bx(e.id),
 				children: [n("新建会话", "New session"), /* @__PURE__ */ (0, U.jsx)(ni, { size: 14 })]
 			}),
 			a && /* @__PURE__ */ (0, U.jsxs)(yc, {
@@ -37207,8 +37287,8 @@ function Sx({ agent: e, compact: t = !1 }) {
 		]
 	});
 }
-function Cx() {
-	let { t: e, agents: t, devices: n, thisDevice: r } = G(), [i, a] = (0, y.useState)(""), o = n.filter((e) => !Ec(e) && px(e)).sort(mx), s = o.find((e) => e.node_id === i), c = t.filter((e) => e.installed), l = t.filter((e) => !e.installed);
+function Ex() {
+	let { t: e, agents: t, devices: n, thisDevice: r } = G(), [i, a] = (0, y.useState)(""), o = n.filter((e) => !Ec(e) && gx(e)).sort(_x), s = o.find((e) => e.node_id === i), c = t.filter((e) => e.installed), l = t.filter((e) => !e.installed);
 	return /* @__PURE__ */ (0, U.jsxs)(U.Fragment, { children: [
 		/* @__PURE__ */ (0, U.jsxs)("div", {
 			className: "cx-page-head",
@@ -37218,7 +37298,7 @@ function Cx() {
 					className: "cx-btn",
 					to: "/app/agent-access",
 					children: [/* @__PURE__ */ (0, U.jsx)(ko, { size: 16 }), e("手动配置 MCP", "Manual MCP setup")]
-				}), /* @__PURE__ */ (0, U.jsx)(bx, { target: s?.node_id })]
+				}), /* @__PURE__ */ (0, U.jsx)(Cx, { target: s?.node_id })]
 			})]
 		}),
 		!!o.length && /* @__PURE__ */ (0, U.jsxs)("div", {
@@ -37227,12 +37307,12 @@ function Cx() {
 				className: "cx-btn small",
 				"aria-pressed": !s,
 				onClick: () => a(""),
-				children: [r && dx(r, e) + " · ", e("本机", "Local")]
+				children: [r && mx(r, e) + " · ", e("本机", "Local")]
 			}), o.map((t) => /* @__PURE__ */ (0, U.jsx)("button", {
 				className: "cx-btn small",
 				"aria-pressed": s === t,
 				onClick: () => a(t.node_id),
-				children: dx(t, e)
+				children: mx(t, e)
 			}, t.node_id))]
 		}),
 		s ? /* @__PURE__ */ (0, U.jsxs)("div", {
@@ -37243,17 +37323,17 @@ function Cx() {
 					className: "cb-note",
 					children: e("无法检测远端安装状态。请选择该设备上已有的 Agent，在终端确认启动。", "Remote installation is unverified. Choose an agent already installed on this device and confirm in the terminal.")
 				}),
-				t.filter((e) => Object.hasOwn(hx, e.id)).map((t) => /* @__PURE__ */ (0, U.jsxs)("div", {
+				t.filter((e) => Object.hasOwn(vx, e.id)).map((t) => /* @__PURE__ */ (0, U.jsxs)("div", {
 					className: "cb-line",
 					children: [
 						/* @__PURE__ */ (0, U.jsx)(Tc, { id: t.id }),
 						/* @__PURE__ */ (0, U.jsxs)("div", {
 							className: "cx-grow",
-							children: [/* @__PURE__ */ (0, U.jsx)("b", { children: gx(t.id) }), /* @__PURE__ */ (0, U.jsx)("small", { children: /* @__PURE__ */ (0, U.jsx)("code", { children: hx[t.id] }) })]
+							children: [/* @__PURE__ */ (0, U.jsx)("b", { children: yx(t.id) }), /* @__PURE__ */ (0, U.jsx)("small", { children: /* @__PURE__ */ (0, U.jsx)("code", { children: vx[t.id] }) })]
 						}),
 						/* @__PURE__ */ (0, U.jsxs)(H, {
 							className: "cx-btn small",
-							to: _x(t.id, s.node_id),
+							to: bx(t.id, s.node_id),
 							children: [e("新建会话", "New session"), /* @__PURE__ */ (0, U.jsx)(ni, { size: 14 })]
 						})
 					]
@@ -37267,7 +37347,7 @@ function Cx() {
 					" ",
 					/* @__PURE__ */ (0, U.jsx)("small", { children: c.length })
 				] }),
-				c.map((e) => /* @__PURE__ */ (0, U.jsx)(Sx, { agent: e }, e.id)),
+				c.map((e) => /* @__PURE__ */ (0, U.jsx)(Tx, { agent: e }, e.id)),
 				!c.length && /* @__PURE__ */ (0, U.jsx)("p", {
 					className: "cb-note",
 					children: e("暂未检测到本机 Agent。安装后刷新，或从新建会话选择其他设备。", "No agents detected locally. Refresh after installation or start a session on another device.")
@@ -37275,17 +37355,17 @@ function Cx() {
 			]
 		}), l.length > 0 && /* @__PURE__ */ (0, U.jsxs)("div", {
 			className: "cb-panel",
-			children: [/* @__PURE__ */ (0, U.jsx)("h2", { children: e("支持的其他 Agent", "Other supported agents") }), l.map((e) => /* @__PURE__ */ (0, U.jsx)(Sx, { agent: e }, e.id))]
+			children: [/* @__PURE__ */ (0, U.jsx)("h2", { children: e("支持的其他 Agent", "Other supported agents") }), l.map((e) => /* @__PURE__ */ (0, U.jsx)(Tx, { agent: e }, e.id))]
 		})] })
 	] });
 }
-function wx({ d: e }) {
+function Dx({ d: e }) {
 	let { t, deviceName: n } = G(), r = wr(), { openTerminal: i } = Qn(), a = Rc(), o = Ec(e);
 	return /* @__PURE__ */ (0, U.jsxs)("div", {
 		className: "cb-line",
 		children: [/* @__PURE__ */ (0, U.jsxs)(H, {
 			className: "cb-device-link",
-			to: ub(e),
+			to: pb(e),
 			children: [/* @__PURE__ */ (0, U.jsx)("span", {
 				className: "cb-node-icon",
 				children: /* @__PURE__ */ (0, U.jsx)(lc, {
@@ -37294,11 +37374,11 @@ function wx({ d: e }) {
 				})
 			}), /* @__PURE__ */ (0, U.jsxs)("span", {
 				className: "cx-grow",
-				children: [/* @__PURE__ */ (0, U.jsx)("b", { children: dx(e, t) }), /* @__PURE__ */ (0, U.jsxs)("small", { children: [Js(e) !== "peer" && !o && Zs(Js(e), t) + " · ", Dc(e, t, n)] })]
+				children: [/* @__PURE__ */ (0, U.jsx)("b", { children: mx(e, t) }), /* @__PURE__ */ (0, U.jsxs)("small", { children: [Js(e) !== "peer" && !o && Zs(Js(e), t) + " · ", Dc(e, t, n)] })]
 			})]
 		}), /* @__PURE__ */ (0, U.jsxs)("div", {
 			className: "cb-mini",
-			children: [px(e) && /* @__PURE__ */ (0, U.jsx)("button", {
+			children: [gx(e) && /* @__PURE__ */ (0, U.jsx)("button", {
 				title: t("终端", "Terminal"),
 				"aria-label": t("终端", "Terminal"),
 				className: "cx-icon-btn",
@@ -37323,14 +37403,14 @@ function wx({ d: e }) {
 				className: "cx-icon-btn",
 				title: t("浏览器", "Browser"),
 				"aria-label": t("浏览器", "Browser"),
-				to: ub(e, "browser"),
+				to: pb(e, "browser"),
 				children: /* @__PURE__ */ (0, U.jsx)(oa, { size: 17 })
 			})] })]
 		})]
 	});
 }
-function Tx({ waiting: e }) {
-	let { t, devices: n, agents: r, setPairing: i } = G(), a = n.filter(fx).sort(mx), o = r.filter((e) => e.installed);
+function Ox({ waiting: e }) {
+	let { t, devices: n, agents: r, setPairing: i } = G(), a = n.filter(hx).sort(_x), o = r.filter((e) => e.installed);
 	return /* @__PURE__ */ (0, U.jsxs)("div", {
 		className: "cb-studio",
 		children: [
@@ -37350,10 +37430,10 @@ function Tx({ waiting: e }) {
 						className: "cx-btn",
 						onClick: () => i(!0),
 						children: [/* @__PURE__ */ (0, U.jsx)(No, { size: 16 }), t("添加设备", "Add device")]
-					}), /* @__PURE__ */ (0, U.jsx)(bx, {})]
+					}), /* @__PURE__ */ (0, U.jsx)(Cx, {})]
 				})]
 			}),
-			/* @__PURE__ */ (0, U.jsx)(fb, {}),
+			/* @__PURE__ */ (0, U.jsx)(hb, {}),
 			e > 0 && /* @__PURE__ */ (0, U.jsxs)(H, {
 				className: "cx-approval-strip",
 				to: "/app/inbox",
@@ -37366,7 +37446,7 @@ function Tx({ waiting: e }) {
 					/* @__PURE__ */ (0, U.jsx)(bi, { size: 16 })
 				]
 			}),
-			/* @__PURE__ */ (0, U.jsx)(xx, {}),
+			/* @__PURE__ */ (0, U.jsx)(wx, {}),
 			/* @__PURE__ */ (0, U.jsxs)("div", {
 				className: "cb-columns",
 				children: [/* @__PURE__ */ (0, U.jsxs)("section", {
@@ -37376,7 +37456,7 @@ function Tx({ waiting: e }) {
 							to: "/app/devices",
 							children: [t("管理设备", "Devices"), /* @__PURE__ */ (0, U.jsx)(bi, { size: 14 })]
 						})] }),
-						a.slice(0, 5).map((e) => /* @__PURE__ */ (0, U.jsx)(wx, { d: e }, e.node_id)),
+						a.slice(0, 5).map((e) => /* @__PURE__ */ (0, U.jsx)(Dx, { d: e }, e.node_id)),
 						!a.length && /* @__PURE__ */ (0, U.jsxs)("button", {
 							className: "cb-add",
 							onClick: () => i(!0),
@@ -37390,7 +37470,7 @@ function Tx({ waiting: e }) {
 							to: "/app/agents",
 							children: [t("管理", "Manage"), /* @__PURE__ */ (0, U.jsx)(bi, { size: 14 })]
 						})] }),
-						o.slice(0, 5).map((e) => /* @__PURE__ */ (0, U.jsx)(Sx, {
+						o.slice(0, 5).map((e) => /* @__PURE__ */ (0, U.jsx)(Tx, {
 							compact: !0,
 							agent: e
 						}, e.id)),
@@ -37409,8 +37489,8 @@ function Tx({ waiting: e }) {
 		]
 	});
 }
-function Ex() {
-	let { t: e, devices: t, thisDevice: n } = G(), { manage: r } = Dr(), i = Rc(), { openTerminal: a } = Qn(), [o, s] = (0, y.useState)(n?.node_id || ""), [c, l] = (0, y.useState)(0), [u, d] = (0, y.useState)(), [f, p] = (0, y.useState)(""), m = t.filter(px).sort(mx), h = m.find((e) => e.node_id === o), g = h ? i(h) : void 0;
+function kx() {
+	let { t: e, devices: t, thisDevice: n } = G(), { manage: r } = Dr(), i = Rc(), { openTerminal: a } = Qn(), [o, s] = (0, y.useState)(n?.node_id || ""), [c, l] = (0, y.useState)(0), [u, d] = (0, y.useState)(), [f, p] = (0, y.useState)(""), m = t.filter(gx).sort(_x), h = m.find((e) => e.node_id === o), g = h ? i(h) : void 0;
 	(0, y.useEffect)(() => {
 		let e = !0;
 		return d(void 0), p(""), g !== void 0 && r(g, { operation: "list" }).then((t) => {
@@ -37434,7 +37514,7 @@ function Ex() {
 			className: "cx-page-head",
 			children: [/* @__PURE__ */ (0, U.jsxs)("div", { children: [/* @__PURE__ */ (0, U.jsx)("h1", { children: e("会话", "Sessions") }), /* @__PURE__ */ (0, U.jsx)("p", { children: e("选择设备，接着上次的终端或 Agent 会话工作。", "Choose a device to resume a terminal or agent session.") })] }), /* @__PURE__ */ (0, U.jsxs)(H, {
 				className: "cx-btn primary",
-				to: _x("", h?.node_id),
+				to: bx("", h?.node_id),
 				children: [/* @__PURE__ */ (0, U.jsx)(No, { size: 16 }), e("新建会话", "New session")]
 			})]
 		}),
@@ -37444,7 +37524,7 @@ function Ex() {
 				className: "cx-btn small",
 				"aria-pressed": o === t.node_id,
 				onClick: () => s(t.node_id),
-				children: [dx(t, e), Ec(t) && e(" · 本机", " · Local")]
+				children: [mx(t, e), Ec(t) && e(" · 本机", " · Local")]
 			}, t.node_id)), /* @__PURE__ */ (0, U.jsx)("button", {
 				className: "cx-icon-btn",
 				"aria-label": e("刷新会话", "Refresh sessions"),
@@ -37463,7 +37543,7 @@ function Ex() {
 						children: [/* @__PURE__ */ (0, U.jsx)("b", { children: t.name }), /* @__PURE__ */ (0, U.jsxs)("small", { children: [
 							t.cwd,
 							" · ",
-							db(t.last_attached_at || t.created_at, e)
+							mb(t.last_attached_at || t.created_at, e)
 						] })]
 					}),
 					t.status === "running" ? /* @__PURE__ */ (0, U.jsxs)("button", {
@@ -37481,7 +37561,7 @@ function Ex() {
 			title: e("这台设备还没有会话", "No sessions on this device"),
 			actions: /* @__PURE__ */ (0, U.jsx)(H, {
 				className: "cx-btn",
-				to: _x("", h.node_id),
+				to: bx("", h.node_id),
 				children: e("新建会话", "New session")
 			})
 		}) : /* @__PURE__ */ (0, U.jsx)(gc, {
@@ -37495,7 +37575,7 @@ function Ex() {
 }
 //#endregion
 //#region src/app/App.tsx
-var Dx = [
+var Ax = [
 	"/overview",
 	"/desktop",
 	"/network",
@@ -37506,37 +37586,37 @@ var Dx = [
 	"/diagnostics",
 	"/history"
 ];
-function Ox(e) {
+function jx(e) {
 	return [
 		{
 			path: "/app/home",
 			section: "studio",
 			title: (e) => e("工作台", "Home"),
-			element: /* @__PURE__ */ (0, U.jsx)(Tx, { waiting: e })
+			element: /* @__PURE__ */ (0, U.jsx)(Ox, { waiting: e })
 		},
 		{
 			path: "/app/agents",
 			section: "agents",
 			title: (e) => e("Agent 中心", "Agents"),
-			element: /* @__PURE__ */ (0, U.jsx)(Cx, {})
+			element: /* @__PURE__ */ (0, U.jsx)(Ex, {})
 		},
 		{
 			path: "/app/sessions",
 			section: "sessions",
 			title: (e) => e("会话", "Sessions"),
-			element: /* @__PURE__ */ (0, U.jsx)(Ex, {})
+			element: /* @__PURE__ */ (0, U.jsx)(kx, {})
 		},
 		{
 			path: "/app/devices",
 			section: "devices",
 			title: (e) => e("设备", "Devices"),
-			element: /* @__PURE__ */ (0, U.jsx)(mb, {})
+			element: /* @__PURE__ */ (0, U.jsx)(_b, {})
 		},
 		{
 			path: "/app/setup",
 			section: "devices",
 			title: (e) => e("设置向导", "Setup guide"),
-			element: /* @__PURE__ */ (0, U.jsx)(ox, {})
+			element: /* @__PURE__ */ (0, U.jsx)(lx, {})
 		},
 		{
 			path: "/app/inbox",
@@ -37544,7 +37624,7 @@ function Ox(e) {
 			title: (e) => e("审批", "Approvals"),
 			heading: !0,
 			description: (e) => e("核对设备配对、工具调用和屏幕控制请求。", "Review pairing, agent tool and screen control requests."),
-			element: /* @__PURE__ */ (0, U.jsx)(ex, {})
+			element: /* @__PURE__ */ (0, U.jsx)(rx, {})
 		},
 		{
 			path: "/app/approvals",
@@ -37564,7 +37644,7 @@ function Ox(e) {
 			title: (e) => e("通用", "General"),
 			heading: !0,
 			description: (e) => e("更新、外观、语言与隐私。", "Updates, appearance, language and privacy."),
-			element: /* @__PURE__ */ (0, U.jsx)(Iy, {})
+			element: /* @__PURE__ */ (0, U.jsx)(zy, {})
 		},
 		{
 			path: "/app/this",
@@ -37578,7 +37658,7 @@ function Ox(e) {
 			path: "/nodes",
 			section: "settings",
 			title: (e) => e("网络", "Network"),
-			element: /* @__PURE__ */ (0, U.jsx)(Jb, {})
+			element: /* @__PURE__ */ (0, U.jsx)(Zb, {})
 		},
 		{
 			path: "/app/identity",
@@ -37586,7 +37666,7 @@ function Ox(e) {
 			title: (e) => e("身份与安全", "Identity & security"),
 			heading: !0,
 			description: (e) => e("身份码、恢复码，以及移除丢失的设备。", "Identity code, recovery code, and removing a lost device."),
-			element: /* @__PURE__ */ (0, U.jsx)(Yb, {})
+			element: /* @__PURE__ */ (0, U.jsx)(Qb, {})
 		},
 		{
 			path: "/app/agent-access",
@@ -37594,7 +37674,7 @@ function Ox(e) {
 			title: (e) => e("Agent 接入", "Agent access"),
 			heading: !0,
 			description: (e) => e("让 Codex、Claude Code 等 Agent 使用你的设备。", "Let Codex, Claude Code and other agents use your devices."),
-			element: /* @__PURE__ */ (0, U.jsx)($b, {})
+			element: /* @__PURE__ */ (0, U.jsx)(nx, {})
 		},
 		{
 			path: "/overview",
@@ -37661,7 +37741,7 @@ function Ox(e) {
 		}
 	];
 }
-var kx = [
+var Mx = [
 	{
 		id: "studio",
 		to: "/app/home",
@@ -37699,7 +37779,7 @@ var kx = [
 		label: (e) => e("设置", "Settings")
 	}
 ];
-function Ax(e, t, n, r, i) {
+function Nx(e, t, n, r, i) {
 	return e === "inbox" ? [
 		{
 			to: "/app/inbox",
@@ -37751,16 +37831,16 @@ function Ax(e, t, n, r, i) {
 		}] : []
 	] : [];
 }
-function jx() {
+function Px() {
 	return window.workspaceWeb?.preferences?.onboarded === !1 && gr("cranibox.onboarded", "") !== "1";
 }
-function Mx(e, t) {
+function Fx(e, t) {
 	let n = e.filter((e) => !e.badges.includes("this") && e.online);
 	if (!n.length) return t("暂无其他设备在线", "no other device online");
 	let r = n.filter((e) => e.path === "relay").length;
 	return r ? r === n.length ? t("经中继", "via relay") : t(`${n.length - r} 直连 · ${r} 中继`, `${n.length - r} direct · ${r} relayed`) : t("全部直连", "all direct");
 }
-function Nx() {
+function Ix() {
 	let e = it(), t = st(), n = Qn();
 	return (0, y.useEffect)(() => {
 		let r = new URLSearchParams(e.search);
@@ -37770,19 +37850,19 @@ function Nx() {
 		}), t("/app/devices", { replace: !0 });
 	}, []), null;
 }
-var Px = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K";
-function Fx(e) {
-	let t = wr(), n = G(), { t: r, approvals: i, status: a, loading: o, error: s, notice: c, setNotice: l, refresh: u, theme: d, setTheme: f, locale: p, setLocale: m, devices: h, setPairing: g } = n, _ = mr(), v = dl(), b = it(), x = st(), { openTerminal: S } = Qn(), C = Rc(), [w, T] = (0, y.useState)(!1), [E, D] = (0, y.useState)(!1), [O, k] = (0, y.useState)(!1), [ee, A] = (0, y.useState)(!1), j = (0, y.useRef)(null), M = (0, y.useRef)(null), te = (0, y.useRef)(null), N = _.available === !0, ne = (v.view?.devices || []).reduce((e, t) => e + t.requests.length, 0), P = i.length + ne, F = Ox(P), I = b.pathname, re = I.startsWith("/app/device/"), L = F.find((e) => e.path === I), ie = re ? "devices" : L?.section || "devices", R = yr(d) === "dark";
+var Lx = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K";
+function Rx(e) {
+	let t = wr(), n = G(), { t: r, approvals: i, status: a, loading: o, error: s, notice: c, setNotice: l, refresh: u, theme: d, setTheme: f, locale: p, setLocale: m, devices: h, setPairing: g } = n, _ = mr(), v = dl(), b = it(), x = st(), { openTerminal: S } = Qn(), C = Rc(), [w, T] = (0, y.useState)(!1), [E, D] = (0, y.useState)(!1), [O, k] = (0, y.useState)(!1), [A, j] = (0, y.useState)(!1), M = (0, y.useRef)(null), N = (0, y.useRef)(null), ee = (0, y.useRef)(null), te = _.available === !0, P = (v.view?.devices || []).reduce((e, t) => e + t.requests.length, 0), F = i.length + P, I = jx(F), L = b.pathname, ne = L.startsWith("/app/device/"), R = I.find((e) => e.path === L), re = ne ? "devices" : R?.section || "devices", ie = yr(d) === "dark";
 	(0, y.useEffect)(() => {
-		D(!1), j.current?.scrollTo?.(0, 0), window.scrollTo(0, 0);
-	}, [I]), (0, y.useEffect)(() => {
-		document.title = (re ? r("设备", "Device") : L ? L.title(r) : "CraniBox") + " · CraniBox";
-	}, [I, r]), (0, y.useEffect)(() => {
+		D(!1), M.current?.scrollTo?.(0, 0), window.scrollTo(0, 0);
+	}, [L]), (0, y.useEffect)(() => {
+		document.title = (ne ? r("设备", "Device") : R ? R.title(r) : "CraniBox") + " · CraniBox";
+	}, [L, r]), (0, y.useEffect)(() => {
 		if (!E) return;
-		let e = () => Array.from(M.current?.querySelectorAll("a[href], button:not(:disabled)") || []);
+		let e = () => Array.from(N.current?.querySelectorAll("a[href], button:not(:disabled)") || []);
 		e()[0]?.focus();
 		let t = () => {
-			D(!1), requestAnimationFrame(() => te.current?.focus());
+			D(!1), requestAnimationFrame(() => ee.current?.focus());
 		}, n = (n) => {
 			if (n.key === "Escape" && t(), n.key === "Tab") {
 				let t = e(), r = t[0], i = t[t.length - 1];
@@ -37796,7 +37876,7 @@ function Fx(e) {
 		};
 	}, [E]), (0, y.useEffect)(() => {
 		let e = (e) => {
-			e.key.toLowerCase() !== "k" || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.target?.closest?.(".xterm, .terminal-window") || (e.preventDefault(), D(!1), A((e) => !e));
+			e.key.toLowerCase() !== "k" || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.target?.closest?.(".xterm, .terminal-window") || (e.preventDefault(), D(!1), j((e) => !e));
 		};
 		return document.addEventListener("keydown", e), () => document.removeEventListener("keydown", e);
 	}, []);
@@ -37811,7 +37891,7 @@ function Fx(e) {
 				hint: i ? r("本机", "This device") : t.online ? r("在线", "Online") : r("离线", "Offline"),
 				words: t.node_id,
 				icon: cc(t),
-				run: () => x(ub(t))
+				run: () => x(pb(t))
 			});
 		}
 		for (let e of s) {
@@ -37839,7 +37919,7 @@ function Fx(e) {
 				label: r("使用 " + n + " 的浏览器", "Use the browser on " + n),
 				words: "browser chrome 浏览器",
 				icon: oa,
-				run: () => x(ub(e, "browser"))
+				run: () => x(pb(e, "browser"))
 			}));
 		}
 		c.push({
@@ -37848,7 +37928,7 @@ function Fx(e) {
 			label: r("新建会话", "New session"),
 			words: "agent terminal 终端",
 			icon: Co,
-			run: () => x(_x())
+			run: () => x(bx())
 		});
 		for (let e of n.agents.filter((e) => e.installed)) c.push({
 			id: "agent-" + e.id,
@@ -37857,7 +37937,7 @@ function Fx(e) {
 			hint: r("新建会话", "New session"),
 			agent: e.id,
 			icon: ui,
-			run: () => x(_x(e.id))
+			run: () => x(bx(e.id))
 		});
 		c.push({
 			id: "add-device",
@@ -37867,7 +37947,7 @@ function Fx(e) {
 			icon: No,
 			run: () => g(!0)
 		});
-		for (let e of kx) {
+		for (let e of Mx) {
 			c.push({
 				id: "section-" + e.id,
 				group: a,
@@ -37875,7 +37955,7 @@ function Fx(e) {
 				icon: e.icon,
 				run: () => x(e.to)
 			});
-			for (let t of Ax(e.id, r, N, 0, 0).slice(1)) c.push({
+			for (let t of Nx(e.id, r, te, 0, 0).slice(1)) c.push({
 				id: "page-" + t.to,
 				group: a,
 				label: e.label(r) + " › " + t.label,
@@ -37886,10 +37966,10 @@ function Fx(e) {
 		return c.push({
 			id: "theme",
 			group: o,
-			label: R ? r("切换到浅色主题", "Switch to the light theme") : r("切换到深色主题", "Switch to the dark theme"),
+			label: ie ? r("切换到浅色主题", "Switch to the light theme") : r("切换到深色主题", "Switch to the dark theme"),
 			words: "theme dark light 主题",
-			icon: R ? Cs : uo,
-			run: () => f(R ? "light" : "dark")
+			icon: ie ? Cs : uo,
+			run: () => f(ie ? "light" : "dark")
 		}), c.push({
 			id: "language",
 			group: o,
@@ -37902,8 +37982,8 @@ function Fx(e) {
 		n.agents,
 		h,
 		r,
-		N,
-		R,
+		te,
+		ie,
 		p,
 		x,
 		t,
@@ -37912,7 +37992,7 @@ function Fx(e) {
 		g,
 		f,
 		m
-	]), oe = re ? [] : Ax(ie, r, N, i.length, ne), se = [
+	]), oe = ne ? [] : Nx(re, r, te, i.length, P), se = [
 		{
 			to: "/overview",
 			icon: fi,
@@ -37950,11 +38030,11 @@ function Fx(e) {
 			to: "/history",
 			label: r("操作历史", "History")
 		}
-	], ce = Dx.includes(I), le = kx.find((e) => e.id === ie), ue = (e) => {
-		D(!1), requestAnimationFrame(() => (e === "main" ? j.current : te.current)?.focus());
-	}, z = re ? n.deviceName(decodeURIComponent(I.split("/")[3] || "")) : L?.path === "/app/setup" ? L.title(r) : "";
+	], ce = Ax.includes(L), le = Mx.find((e) => e.id === re), ue = (e) => {
+		D(!1), requestAnimationFrame(() => (e === "main" ? M.current : ee.current)?.focus());
+	}, z = ne ? n.deviceName(decodeURIComponent(L.split("/")[3] || "")) : R?.path === "/app/setup" ? R.title(r) : "";
 	function B(e) {
-		return e.workspace && !N ? _.available === null ? /* @__PURE__ */ (0, U.jsx)(_c, { label: r("正在连接工作区…", "Connecting to the workspace…") }) : /* @__PURE__ */ (0, U.jsx)(gc, {
+		return e.workspace && !te ? _.available === null ? /* @__PURE__ */ (0, U.jsx)(_c, { label: r("正在连接工作区…", "Connecting to the workspace…") }) : /* @__PURE__ */ (0, U.jsx)(gc, {
 			icon: fi,
 			title: r("这里没有容器工作区", "No container workspace here"),
 			actions: /* @__PURE__ */ (0, U.jsx)(H, {
@@ -37978,12 +38058,12 @@ function Fx(e) {
 				className: "cx-skip",
 				href: "#main-content",
 				onClick: (e) => {
-					e.preventDefault(), j.current?.focus();
+					e.preventDefault(), M.current?.focus();
 				},
 				children: r("跳至主要内容", "Skip to main content")
 			}),
 			/* @__PURE__ */ (0, U.jsxs)("aside", {
-				ref: M,
+				ref: N,
 				id: "app-navigation",
 				className: "cx-sidebar " + (E ? "open" : ""),
 				role: E ? "dialog" : void 0,
@@ -38016,7 +38096,7 @@ function Fx(e) {
 					/* @__PURE__ */ (0, U.jsxs)("button", {
 						className: "cx-search",
 						onClick: () => {
-							D(!1), A(!0);
+							D(!1), j(!0);
 						},
 						children: [
 							/* @__PURE__ */ (0, U.jsx)(qo, {
@@ -38026,7 +38106,7 @@ function Fx(e) {
 							/* @__PURE__ */ (0, U.jsx)("span", { children: r("搜索或跳转…", "Search or jump to…") }),
 							/* @__PURE__ */ (0, U.jsx)("kbd", {
 								"aria-hidden": "true",
-								children: Px
+								children: Lx
 							})
 						]
 					}),
@@ -38034,23 +38114,23 @@ function Fx(e) {
 						className: "cx-nav",
 						"aria-label": r("主导航", "Main navigation"),
 						children: [
-							kx.filter((e) => e.id !== "settings").map((e) => /* @__PURE__ */ (0, U.jsxs)(H, {
+							Mx.filter((e) => e.id !== "settings").map((e) => /* @__PURE__ */ (0, U.jsxs)(H, {
 								to: e.to,
 								className: "cx-nav-link",
 								onClick: () => {
 									E && ue("main");
 								},
-								"aria-current": e.id === ie ? "page" : void 0,
+								"aria-current": e.id === re ? "page" : void 0,
 								children: [
 									/* @__PURE__ */ (0, U.jsx)(e.icon, {
 										size: 18,
 										"aria-hidden": "true"
 									}),
 									/* @__PURE__ */ (0, U.jsx)("span", { children: e.label(r) }),
-									e.id === "inbox" && P > 0 && /* @__PURE__ */ (0, U.jsx)("span", {
+									e.id === "inbox" && F > 0 && /* @__PURE__ */ (0, U.jsx)("span", {
 										className: "cx-count",
-										"aria-label": r(P + " 项待处理", P + " pending"),
-										children: P
+										"aria-label": r(F + " 项待处理", F + " pending"),
+										children: F
 									})
 								]
 							}, e.id)),
@@ -38068,8 +38148,8 @@ function Fx(e) {
 									})]
 								}), h.filter((e) => Ec(e) || !e.relation || e.relation === "peer").filter((e) => !e.guest).sort((e, t) => Number(Ec(t)) - Number(Ec(e)) || Number(t.online) - Number(e.online) || e.name.localeCompare(t.name)).slice(0, 8).map((e) => /* @__PURE__ */ (0, U.jsxs)(H, {
 									className: "cx-nav-link",
-									to: ub(e),
-									"aria-current": I.startsWith(ub(e)) ? "page" : void 0,
+									to: pb(e),
+									"aria-current": L.startsWith(pb(e)) ? "page" : void 0,
 									title: e.name,
 									children: [
 										/* @__PURE__ */ (0, U.jsx)(lc, {
@@ -38090,7 +38170,7 @@ function Fx(e) {
 							/* @__PURE__ */ (0, U.jsxs)(H, {
 								className: "cx-nav-link cx-nav-end",
 								to: "/app/settings",
-								"aria-current": ie === "settings" ? "page" : void 0,
+								"aria-current": re === "settings" ? "page" : void 0,
 								children: [/* @__PURE__ */ (0, U.jsx)(rs, { size: 18 }), r("设置", "Settings")]
 							})
 						]
@@ -38107,7 +38187,7 @@ function Fx(e) {
 									} : a,
 									t: r,
 									onClick: () => k(!0),
-									detail: Mx(h, r)
+									detail: Fx(h, r)
 								}),
 								/* @__PURE__ */ (0, U.jsx)("button", {
 									className: "cx-icon-btn small cx-lang",
@@ -38121,10 +38201,10 @@ function Fx(e) {
 								}),
 								/* @__PURE__ */ (0, U.jsx)("button", {
 									className: "cx-icon-btn small",
-									"aria-label": R ? r("切换浅色主题", "Switch to light theme") : r("切换深色主题", "Switch to dark theme"),
+									"aria-label": ie ? r("切换浅色主题", "Switch to light theme") : r("切换深色主题", "Switch to dark theme"),
 									title: r("主题", "Theme"),
-									onClick: () => f(R ? "light" : "dark"),
-									children: R ? /* @__PURE__ */ (0, U.jsx)(Cs, {
+									onClick: () => f(ie ? "light" : "dark"),
+									children: ie ? /* @__PURE__ */ (0, U.jsx)(Cs, {
 										size: 15,
 										"aria-hidden": "true"
 									}) : /* @__PURE__ */ (0, U.jsx)(uo, {
@@ -38155,7 +38235,7 @@ function Fx(e) {
 							className: "cx-crumbs",
 							children: [
 								/* @__PURE__ */ (0, U.jsxs)("button", {
-									ref: te,
+									ref: ee,
 									className: "cx-icon-btn cx-menu-button",
 									"aria-label": r("打开导航", "Open navigation"),
 									"aria-expanded": E,
@@ -38164,9 +38244,9 @@ function Fx(e) {
 									children: [/* @__PURE__ */ (0, U.jsx)(Ja, {
 										size: 19,
 										"aria-hidden": "true"
-									}), P > 0 && /* @__PURE__ */ (0, U.jsx)("span", {
+									}), F > 0 && /* @__PURE__ */ (0, U.jsx)("span", {
 										className: "cx-count",
-										children: P
+										children: F
 									})]
 								}),
 								/* @__PURE__ */ (0, U.jsx)(le.icon, {
@@ -38207,7 +38287,7 @@ function Fx(e) {
 									},
 									children: /* @__PURE__ */ (0, U.jsx)(zo, { size: 16 })
 								})] }),
-								ce && N && /* @__PURE__ */ (0, U.jsxs)(U.Fragment, { children: [/* @__PURE__ */ (0, U.jsx)("button", {
+								ce && te && /* @__PURE__ */ (0, U.jsxs)(U.Fragment, { children: [/* @__PURE__ */ (0, U.jsx)("button", {
 									className: "cx-icon-btn",
 									"aria-label": r("操作日志", "Activity log"),
 									onClick: () => _.setOutputOpen(!0),
@@ -38228,7 +38308,7 @@ function Fx(e) {
 								/* @__PURE__ */ (0, U.jsx)("button", {
 									className: "cx-icon-btn cx-search-narrow",
 									"aria-label": r("搜索或跳转", "Search or jump"),
-									onClick: () => A(!0),
+									onClick: () => j(!0),
 									children: /* @__PURE__ */ (0, U.jsx)(qo, {
 										size: 18,
 										"aria-hidden": "true"
@@ -38241,7 +38321,7 @@ function Fx(e) {
 					/* @__PURE__ */ (0, U.jsx)(tu, {}),
 					/* @__PURE__ */ (0, U.jsxs)("main", {
 						id: "main-content",
-						ref: j,
+						ref: M,
 						tabIndex: -1,
 						className: "cx-content",
 						children: [
@@ -38297,10 +38377,10 @@ function Fx(e) {
 								label: r("分区", "Sections"),
 								items: oe.map((e) => e.to === "/overview" ? {
 									...e,
-									to: ce ? I : "/overview"
+									to: ce ? L : "/overview"
 								} : e)
 							}),
-							ce && N && /* @__PURE__ */ (0, U.jsx)(hc, {
+							ce && te && /* @__PURE__ */ (0, U.jsx)(hc, {
 								label: r("工作区", "Workspace"),
 								items: se
 							}),
@@ -38308,26 +38388,26 @@ function Fx(e) {
 								/* @__PURE__ */ (0, U.jsx)(Mt, {
 									path: "/",
 									element: /* @__PURE__ */ (0, U.jsx)(jt, {
-										to: jx() ? "/app/setup" : "/app/home",
+										to: Px() ? "/app/setup" : "/app/home",
 										replace: !0
 									})
 								}),
-								F.map((e) => /* @__PURE__ */ (0, U.jsx)(Mt, {
+								I.map((e) => /* @__PURE__ */ (0, U.jsx)(Mt, {
 									path: e.path,
 									element: B(e)
 								}, e.path)),
 								/* @__PURE__ */ (0, U.jsx)(Mt, {
 									path: "/app/device/:id/:tab?",
-									element: /* @__PURE__ */ (0, U.jsx)(_b, {})
+									element: /* @__PURE__ */ (0, U.jsx)(bb, {})
 								}),
 								/* @__PURE__ */ (0, U.jsx)(Mt, {
 									path: "/terminal",
-									element: /* @__PURE__ */ (0, U.jsx)(Nx, {})
+									element: /* @__PURE__ */ (0, U.jsx)(Ix, {})
 								}),
 								/* @__PURE__ */ (0, U.jsx)(Mt, {
 									path: "/app/advanced",
 									element: _.available === null ? /* @__PURE__ */ (0, U.jsx)(_c, { label: r("正在连接工作区…", "Connecting to the workspace…") }) : /* @__PURE__ */ (0, U.jsx)(jt, {
-										to: N ? "/overview" : "/app/this",
+										to: te ? "/overview" : "/app/this",
 										replace: !0
 									})
 								}),
@@ -38345,20 +38425,20 @@ function Fx(e) {
 			}),
 			/* @__PURE__ */ (0, U.jsx)(sy, { suspended: E }),
 			/* @__PURE__ */ (0, U.jsx)(gu, {}),
-			/* @__PURE__ */ (0, U.jsx)(nx, {}),
-			!o && /* @__PURE__ */ (0, U.jsx)(vx, {}),
-			ee && /* @__PURE__ */ (0, U.jsx)(ix, {
+			/* @__PURE__ */ (0, U.jsx)(ax, {}),
+			!o && /* @__PURE__ */ (0, U.jsx)(xx, {}),
+			A && /* @__PURE__ */ (0, U.jsx)(sx, {
 				commands: ae,
 				t: r,
-				onClose: () => A(!1)
+				onClose: () => j(!1)
 			}),
 			O && /* @__PURE__ */ (0, U.jsxs)(yc, {
 				title: r("当前状态", "Current status"),
 				t: r,
 				onClose: () => k(!1),
 				children: [
-					/* @__PURE__ */ (0, U.jsx)("p", { children: a?.state === "local" ? r("暂时连不上你的其他设备。本机的一切照常可用，恢复连接后会自动同步。", "None of your other devices are reachable right now. Everything on this device keeps working and syncs once they reconnect.") : a?.state === "offline" ? r("本机节点暂时离线。", "This device's node is offline.") : r("设备之间端到端加密：", "End-to-end encrypted between your devices: ") + Mx(h, r) + r("。", ".") }),
-					/* @__PURE__ */ (0, U.jsxs)("p", { children: [r("待审批：", "Pending approvals: "), P] }),
+					/* @__PURE__ */ (0, U.jsx)("p", { children: a?.state === "local" ? r("暂时连不上你的其他设备。本机的一切照常可用，恢复连接后会自动同步。", "None of your other devices are reachable right now. Everything on this device keeps working and syncs once they reconnect.") : a?.state === "offline" ? r("本机节点暂时离线。", "This device's node is offline.") : r("设备之间端到端加密：", "End-to-end encrypted between your devices: ") + Fx(h, r) + r("。", ".") }),
+					/* @__PURE__ */ (0, U.jsxs)("p", { children: [r("待审批：", "Pending approvals: "), F] }),
 					/* @__PURE__ */ (0, U.jsxs)("div", {
 						className: "cx-actions",
 						children: [/* @__PURE__ */ (0, U.jsx)("button", {
@@ -38382,7 +38462,7 @@ function Fx(e) {
 }
 //#endregion
 //#region src/terminal/TerminalStandalone.tsx
-function Ix() {
+function zx() {
 	let { openTerminal: e } = Qn();
 	return (0, y.useEffect)(() => {
 		let t = () => {
@@ -38408,7 +38488,7 @@ function Ix() {
 }
 //#endregion
 //#region src/terminal/WebTerminalEnvironment.tsx
-var Lx = async (e, t) => {
+var Bx = async (e, t) => {
 	let { signal: n, ...r } = e, { ticket: i } = await ur("/api/terminal/ticket", {
 		...r,
 		...kr(e.node)
@@ -38440,7 +38520,7 @@ var Lx = async (e, t) => {
 		}
 	};
 };
-function Rx({ children: e }) {
+function Vx({ children: e }) {
 	let { snapshot: t, available: n, state: r } = mr(), i = !!t || n === !1 || !!r.error, [a, o] = (0, y.useState)([]);
 	(0, y.useEffect)(() => {
 		let e = !0, t = 0, n = async () => {
@@ -38475,23 +38555,23 @@ function Rx({ children: e }) {
 			localNode: t?.local_node?.id,
 			targets: c,
 			manage: s,
-			connect: Lx
+			connect: Bx
 		},
 		children: e
 	});
 }
 //#endregion
 //#region src/main.tsx
-var zx = qs(window.workspaceWeb.csrf), Bx = location.hash.slice(1);
-/^[a-z]+$/.test(Bx) && history.replaceState(null, "", "#/" + Bx);
-function Vx() {
+var Hx = qs(window.workspaceWeb.csrf), Ux = location.hash.slice(1);
+/^[a-z]+$/.test(Ux) && history.replaceState(null, "", "#/" + Ux);
+function Wx() {
 	return /* @__PURE__ */ (0, U.jsxs)(Sr, {
-		api: zx,
+		api: Hx,
 		language: window.workspaceWeb.language,
 		onLocale: () => location.reload(),
 		openExternal: Gn() ? (e) => Kn("open_external", { url: e }) : void 0,
-		children: [Jn() ? /* @__PURE__ */ (0, U.jsx)(Ix, {}) : /* @__PURE__ */ (0, U.jsx)(Fx, {}), /* @__PURE__ */ (0, U.jsx)(uy, {})]
+		children: [Jn() ? /* @__PURE__ */ (0, U.jsx)(zx, {}) : /* @__PURE__ */ (0, U.jsx)(Rx, {}), /* @__PURE__ */ (0, U.jsx)(uy, {})]
 	});
 }
-(0, Nn.createRoot)(document.getElementById("root")).render(/* @__PURE__ */ (0, U.jsx)(xn, { children: /* @__PURE__ */ (0, U.jsx)($n, { children: /* @__PURE__ */ (0, U.jsx)(hr, { children: /* @__PURE__ */ (0, U.jsx)(Rx, { children: /* @__PURE__ */ (0, U.jsx)(Vx, {}) }) }) }) }));
+(0, Nn.createRoot)(document.getElementById("root")).render(/* @__PURE__ */ (0, U.jsx)(xn, { children: /* @__PURE__ */ (0, U.jsx)($n, { children: /* @__PURE__ */ (0, U.jsx)(hr, { children: /* @__PURE__ */ (0, U.jsx)(Vx, { children: /* @__PURE__ */ (0, U.jsx)(Wx, {}) }) }) }) }));
 //#endregion

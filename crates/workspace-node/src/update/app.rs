@@ -33,7 +33,7 @@ struct Request {
     spec: Option<String>,
     #[serde(default)]
     force: bool,
-    /// Also replace the desktop app (this device, from inside the app).
+    /// Include the desktop shell when supported by the target.
     #[serde(default)]
     full: bool,
 }
@@ -92,11 +92,11 @@ pub(crate) async fn route(
         return Err(missing());
     }
     if let Some(request) = &request {
-        if request.full && (!is_self || !matches!(request.action, Action::Apply)) {
+        if request.full && !matches!(request.action, Action::Apply) {
             return Err(error(
                 400,
                 "invalid",
-                "Full updates run on the device itself",
+                "Only apply can include the desktop app",
             ));
         }
         if matches!(request.action, Action::Adopt) && !is_self {
@@ -130,10 +130,14 @@ pub(crate) async fn route(
         }
         if let Some(request) = request {
             let (suffix, body) = match request.action {
-                Action::Apply => (
-                    "",
-                    json!({"spec":request.spec.unwrap_or_else(|| "latest".into()), "force":request.force}),
-                ),
+                Action::Apply => {
+                    let mut body = json!({"spec":request.spec.unwrap_or_else(|| "latest".into()), "force":request.force});
+                    // Older peers reject unknown fields, even when false.
+                    if request.full {
+                        body["full"] = true.into();
+                    }
+                    ("", body)
+                }
                 Action::Rollback => ("/rollback", json!({})),
                 Action::Adopt => unreachable!(),
             };
@@ -191,16 +195,7 @@ pub(crate) async fn route(
                 let mut tasks = context.tasks.lock().await;
                 while tasks.try_join_next().is_some() {}
                 let id = if request.full {
-                    let shell = super::desktop::shell_info()
-                        .ok_or_else(|| conflict("This device is not running the desktop app"))?;
-                    if let Some(reason) = shell.reason {
-                        return Err(conflict(format!(
-                            "The desktop app cannot update itself: {reason}"
-                        )));
-                    }
-                    let shell = crate::web::http_shell::HttpShell::from_env()
-                        .map_err(unavailable)?
-                        .ok_or_else(|| conflict("This device is not running the desktop app"))?;
+                    let shell = super::desktop::installer().map_err(conflict)?;
                     let (id, task) = updater
                         .start_full(spec, request.force, shell)
                         .map_err(conflict)?;
@@ -461,13 +456,23 @@ mod tests {
             "POST",
             "/update",
             "",
-            json!({"node":MOCK_MANAGED,"action":"apply","full":true}),
+            json!({"node":MOCK_MANAGED,"action":"apply","spec":"1.2.0","full":true}),
         )
         .await
-        .unwrap_err();
+        .unwrap();
+        assert_eq!(full["id"], "task");
         assert_eq!(
-            (full.status, full.message.as_str()),
-            (400, "Full updates run on the device itself")
+            route(
+                context(),
+                "POST",
+                "/update",
+                "",
+                json!({"node":MOCK_MANAGED,"action":"rollback","full":true}),
+            )
+            .await
+            .unwrap_err()
+            .status,
+            400
         );
         assert_eq!(
             route(
@@ -489,7 +494,11 @@ mod tests {
                 format!("/api/v1/mesh/nodes/{MOCK_MANAGED}/update?check=1")
             );
             assert_eq!(calls[1].2, json!({"spec":"dev", "force":true}));
-            assert_eq!(calls.len(), 6, "adopt must not be forwarded");
+            assert_eq!(
+                calls[6].2,
+                json!({"spec":"1.2.0", "force":false, "full":true})
+            );
+            assert_eq!(calls.len(), 7, "adopt must not be forwarded");
         }
         server.abort();
         let _ = server.await;

@@ -43,6 +43,7 @@ export interface UpdateStatus {
 /** The desktop app a device's runtime runs under (absent for a headless node). */
 export interface ShellInfo { version: string | null; api: number; outdated: boolean; can_install: boolean; reason: string | null }
 export interface NodeUpdate {
+  remote_full?: boolean;
   node: string; self: boolean; version: string;
   runtime: { managed: boolean; state: 'pending' | 'confirmed' | null; version: string | null; os: 'linux' | 'macos' | 'windows'; arch: 'x86_64' | 'aarch64'; can_update: boolean; reasons: string[] };
   status: UpdateStatus | null;

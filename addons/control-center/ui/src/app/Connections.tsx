@@ -3,14 +3,36 @@ import { Link } from "react-router-dom";
 import { DesktopAppSettings } from "./DesktopAppSettings";
 import { inShell } from "./shell";
 import { useApp, type Theme } from "./store";
+import { useState } from "react";
+import { DeviceIcon } from "./DeviceIcon";
+import { isThis } from "./ui";
 import { UpdatePanel } from "./UpdatePanel";
+
+function DeviceUpdates() {
+  const { devices, t } = useApp();
+  const [node, setNode] = useState("self");
+  const targets = devices.filter(d => isThis(d) || d.same_identity);
+  const active = targets.find(d => node === "self" ? isThis(d) : d.node_id === node);
+  return <div className="cx-stack">
+    {targets.length > 1 && <div className="cx-actions" role="group" aria-label={t("更新设备", "Update device")}>
+      {targets.map(d => {
+        const id = isThis(d) ? "self" : d.node_id;
+        const offline = id !== "self" && !d.online;
+        return <button type="button" key={id} className={"cx-btn small" + (id === node ? " primary" : "")} aria-pressed={id === node}
+          disabled={offline} onClick={() => setNode(id)}><DeviceIcon device={d} size={15} />{d.name}
+          {id === "self" ? t(" · 本机", " · This device") : offline ? t(" · 离线", " · Offline") : ""}</button>;
+      })}
+    </div>}
+    {node === "self" || active ? <UpdatePanel node={node} /> : <button className="cx-btn" onClick={() => setNode("self")}>{t("返回本机更新", "Back to this device")}</button>}
+  </div>;
+}
 
 export function Settings() {
   const { t, theme, setTheme, locale, setLocale } = useApp();
   const themes: [Theme, string, typeof Sun][] = [["system", t("跟随系统", "System"), SunMoon], ["light", t("浅色", "Light"), Sun], ["dark", t("深色", "Dark"), Moon]];
   return <div className="cx-stack loose">
     {inShell() && <DesktopAppSettings section="app" />}
-    <UpdatePanel node="self" />
+    <DeviceUpdates />
     <div className="cx-grouped-list cx-preferences">
       <section className="cx-grouped-row" aria-label={t("外观", "Appearance")}><div><h3><Palette size={16} aria-hidden="true" /> {t("外观", "Appearance")}</h3><p className="cx-muted cx-small">{t("浅色、深色，或跟随系统。", "Light, dark, or follow your system.")}</p></div>
         <div className="cx-segment" role="group" aria-label={t("外观", "Appearance")}>{themes.map(([value, label, Icon]) => <button key={value} aria-pressed={theme === value} onClick={() => setTheme(value)}><Icon size={15} aria-hidden="true" /> {label}</button>)}</div></section>

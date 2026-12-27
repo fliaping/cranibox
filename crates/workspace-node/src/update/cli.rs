@@ -47,6 +47,9 @@ pub enum Command {
         /// Allow the same or an older version, or one that failed before.
         #[arg(long)]
         force: bool,
+        /// Update the remote desktop app together with its runtime. Requires a compatible peer.
+        #[arg(long)]
+        full: bool,
         /// Return once the update started instead of waiting for the new version.
         #[arg(long)]
         no_wait: bool,
@@ -88,14 +91,19 @@ pub async fn run(peers: PathBuf, config: PathBuf, command: Command) -> Result<()
             node,
             all,
             force,
+            full,
             no_wait,
         } => {
             if node.is_empty() && !all {
+                ensure!(
+                    !full,
+                    "Use the desktop app for a full update of this device"
+                );
                 return apply_local(&root, &state, &spec, force).await;
             }
             let mut failed = Vec::new();
             for id in targets(&fleet, node, all).await? {
-                if let Err(error) = apply_remote(&fleet, &id, &spec, force, no_wait).await {
+                if let Err(error) = apply_remote(&fleet, &id, &spec, force, full, no_wait).await {
                     eprintln!("{id}: {error:#}");
                     failed.push(id);
                 }
@@ -214,14 +222,22 @@ async fn apply_remote(
     node: &str,
     spec: &str,
     force: bool,
+    full: bool,
     no_wait: bool,
 ) -> Result<()> {
+    let mut body = json!({"spec": spec, "force": force});
+    if full {
+        let info = fleet
+            .get(node, &format!("/api/v1/nodes/{node}/update"))
+            .await?;
+        ensure!(
+            info["remote_full"] == true,
+            "This device cannot update its desktop app remotely"
+        );
+        body["full"] = true.into();
+    }
     let started = fleet
-        .post(
-            node,
-            &format!("/api/v1/nodes/{node}/update"),
-            json!({"spec": spec, "force": force}),
-        )
+        .post(node, &format!("/api/v1/nodes/{node}/update"), body)
         .await?;
     let id = started["id"]
         .as_str()
@@ -248,6 +264,22 @@ async fn apply_remote(
                     shown = phase.clone();
                 }
                 match phase.as_str() {
+                    "done" if full => {
+                        if let Some(warning) = status["warning"].as_str() {
+                            bail!("{warning}");
+                        }
+                        if let Ok(info) = fleet
+                            .get(node, &format!("/api/v1/nodes/{node}/update"))
+                            .await
+                            && target.is_some()
+                            && info["shell"]["version"].as_str() == target.as_deref()
+                            && info["runtime"]["version"].as_str() == target.as_deref()
+                            && info["runtime"]["state"] == "confirmed"
+                        {
+                            client::print(info);
+                            return Ok(());
+                        }
+                    }
                     "done" => {
                         client::print(status);
                         return Ok(());
@@ -268,6 +300,7 @@ async fn apply_remote(
                     .await
                     && target.is_some()
                     && info["version"].as_str() == target.as_deref()
+                    && (!full || info["shell"]["version"].as_str() == target.as_deref())
                     && info["runtime"]["state"] == "confirmed"
                 {
                     client::print(info);

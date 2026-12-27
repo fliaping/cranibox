@@ -116,7 +116,18 @@ pub fn describe(
         ["nodes", _, "spaces", ..] => ("spaces.list".to_owned(), Read, String::new()),
         ["nodes", _, "update", "rollback"] => ("update.rollback".to_owned(), Danger, String::new()),
         ["nodes", _, "update", ..] if get => ("update.check".to_owned(), Read, String::new()),
-        ["nodes", _, "update", ..] => ("update.install".to_owned(), Danger, text("version")),
+        ["nodes", _, "update", ..] => {
+            let scope = if body["full"] == true {
+                "desktop + runtime"
+            } else {
+                "runtime"
+            };
+            (
+                "update.install".to_owned(),
+                Danger,
+                join(&[text("spec"), scope.to_owned()]),
+            )
+        }
         ["nodes", _, "activity", ..] => ("activity.read".to_owned(), Read, String::new()),
         ["nodes", _, "messages", ..] | ["nodes", _, "tasks", ..] if get => {
             (format!("{}.read", segments[2]), Read, String::new())

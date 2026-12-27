@@ -81,6 +81,7 @@ pub struct Available {
 pub struct Updater {
     root: PathBuf,
     terminal_state: Option<PathBuf>,
+    remote_access: Option<crate::access::Store>,
     registries: Registries,
     entry_package: String,
 }
@@ -124,6 +125,12 @@ impl Updater {
             "shell": super::desktop::shell_info(),
             "available": null, "available_error": null,
         });
+        if let Err(error) = self.require_idle().await {
+            value["runtime"]["can_update"] = false.into();
+            if let Some(reasons) = value["runtime"]["reasons"].as_array_mut() {
+                reasons.push(error.to_string().into());
+            }
+        }
         if check {
             match self.available().await {
                 Ok(available) => value["available"] = serde_json::to_value(available)?,
@@ -176,9 +183,25 @@ impl Updater {
         Self {
             root,
             terminal_state: None,
+            remote_access: None,
             registries,
             entry_package,
         }
+    }
+
+    pub(crate) fn remote(mut self, store: crate::access::Store) -> Self {
+        self.remote_access = Some(store);
+        self
+    }
+
+    pub(crate) async fn require_idle(&self) -> Result<()> {
+        if let Some(store) = &self.remote_access {
+            ensure!(
+                !store.update_busy().await?,
+                "Active remote sessions. Disconnect before restarting this device."
+            );
+        }
+        Ok(())
     }
 
     pub fn with_terminal_state(mut self, state: PathBuf) -> Self {
@@ -354,6 +377,7 @@ impl Updater {
             return Err(error).context("persist download progress");
         }
         if !force && release.version == pointer.current {
+            self.require_idle().await?;
             self.phase(status, Phase::Done)?;
             return Ok(false);
         }
@@ -463,6 +487,8 @@ impl Updater {
             layout.commit_stage(&version)?;
         }
         self.phase(status, Phase::Staged)?;
+        // A session may have started while the package was downloading.
+        self.require_idle().await?;
         // Persist activation intent first so a restarted healthy runtime can finish it.
         // A failed pointer switch is recorded as Failed by apply.
         self.phase(status, Phase::Activated)?;
@@ -500,6 +526,8 @@ impl Updater {
             )
         });
         let pointer = layout.revert()?;
+        status.full = false;
+        status.warning = None;
         status.spec = ROLLBACK_SPEC.into();
         status.phase = Phase::RolledBack;
         status.from = Some(before.current);

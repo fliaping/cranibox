@@ -809,8 +809,11 @@ impl Api {
         limit: usize,
     ) -> Result<Value> {
         let endpoint = self.select_endpoint().await?;
-        self.request_at(method, path, body, limit, endpoint, None)
-            .await
+        // A remote check may consult two registries, including on older peers.
+        // Keep ordinary mesh RPCs on their short deadline.
+        let timeout = (method == reqwest::Method::GET && path.ends_with("/update?check=1"))
+            .then_some(Duration::from_secs(75));
+        self.request_at(method, path, body, limit, endpoint, timeout).await
     }
     async fn request_at(
         &self,

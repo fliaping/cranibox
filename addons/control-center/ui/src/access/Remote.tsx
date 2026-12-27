@@ -195,7 +195,7 @@ function failureText(problem: unknown, secret: string, t: T) {
   }
 }
 
-function RemoteApprovalDialog({ device, item, approver, close, decided }: { device: RemoteDevice; item: RemoteDevice['requests'][number]; approver: Approver; close: () => void; decided: (text: string) => void }) {
+export function RemoteApprovalDialog({ device, item, approver, close, decided }: { device: RemoteDevice; item: RemoteDevice['requests'][number]; approver: Approver; close: () => void; decided: (text: string) => void }) {
   const { t, api } = useApp(), title = useId(), dialog = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const request = item.request, operation = request.operation, secret = secretName(approver, t);

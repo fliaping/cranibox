@@ -1141,6 +1141,60 @@ impl Store {
                 }))
         })
     }
+    /// A remote restart must not cut off interactive work or the operator's only console.
+    pub(crate) async fn update_busy(&self) -> Result<bool> {
+        use agent_workspace_runtime::peers::config::DesktopProtocol;
+        let (work, desktop) = self.transaction(now(), |state| {
+            let active = |cap| state.sessions.values().any(|s| s.capability == cap);
+            Ok((
+                active(Capability::Terminals)
+                    || active(Capability::Exec)
+                    || active(Capability::Computer),
+                active(Capability::Desktop),
+            ))
+        })?;
+        if work {
+            return Ok(true);
+        }
+        // The signaling socket can outlive video by hours, or close while WebRTC
+        // continues. Ask the configured loopback host, without holding the policy lock.
+        let Some(host) = Config::read(&self.peers)?
+            .desktop
+            .filter(|d| d.protocol == DesktopProtocol::Tailremote)
+        else {
+            return Ok(desktop);
+        };
+        host.validate()?;
+        let status = async {
+            let mut response = reqwest::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(std::time::Duration::from_secs(2))
+                .build()?
+                .get(format!("http://{}/api/status", host.address))
+                .header("Host", "localhost")
+                .send()
+                .await?
+                .error_for_status()?;
+            let mut data = Vec::new();
+            while let Some(part) = response.chunk().await? {
+                ensure!(
+                    data.len() + part.len() <= 1024 * 1024,
+                    "Desktop status too large"
+                );
+                data.extend_from_slice(&part);
+            }
+            let value: serde_json::Value = serde_json::from_slice(&data)?;
+            Ok::<_, anyhow::Error>(
+                value["connections"]
+                    .as_u64()
+                    .context("missing connections")?
+                    > 0,
+            )
+        }
+        .await;
+        Ok(status.unwrap_or(desktop))
+    }
     pub fn view(&self) -> Result<AccessView> {
         self.transaction(now(), |state| {
             let config = Config::read(&self.peers)?;

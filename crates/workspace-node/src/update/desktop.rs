@@ -1,5 +1,4 @@
-//! The desktop app as a second update package. Remote updates replace only the runtime; an
-//! update started from the app's own window also replaces the app, then the app restarts.
+//! The desktop app as a second package. The target's own shell installs it.
 use super::{npm, npm::Registries, version::Version};
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
@@ -67,6 +66,15 @@ fn describe(
         can_install: support.is_ok(),
         reason: support.err(),
     }
+}
+
+/// Only use the local launcher bridge. A peer cannot choose an executable or URL.
+pub(crate) fn installer() -> Result<std::sync::Arc<dyn crate::web::standalone::Shell>> {
+    let info = shell_info().context("This device is not running the desktop app")?;
+    if let Some(reason) = info.reason {
+        anyhow::bail!("The desktop app cannot update itself: {reason}");
+    }
+    crate::web::http_shell::HttpShell::from_env()?.context("Desktop installer unavailable")
 }
 
 /// Whether this installation can replace itself.
@@ -161,6 +169,12 @@ pub async fn stage(
         extracted.join(APP_FILE).exists(),
         "{package}@{version} has no {APP_FILE}"
     );
+    // Reject a change of signing identity before activating the new runtime.
+    #[cfg(target_os = "macos")]
+    if let Some(exe) = std::env::var_os("CRANIBOX_SHELL_EXE") {
+        let running = bundle_of(Path::new(&exe)).context("No current app bundle")?;
+        verify_bundle(&extracted.join(APP_FILE), &running)?;
+    }
     let parent = root.join("app-staging");
     if parent.exists() {
         for entry in fs::read_dir(&parent)? {
@@ -230,7 +244,20 @@ fn verify_bundle(staged: &Path, running: &Path) -> Result<()> {
         .args(["-d", "-r-"])
         .arg(running)
         .output()?;
-    if let Some(requirement) = designated(&String::from_utf8_lossy(&current.stdout)) {
+    ensure!(
+        current.status.success(),
+        "Cannot inspect the installed app signature"
+    );
+    let output = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&current.stdout),
+        String::from_utf8_lossy(&current.stderr)
+    );
+    ensure!(
+        output.contains("designated => "),
+        "No designated requirement for the installed app"
+    );
+    if let Some(requirement) = designated(&output) {
         run(Command::new("/usr/bin/codesign")
             .arg("--verify")
             .arg(format!("-R={requirement}"))
@@ -260,7 +287,7 @@ fn install_staged(staged: &Path) -> Result<Relaunch> {
             "Bypass",
             "-Command",
             "Wait-Process -Id $env:CRANIBOX_UPDATE_PID -ErrorAction SilentlyContinue; \
-             Start-Process -Wait -FilePath $env:CRANIBOX_UPDATE_SETUP -ArgumentList '/S'; \
+             Start-Process -Wait -FilePath $env:CRANIBOX_UPDATE_SETUP -ArgumentList '/S','/UPDATE'; \
              Start-Process -FilePath $env:CRANIBOX_UPDATE_APP",
         ])
         .env("CRANIBOX_UPDATE_PID", std::process::id().to_string())
