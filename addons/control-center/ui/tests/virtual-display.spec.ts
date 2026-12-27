@@ -18,6 +18,7 @@ async function viewer(page: Page, status: Record<string, unknown>, race = false)
       const html = await readFile(new URL('index.html', root), 'utf8');
       return route.fulfill({ contentType: 'text/html', body: html.replace('<head>', '<head><base href="' + base + '">') });
     }
+    if (path === 'api/status' && status.timeoutOnce) { status.timeoutOnce = false; return route.fulfill({ status: 504, body: 'deadline has elapsed' }); }
     if (path === 'api/status') return route.fulfill({ json: {
       name: 'Test', platform: 'macos', screenRecording: true, virtualDisplays: true,
       displays: [], connections: 0, codecs: ['H264'], ...status,
@@ -174,4 +175,16 @@ test('embedded viewer ignores the standalone host update frame', async ({ page }
     return [decodeHostMessage(new Uint8Array(bytes)), decodeHostMessage(new Uint8Array([0x15]))];
   }, base);
   expect(result).toEqual([null, { type: 'clipboard-rich' }]);
+});
+
+
+test('a status timeout followed by a disconnected Windows session recovers without creating another display', async ({ page }) => {
+  const status = { platform: 'windows', timeoutOnce: true, sessionDisconnected: true, displays: [virtual], connections: 1 };
+  const { changes, errors } = await viewer(page, status);
+  await expect(page.locator('#connectionTitle')).toHaveText(/Retrying desktop status/);
+  await expect(page.locator('#connectionTitle')).toHaveText(/session disconnected/);
+  status.sessionDisconnected = false;
+  await expect(page).toHaveURL(base + 'display/virtual', {timeout: 6000});
+  expect(changes).toEqual([]);
+  expect(errors).toEqual([]);
 });

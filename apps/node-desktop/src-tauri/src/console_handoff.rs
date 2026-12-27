@@ -150,7 +150,7 @@ mod native {
             let message = if enabled {
                 "关闭登录后自动恢复？这将删除当前用户的 CraniBox 计划任务，切回普通登录启动。\n\nReturn to normal start at login and remove this user’s CraniBox recovery task?"
             } else {
-                "启用登录后自动恢复？Windows 任务计划程序将在登录、解锁或返回控制台后启动 CraniBox，异常退出后最多重试三次。需要先登录 Windows。\n\nEnable recovery at sign-in, unlock and console connection? Windows Task Scheduler will retry up to three times after a crash. Windows sign-in is required."
+                "启用登录后自动恢复？Windows 任务计划程序将在登录、解锁、重新连接远程会话或返回控制台后启动 CraniBox，异常退出后最多重试三次。需要先登录 Windows。\n\nEnable recovery at sign-in, unlock and session reconnection? Windows Task Scheduler will retry up to three times after a crash. Windows sign-in is required."
             };
             if dialog(message, MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES {
                 recovery(if enabled { "remove" } else { "enable" })?;

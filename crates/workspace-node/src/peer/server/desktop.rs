@@ -72,7 +72,8 @@ pub(super) async fn page(app: &App, caller: Option<Caller>, direct: bool) -> Res
         Duration::from_secs(5),
         tokio::net::TcpStream::connect(desktop.address),
     )
-    .await?
+    .await
+    .context("The local desktop provider did not accept a connection within 5 seconds")?
     .context(label)?;
     tcp.set_nodelay(true)?;
     let mut stream = Stream::from_tcp(tcp, permit, valid);

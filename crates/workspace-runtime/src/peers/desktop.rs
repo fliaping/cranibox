@@ -212,7 +212,8 @@ impl Stream {
             Duration::from_secs(10),
             connect_async_with_config(request, Some(config), true),
         )
-        .await?
+        .await
+        .map_err(|_| anyhow::anyhow!("Desktop tunnel handshake timed out after 10 seconds"))?
         .map_err(|error| {
             // Keep the response in the chain: approval refusals are forwarded as JSON.
             let message = if let tokio_tungstenite::tungstenite::Error::Http(response) = &error

@@ -371,7 +371,7 @@ async function startViewer() {
     return true;
   }
 
-  async function load({ autoCreate = true } = {}) {
+  async function load({ autoCreate = true, statusRetries = 0 } = {}) {
     const generation = beginSelection();
     panels?.closePanel();
     session.stopSession();
@@ -380,8 +380,10 @@ async function startViewer() {
     displaySwitcher?.refresh();
     prefs = null;
     session.setSuppressAutoReconnect(true);
+    let waitingForStatus = true;
     try {
       const status = await api('/api/status');
+      waitingForStatus = false;
       if (!isSelectionCurrent(generation)) return;
       host = status;
       if (waitForWindowsDesktop(host, generation)) return;
@@ -424,6 +426,16 @@ async function startViewer() {
       if (!isSelectionCurrent(generation)) return;
       if (error.status === 401 || error.authRequired) {
         overlay.showAuth();
+        return;
+      }
+      // Retry only a read. Replaying an offer or a virtual display request can
+      // create a second screen. A manual selection cancels this timer.
+      if (waitingForStatus && statusRetries < 3 &&
+          ([502, 503, 504].includes(error.status) || error.cause instanceof TypeError || /deadline has elapsed/i.test(error.detail || error.message))) {
+        overlay.showConnection(t('conn.statusRetry'), true);
+        retryDesktop = setTimeout(() => {
+          if (isSelectionCurrent(generation)) load({ autoCreate, statusRetries: statusRetries + 1 });
+        }, 1000 * (2 ** statusRetries));
         return;
       }
       const isPrereq = error.message === t('conn.needScreenPerm') || error.message === t('conn.displayGone');
@@ -598,6 +610,10 @@ async function startViewer() {
     },
     onDisplayChange: createDisplayConfigHandler,
     onSessionReady: applyViewerFps,
+    // Windows can disconnect between the successful status read and the offer.
+    onWindowsUnavailable: disconnected => waitForWindowsDesktop({
+      platform: 'windows', sessionDisconnected: disconnected, sessionLocked: !disconnected,
+    }, beginSelection()),
     getInput: () => input,
     getTransfer: () => transfer,
     getOverlay: () => overlay,

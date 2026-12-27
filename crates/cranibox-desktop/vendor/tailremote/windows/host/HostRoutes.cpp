@@ -195,14 +195,15 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         auto doc = MutJsonDoc::object();
         auto payload = doc.root();
         const bool hostLocal = !isDirect && local(r);
-        auto outputs = available();
+        // The DXGI monitor list can stall or expose WinDisc during an RDP
+        // transition. Query Windows before touching the display provider.
+        const bool disconnected = isCurrentProcessSessionDisconnected();
+        const bool sessionLocked = isCurrentProcessSessionLocked();
+        auto outputs = disconnected ? decltype(available()){} : available();
         const auto vddState = vdd::queryDriverState();
         const bool loginLaunch = launchAtLogin();
         const bool hasService = serviceInstalled();
         const auto childExit = hasService ? lastServiceChildExit() : ServiceChildExit{};
-        const bool sessionLocked = isCurrentProcessSessionLocked();
-        const bool disconnected = isCurrentProcessSessionDisconnected();
-        if (disconnected) outputs.clear();
         const auto localLans = wol::activeLanInterfaces();
         const auto cachedPeers =
             (!isDirect && !localLans.empty()) ? wol::loadCachedPeers() : decltype(wol::loadCachedPeers()){};

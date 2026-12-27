@@ -35,7 +35,7 @@ $task.Settings.RestartInterval = 'PT1M'
 $task.Settings.RestartCount = 3
 $logon = $task.Triggers.Create(9)
 $logon.UserId = $sid
-foreach ($transition in @(1, 8)) { # console connect, session unlock
+foreach ($transition in @(1, 3, 8)) { # console connect, remote connect, session unlock
     $trigger = $task.Triggers.Create(11)
     $trigger.UserId = $sid
     $trigger.StateChange = $transition

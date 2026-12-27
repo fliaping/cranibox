@@ -32,6 +32,7 @@ export function initSession({
   onFirstFrame,
   onDisplayChange,
   onSessionReady,
+  onWindowsUnavailable,
   getInput,
   getTransfer,
   getOverlay,
@@ -639,10 +640,12 @@ export function initSession({
         suppressAutoReconnect = true;
         clearAutoReconnect(true);
         ov()?.showConnection(t('conn.sessionDisconnected'), true);
+        onWindowsUnavailable?.(true);
       } else if (error.code === 'session-locked') {
         suppressAutoReconnect = true;
         clearAutoReconnect(true);
-        ov()?.showLocked();
+        if (getHost()?.platform === 'windows') onWindowsUnavailable?.(false);
+        else ov()?.showLocked();
       } else if (error.code === 'reverse-control') {
         suppressAutoReconnect = true;
         clearAutoReconnect(true);
