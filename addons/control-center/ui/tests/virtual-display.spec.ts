@@ -225,26 +225,3 @@ for (const state of ['locked', 'disconnected']) {
     expect(errors).toEqual([]);
   });
 }
-
-test('the dedicated console requests the locked Windows display without trying to create a monitor', async ({ page }) => {
-  const requested = page.waitForRequest(base + 'api/offer');
-  const { changes, errors } = await viewer(page, {
-    platform: 'windows', sessionLocked: true, remoteUnlock: true, craniboxConsole: true,
-    screenRecording: false, virtualDisplays: false, displays: [{ ...virtual, id: 'console', isVirtual: false }],
-  });
-  expect((await requested).postDataJSON()).toMatchObject({ displayID: 'console', audio: false });
-  await expect(page.locator('#sound')).toBeHidden();
-  expect(changes).toEqual([]);
-  expect(errors).toEqual([]);
-});
-
-for (const status of [{remoteUnlock: true}, {craniboxConsole: true},
-  {craniboxConsole: true, remoteUnlock: true, sessionDisconnected: true}]) {
-  test('locked Windows waits without a connected service host ' + JSON.stringify(status), async ({ page }) => {
-    const offers: string[] = [];
-    page.on('request', r => { if (r.url() === base + 'api/offer') offers.push(r.url()); });
-    await viewer(page, {platform: 'windows', sessionLocked: true, displays: [virtual], ...status});
-    await expect(page.locator('#connectionTitle')).toHaveText(/locked|disconnected/i);
-    expect(offers).toEqual([]);
-  });
-}

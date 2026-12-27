@@ -418,6 +418,82 @@ test('desktop app settings use the shell API and confirm before quitting', async
   await expect(page.getByRole('link', { name: 'Workspace', exact: true })).toHaveCount(0);
 });
 
+test('unattended settings guide checks Windows, macOS FileVault, and Linux display managers', async ({ page }) => {
+  await page.addInitScript(() => {
+    let value: any;
+    Object.defineProperty(window, 'workspaceWeb', { configurable: true, get: () => value, set: next => { value = { ...next, edition: 'node', shell: true }; } });
+  });
+  let unattended: any = {
+    platform: 'windows',
+    ready: false,
+    autostart: { state: 'action_needed', recovery_task: false },
+    autologin: { state: 'action_needed', current_user: 'fliaping', blocker: 'passwordless', manager: 'windows' },
+    sleep: { state: 'action_needed', minutes: 30 },
+    actions: ['open_autologon_download', 'open_autologin_settings', 'open_sleep_settings', 'open_lock_settings', 'configure_recovery', 'setup_virtual_display'],
+    commands: { sleep: 'powercfg /change standby-timeout-ac 0' },
+  };
+  const actions: string[] = [];
+  await page.route('**/api/shell', route => {
+    const body = route.request().postDataJSON();
+    if (body.operation === 'status') return route.fulfill({ json: { autostart: unattended.autostart.state === 'ready', version: '1.2.2', platform: unattended.platform } });
+    if (body.operation === 'autostart') {
+      unattended = { ...unattended, autostart: { state: body.enabled ? 'ready' : 'action_needed', recovery_task: false } };
+      return route.fulfill({ json: { autostart: body.enabled, version: '1.2.2', platform: unattended.platform } });
+    }
+    if (body.operation === 'unattended_status') return route.fulfill({ json: unattended });
+    if (body.operation === 'unattended_action') {
+      actions.push(body.action);
+      return route.fulfill({ json: unattended });
+    }
+    return route.fulfill({ json: {} });
+  });
+
+  await ready(page, '/app/settings');
+  const card = page.getByRole('region', { name: 'Unattended access (recover after reboot)', exact: true });
+  await expect(card).toContainText('Needs setup');
+  await expect(card).toContainText('Windows Hello passwordless sign-in');
+  await expect(card).toContainText('sleeps after 30 min on AC power');
+  await expect(card.getByLabel('Prevent sleep command')).toContainText('powercfg /change standby-timeout-ac 0');
+  await card.getByRole('button', { name: 'Open Microsoft Autologon' }).click();
+  await card.getByRole('button', { name: 'Enable now' }).click();
+  await expect.poll(() => actions).toEqual(['open_autologon_download']);
+  await expect(card).toContainText('Enabled. CraniBox starts automatically');
+
+  // macOS FileVault blocker surfaces the FileVault settings action.
+  unattended = {
+    platform: 'macos',
+    ready: false,
+    autostart: { state: 'ready' },
+    autologin: { state: 'blocked', current_user: 'fliaping', blocker: 'filevault', manager: 'macos' },
+    sleep: { state: 'ready', minutes: 0, autorestart_after_power_loss: false },
+    actions: ['open_autologin_settings', 'open_filevault_settings', 'open_sleep_settings', 'open_lock_settings'],
+    commands: { sleep: 'sudo pmset -c sleep 0 autorestart 1' },
+  };
+  await card.getByRole('button', { name: 'Check again' }).click();
+  await expect(card).toContainText('Blocked');
+  await expect(card).toContainText('FileVault is enabled');
+  await card.getByRole('button', { name: 'Open FileVault settings' }).click();
+  await expect.poll(() => actions.at(-1)).toBe('open_filevault_settings');
+
+  // Linux SDDM shows a copyable snippet when automatic login is not yet configured.
+  unattended = {
+    platform: 'linux',
+    ready: false,
+    autostart: { state: 'ready' },
+    autologin: { state: 'action_needed', current_user: 'fliaping', manager: 'sddm', session: 'plasma' },
+    sleep: { state: 'ready', minutes: 0 },
+    actions: ['open_autologin_settings', 'open_sleep_settings'],
+    commands: {
+      autologin: "sudo mkdir -p /etc/sddm.conf.d && printf '[Autologin]\\nUser=%s\\nSession=plasma\\n' \"$USER\" | sudo tee /etc/sddm.conf.d/cranibox-autologin.conf",
+      sleep: 'sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target',
+    },
+  };
+  await card.getByRole('button', { name: 'Check again' }).click();
+  await expect(card).toContainText('KDE System Settings → Login Screen (SDDM)');
+  await expect(card.getByLabel('Automatic login command')).toContainText('/etc/sddm.conf.d/cranibox-autologin.conf');
+  await expect(card.getByLabel('Prevent sleep command')).toHaveCount(0);
+});
+
 for (const embedded of [true, false]) {
   test(`Computer Use explains the ${embedded ? 'Cranibox' : 'CuaDriver'} permission owner and restart`, async ({ page }) => {
     await page.addInitScript(() => {

@@ -343,9 +343,8 @@ bool normalizeCanonicalDirectoryPath(std::wstring_view finalPath, std::wstring& 
 
 } // namespace transfer_detail
 
-Transfer::Transfer(const std::wstring& fixtureDirectory, bool enabled)
-    : fixtureDirectory_(fixtureDirectory), lastSeq_(enabled ? GetClipboardSequenceNumber() : 0) {
-    if (!enabled) return;
+Transfer::Transfer(const std::wstring& fixtureDirectory)
+    : fixtureDirectory_(fixtureDirectory), lastSeq_(GetClipboardSequenceNumber()) {
     if (!fixtureDirectory_.empty()) {
         downloads_.emplace_back("known", DownloadEntry{fs::join(fixtureDirectory_, L"文件 café.png"), "文件 café.png"});
     } else cleanupStaleClipboardTempFiles();

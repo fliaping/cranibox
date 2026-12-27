@@ -18,14 +18,14 @@
 
 namespace tv {
 namespace {
-constexpr wchar_t kServiceName[] = L"CraniBoxConsole";
-constexpr wchar_t kServiceDisplay[] = L"CraniBox Windows Console";
-constexpr wchar_t kServiceDesc[] = L"Shares the active Windows console with the explicitly paired CraniBox viewer.";
+constexpr wchar_t kServiceName[] = L"TailRemote";
+constexpr wchar_t kServiceDisplay[] = L"TailRemote Remote Unlock Service";
+constexpr wchar_t kServiceDesc[] = L"Allows TailRemote to stream and unlock the Windows lock screen and UAC prompts.";
 constexpr wchar_t kServiceDeps[] = L"Tcpip\0";
 static_assert(sizeof(kServiceDeps) == 7 * sizeof(wchar_t));
-constexpr wchar_t kStopEventName[] = L"Global\\CraniBoxConsole.ServiceStop";
-
-constexpr wchar_t kServiceDiagKey[] = L"SOFTWARE\\CraniBoxConsole\\ServiceDiag";
+constexpr wchar_t kStopEventName[] = L"Global\\TailRemote.ServiceStop";
+constexpr wchar_t kSasEventName[] = L"Global\\TailRemote.SendSAS";
+constexpr wchar_t kServiceDiagKey[] = L"SOFTWARE\\TailRemote\\ServiceDiag";
 
 struct ScHandle {
     SC_HANDLE h = nullptr;
@@ -101,7 +101,7 @@ HANDLE launchHostInSession(DWORD sessionId) {
         return nullptr;
 
     std::wstring dir = executableDirectory();
-    std::wstring cmd = L"\"" + fs::join(dir, L"cranibox-console.exe") + L"\" --host";
+    std::wstring cmd = L"\"" + fs::join(dir, L"TailRemote.exe") + L"\" --host";
     wchar_t desktop[] = L"winsta0\\default";
     STARTUPINFOW si{};
     si.cb = sizeof(si);
@@ -118,10 +118,10 @@ HANDLE launchHostInSession(DWORD sessionId) {
 void logChildExit(DWORD pid, DWORD sessionId, bool hasExitCode, DWORD exitCode, DWORD queryErr) {
     wchar_t buf[256]{};
     if (hasExitCode) {
-        swprintf_s(buf, L"CraniBox console host (pid=%lu, session=%lu) exited unexpectedly with code 0x%08lX (%lu)",
+        swprintf_s(buf, L"TailRemote host child (pid=%lu, session=%lu) exited unexpectedly with code 0x%08lX (%lu)",
                    pid, sessionId, exitCode, exitCode);
     } else {
-        swprintf_s(buf, L"CraniBox console host (pid=%lu, session=%lu) exited unexpectedly (GetExitCodeProcess failed: %lu)",
+        swprintf_s(buf, L"TailRemote host child (pid=%lu, session=%lu) exited unexpectedly (GetExitCodeProcess failed: %lu)",
                    pid, sessionId, queryErr);
     }
     std::wstring dbg = std::wstring(buf) + L"\n";
@@ -158,6 +158,53 @@ void stopChild(HANDLE& child, HANDLE stopEvent) {
     if (stopEvent) ResetEvent(stopEvent);
 }
 
+bool ensureSoftwareSasPolicy() {
+    constexpr wchar_t kPolicyKey[] = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System";
+    constexpr wchar_t kValueName[] = L"SoftwareSASGeneration";
+    DWORD current = 0;
+    DWORD size = sizeof(current);
+    const LSTATUS st = RegGetValueW(
+        HKEY_LOCAL_MACHINE, kPolicyKey, kValueName,
+        RRF_RT_REG_DWORD, nullptr, &current, &size);
+    if (st == ERROR_SUCCESS && size == sizeof(current)) {
+        return (current & 1u) != 0;
+    }
+    if (st != ERROR_FILE_NOT_FOUND) {
+        return false;
+    }
+    const DWORD desired = 1;
+    return RegSetKeyValueW(
+        HKEY_LOCAL_MACHINE, kPolicyKey, kValueName,
+        REG_DWORD, &desired, sizeof(desired)) == ERROR_SUCCESS;
+}
+
+HANDLE createSystemOnlyEvent(const wchar_t* name) {
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:P(A;;GA;;;SY)", SDDL_REVISION_1, &sd, nullptr)) {
+        return nullptr;
+    }
+    SECURITY_ATTRIBUTES sa{sizeof(sa), sd, FALSE};
+    HANDLE h = CreateEventW(&sa, FALSE, FALSE, name);
+    const DWORD err = GetLastError();
+    LocalFree(sd);
+    if (h && err == ERROR_ALREADY_EXISTS) {
+        CloseHandle(h);
+        return nullptr;
+    }
+    return h;
+}
+
+void invokeSendSas() {
+    HMODULE mod = LoadLibraryExW(L"sas.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!mod) return;
+    using SendSasFn = VOID (WINAPI*)(BOOL);
+    if (auto fn = reinterpret_cast<SendSasFn>(GetProcAddress(mod, "SendSAS"))) {
+        fn(FALSE);
+    }
+    FreeLibrary(mod);
+}
+
 VOID WINAPI serviceMain(DWORD, LPWSTR*) {
     gStatusHandle = RegisterServiceCtrlHandlerExW(kServiceName, serviceControlHandler, nullptr);
     if (!gStatusHandle) return;
@@ -165,12 +212,7 @@ VOID WINAPI serviceMain(DWORD, LPWSTR*) {
 
     WinHandle stopEvt{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
     WinHandle sessEvt{CreateEventW(nullptr, FALSE, FALSE, nullptr)};
-    // Reject pre-created global events. Only the SCM host and its child use it.
     WinHandle childStopEvt{CreateEventW(nullptr, TRUE, FALSE, kStopEventName)};
-    if (childStopEvt && GetLastError() == ERROR_ALREADY_EXISTS) {
-        reportStatus(SERVICE_STOPPED, ERROR_ALREADY_EXISTS);
-        return;
-    }
     gServiceStop = stopEvt;
     gSessionEvent = sessEvt;
     if (!stopEvt || !sessEvt || !childStopEvt) {
@@ -179,18 +221,14 @@ VOID WINAPI serviceMain(DWORD, LPWSTR*) {
     }
 
     reportStatus(SERVICE_RUNNING);
-    // CraniBox uses its authenticated mesh. Never change the machine's
-    // firewall, secure attention policy or the standalone host settings.
+    ensureFirewallRules(fs::join(executableDirectory(), L"TailRemote.exe"));
+    WinHandle sasEvt{ensureSoftwareSasPolicy() ? createSystemOnlyEvent(kSasEventName) : nullptr};
+
     HANDLE child = nullptr;
     DWORD childSession = 0xFFFFFFFF;
-
+    ULONGLONG lastSasMs = 0;
     while (WaitForSingleObject(stopEvt, 0) != WAIT_OBJECT_0) {
         DWORD active = WTSGetActiveConsoleSessionId();
-        if (active == 0xFFFFFFFF && child) {
-            // No active console during a session transition. Retire the prior viewer.
-            stopChild(child, childStopEvt);
-            childSession = 0xFFFFFFFF;
-        }
         if (active != 0xFFFFFFFF && (!child || active != childSession)) {
             stopChild(child, childStopEvt);
             ResetEvent(childStopEvt);
@@ -203,6 +241,11 @@ VOID WINAPI serviceMain(DWORD, LPWSTR*) {
         waits[stopIdx] = stopEvt;
         const DWORD sessIdx = count++;
         waits[sessIdx] = sessEvt;
+        DWORD sasIdx = 0xFFFFFFFF;
+        if (sasEvt) {
+            sasIdx = count++;
+            waits[sasIdx] = sasEvt;
+        }
         DWORD childIdx = 0xFFFFFFFF;
         if (child) {
             childIdx = count++;
@@ -210,7 +253,17 @@ VOID WINAPI serviceMain(DWORD, LPWSTR*) {
         }
         DWORD result = WaitForMultipleObjects(count, waits, FALSE, child ? 5000 : 1000);
         if (result == WAIT_OBJECT_0 + stopIdx) break;
-        if (result == WAIT_OBJECT_0 + sessIdx) continue;
+        if (result == WAIT_OBJECT_0 + sessIdx) {
+            settings::refreshLocalKeyAcl();
+        }
+        if (sasIdx != 0xFFFFFFFF && result == WAIT_OBJECT_0 + sasIdx) {
+            const ULONGLONG now = GetTickCount64();
+            if (lastSasMs == 0 || now < lastSasMs || (now - lastSasMs) >= 500ULL) {
+                lastSasMs = now == 0 ? 1ULL : now;
+                invokeSendSas();
+            }
+            continue;
+        }
         if (child && result == WAIT_OBJECT_0 + childIdx) {
             DWORD exitCode = 0;
             const bool hasExitCode = GetExitCodeProcess(child, &exitCode) != FALSE;
@@ -230,7 +283,6 @@ VOID WINAPI serviceMain(DWORD, LPWSTR*) {
     reportStatus(SERVICE_STOPPED);
 }
 
-#ifndef CRANIBOX_EMBEDDED
 void stopUserHost() {
     if (HWND existing = FindWindowW(L"TailRemoteHost", nullptr)) {
         PostMessageW(existing, WM_CLOSE, 0, 0);
@@ -238,14 +290,12 @@ void stopUserHost() {
     }
 }
 
-#endif
 bool queryServiceStatus(SC_HANDLE svc, SERVICE_STATUS_PROCESS& ssp) {
     DWORD needed = 0;
     return QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO,
                                 reinterpret_cast<LPBYTE>(&ssp), sizeof(ssp), &needed) != FALSE;
 }
 
-#ifndef CRANIBOX_EMBEDDED
 bool isServiceDisabled(SC_HANDLE svc) {
     DWORD cfgBytes = 0;
     QueryServiceConfigW(svc, nullptr, 0, &cfgBytes);
@@ -317,7 +367,6 @@ struct ScopedMutexLock {
         }
     }
 };
-#endif
 } // namespace
 
 void wakeDisplay() {
@@ -334,7 +383,11 @@ bool syncInputDesktop() {
     return syncThreadInputDesktop();
 }
 
-bool triggerRemoteSas() { return false; }
+bool triggerRemoteSas() {
+    WinHandle evt{OpenEventW(EVENT_MODIFY_STATE, FALSE, kSasEventName)};
+    if (!evt) return false;
+    return SetEvent(evt) != FALSE;
+}
 
 bool serviceInstalled() {
     ScHandle scm{OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)};
@@ -367,7 +420,6 @@ ServiceChildExit lastServiceChildExit() {
     return out;
 }
 
-#ifndef CRANIBOX_EMBEDDED
 bool serviceManaged() {
     ScHandle scm{OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)};
     if (!scm) return false;
@@ -672,7 +724,6 @@ ServiceStartResult ensureServiceRunning(bool allowElevation, const std::atomic_b
     return {ServiceStartStatus::Started, ""};
 }
 
-#endif
 int runService() {
     SERVICE_TABLE_ENTRYW table[] = {
         {const_cast<LPWSTR>(kServiceName), serviceMain},

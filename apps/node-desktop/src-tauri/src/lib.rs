@@ -4,3 +4,4 @@ pub mod console;
 pub mod launch;
 pub mod notify;
 pub mod shell_server;
+pub mod unattended;

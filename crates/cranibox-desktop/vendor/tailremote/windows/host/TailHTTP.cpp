@@ -396,20 +396,6 @@ bool Response::file(const std::wstring& path, std::string type) {
 void Server::mount(const std::wstring& path) {
     root = fs::canonicalPath(path);
 }
-bool Server::dispatchConsole(Request& req, Response& res) const {
-    for (const auto& route : routes) {
-        if (!route.handler || route.method != req.method) continue;
-        const auto& path = route.path;
-        if (path != "/api/status" && path != "/api/offer" && path != "/api/control-state" &&
-            path != "/api/sessions/{session}" && path != "/api/sessions/{session}/stats" &&
-            path != "/api/sessions/{session}/stream" && path != "/api/sessions/{session}/display") continue;
-        if (!match(path, req)) continue;
-        route.handler(req, res);
-        return true;
-    }
-    return false;
-}
-
 bool Server::staticFile(const std::string& path, Response& res) const {
     if (root.empty()) return false;
     View rest(path);

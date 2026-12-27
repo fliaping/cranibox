@@ -29,7 +29,6 @@ use tokio_util::sync::CancellationToken;
 mod access;
 mod browser;
 mod computer;
-pub mod console;
 mod desktop;
 mod e2e;
 use crate::peer::secure_ws::SecureSocket;
@@ -76,7 +75,7 @@ impl Job {
 pub(crate) struct App {
     path: PathBuf,
     node: String,
-    engine: Option<Engine>,
+    engine: Engine,
     jobs: Arc<Mutex<BTreeMap<String, Job>>>,
     slots: Arc<Semaphore>,
     streams: Arc<Semaphore>,
@@ -625,8 +624,6 @@ async fn sessions(
     check_target(&app, &node)?;
     check_permission(&caller, true)?;
     app.engine
-        .as_ref()
-        .ok_or_else(|| failure(StatusCode::FORBIDDEN, "Terminal unavailable"))?
         .manage(request)
         .await
         .map(Json)
@@ -678,8 +675,6 @@ async fn attach(
     )?;
     let pty = app
         .engine
-        .as_ref()
-        .ok_or_else(|| failure(StatusCode::FORBIDDEN, "Terminal unavailable"))?
         .attach(&open.session, open.cols, open.rows, open.takeover)
         .await
         .map_err(|e| failure(StatusCode::CONFLICT, &e.to_string()))?;
@@ -945,14 +940,6 @@ pub(crate) async fn start_node(
     slots: Arc<Semaphore>,
     stop: CancellationToken,
 ) -> Result<Running> {
-    start_role(path, Some(engine), slots, stop).await
-}
-async fn start_role(
-    path: PathBuf,
-    engine: Option<Engine>,
-    slots: Arc<Semaphore>,
-    stop: CancellationToken,
-) -> Result<Running> {
     // Migrate plaintext grants to digests, create the node key and sign grants once.
     let configuration = match Config::read(&path) {
         Ok(value) if value.version == super::config::VERSION && value.identity.is_some() => value,
@@ -960,14 +947,6 @@ async fn start_role(
     };
     let identity = Arc::new(Config::identity(&path)?);
     crate::access::Store::new(&path).initialize()?;
-    if engine.is_none() {
-        anyhow::ensure!(
-            configuration.listener.is_none()
-                && configuration.routes.is_empty()
-                && configuration.desktop.is_none(),
-            "Invalid console configuration"
-        );
-    }
     let (tcp, listener_error) = if let Some(listener) = &configuration.listener {
         match bind(listener).await {
             Ok(tcp) => (Some(tcp), None),
@@ -1028,18 +1007,7 @@ async fn network_identity(State(app): State<App>, headers: HeaderMap) -> Respons
 /// [`Running::mesh_router`]. Transports that authenticate the peer themselves
 /// insert `cranibox_contracts::net::Authenticated` before calling it.
 pub(crate) fn mesh_router(app: App, network_discovery: bool) -> Router {
-    let router = if app.engine.is_none() {
-        Router::new()
-            .route("/nodes", get(console::nodes))
-            .route("/nodes/{node}/desktop/page", get(desktop::page_upgrade))
-            .route("/nodes/{node}/desktop/udp", get(desktop::udp_upgrade))
-    } else {
-        full_routes(&app)
-    };
-    authenticated_routes(app, network_discovery, router)
-}
-fn full_routes(app: &App) -> Router<App> {
-    Router::new()
+    let router = Router::new()
         .route("/access/requests/{id}", get(access::request_state))
         .route("/access/remote", get(access::remote_pending))
         .route("/access/remote/decide", post(access::remote_decide))
@@ -1083,9 +1051,6 @@ fn full_routes(app: &App) -> Router<App> {
             cranibox_contracts::net::routes::VAULT_MOUNT,
             vault::routes(app.clone()),
         )
-}
-fn authenticated_routes(app: App, network_discovery: bool, router: Router<App>) -> Router {
-    let router = router
         .route_layer(middleware::from_fn_with_state(app.clone(), access::enforce))
         .route_layer(middleware::from_fn_with_state(app.clone(), auth));
     let api: Router = Router::new()

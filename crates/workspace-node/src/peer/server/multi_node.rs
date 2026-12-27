@@ -237,8 +237,6 @@ mod access_policy {
                 .running
                 .app
                 .engine
-                .as_ref()
-                .unwrap()
                 .manage(Manage::Create {
                     name: name.into(),
                     cwd: None,
@@ -307,8 +305,6 @@ mod access_policy {
             f.running
                 .app
                 .engine
-                .as_ref()
-                .unwrap()
                 .manage(Manage::End { id })
                 .await
                 .unwrap();

@@ -423,6 +423,55 @@ impl Shell for NativeShell {
             }
             "command_line" => cranibox_node_desktop::command_line::status(),
             "install_command_line" => cranibox_node_desktop::command_line::install().await,
+            "unattended_status" => {
+                let autostart = autostart_enabled(&self.app).unwrap_or(false);
+                #[cfg(windows)]
+                let recovery_task = console_handoff::recovery("status").ok();
+                #[cfg(not(windows))]
+                let recovery_task = None;
+                let report =
+                    cranibox_node_desktop::unattended::inspect(autostart, recovery_task).await;
+                Ok(serde_json::to_value(report)?)
+            }
+            "unattended_action" => {
+                let action = body["action"].as_str().unwrap_or_default();
+                cranibox_node_desktop::unattended::ensure_valid_action(action)?;
+                match action {
+                    "open_autologon_download" => {
+                        open_browser(cranibox_node_desktop::unattended::AUTOLOGON_URL).await?;
+                    }
+                    #[cfg(windows)]
+                    "configure_recovery" => {
+                        let handle = self.app.clone();
+                        tauri::async_runtime::spawn_blocking(move || {
+                            console_handoff::configure_recovery(|enabled| {
+                                if enabled {
+                                    handle.autolaunch().disable()?;
+                                } else {
+                                    handle.autolaunch().enable()?;
+                                }
+                                Ok(())
+                            });
+                        })
+                        .await?;
+                    }
+                    #[cfg(windows)]
+                    "setup_virtual_display" => {
+                        tauri::async_runtime::spawn_blocking(console_handoff::setup_driver).await?;
+                    }
+                    _ => {
+                        cranibox_node_desktop::unattended::run_system_action(action).await?;
+                    }
+                }
+                let autostart = autostart_enabled(&self.app).unwrap_or(false);
+                #[cfg(windows)]
+                let recovery_task = console_handoff::recovery("status").ok();
+                #[cfg(not(windows))]
+                let recovery_task = None;
+                let report =
+                    cranibox_node_desktop::unattended::inspect(autostart, recovery_task).await;
+                Ok(serde_json::to_value(report)?)
+            }
             "mcp_config" => Ok(
                 cranibox_node_desktop::launch::Launcher::current()?.mcp_config(
                     &settings::default_path(),

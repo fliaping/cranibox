@@ -49,7 +49,6 @@ target_link_libraries(rtc PUBLIC media tailrtc ws2_32 iphlpapi avrt
 
 add_library(tailremote_host STATIC
   host/EmbeddedBridge.cpp
-  host/ConsoleBridge.cpp
   host/DisplayModes.cpp
   host/transfer/DropTargetProbe.cpp
   host/Host.cpp

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { shellCall, type CommandLine, type ShellStatus } from "./shell";
 import { useApp } from "./store";
 import { Alert, Card, Sheet, Switch } from "./ui";
+import { UnattendedSettings } from "./UnattendedSettings";
 
 /** Autostart, the command line, agent MCP access and quit: only inside the desktop app. */
 export function DesktopAppSettings({ section }: { section?: "app" | "agents" }) {
@@ -37,6 +38,12 @@ export function DesktopAppSettings({ section }: { section?: "app" | "agents" }) 
         <button className="cx-btn danger" disabled={busy} onClick={() => setQuit(true)}><LogOut size={15} aria-hidden="true" />{t("退出 Cranibox", "Quit Cranibox")}</button>
       </div>
     </Card>}
+    {section !== "agents" && (
+      <UnattendedSettings
+        autostartOn={status?.autostart}
+        onEnableAutostart={async () => setStatus(await shellCall<ShellStatus>("autostart", { enabled: true }))}
+      />
+    )}
     {section !== "app" && <Card label={t("Agent 接入（MCP 配置）", "Agent access (MCP config)")}>
       <div className="cx-card-head"><span className="cx-card-icon"><PlugZap size={20} aria-hidden="true" /></span><div className="cx-grow"><h3>{t("Agent 接入（MCP 配置）", "Agent access (MCP config)")}</h3>
         <p className="cx-muted cx-small">{t("把这段配置加入 Codex、Claude Code 等 Agent，它们就能使用你所有设备上的终端、桌面与浏览器。", "Add this configuration to Codex, Claude Code or another agent so it can use the terminal, desktop and browser on all your devices.")}</p></div></div>

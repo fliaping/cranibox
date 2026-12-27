@@ -272,6 +272,9 @@ kbd { font: 500 11px/1 var(--font); padding: 3px 5px; border-radius: 5px; border
 .cx-setup-perm-card.all-ok { border-color: color-mix(in srgb, var(--good, #16a34a) 35%, var(--border)); }
 .cx-plan { display: grid; gap: var(--space-2); }
 .cx-plan pre { margin: 0; padding: var(--space-3); border-radius: var(--radius); background: var(--code-bg); border: 1px solid var(--border); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-xs); }
+.cx-unattended-row { align-items: flex-start; }
+.cx-unattended-cmd { margin-top: 8px; display: grid; gap: 6px; justify-items: start; }
+.cx-unattended-cmd .cx-plan { width: 100%; }
 
 /* Embedded content and legacy views inside the shell */
 .cx-frame { width: 100%; height: min(70dvh, 760px); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }

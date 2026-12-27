@@ -1,10 +1,27 @@
 # 跨设备桌面
 
+## 无人值守（重启后自动上线）
+
+如果希望设备在重启或断电恢复后无需手动登录即可自动恢复桌面、终端与 Agent 在线，推荐在**受信任的私有物理环境或虚拟机**中使用操作系统原生的「自动登录」+ CraniBox「登录时自动启动」+ 关闭系统休眠与超时自动锁屏。无需安装额外系统服务，也无需二次配对。
+
+在桌面版 CraniBox 的 **设置 → 通用 → 无人值守（重启自动上线）** 面板中，CraniBox 会以只读方式自动检测当前系统状态并提供对应引导（不会读取或保存你的系统登录密码）：
+
+- **Windows**：
+  1. 在 CraniBox 中开启「登录时自动启动」（建议同时开启「登录后自动恢复」计划任务，异常退出时自动拉起）。
+  2. 使用微软官方 [Sysinternals Autologon](https://learn.microsoft.com/sysinternals/downloads/autologon)（将凭据加密保存在本机 Windows LSA Secret 中）或在 `netplwiz` 中配置自动登录。
+  3. 在电源设置中将接通电源设为「永不休眠」（`powercfg /change standby-timeout-ac 0`），并在登录选项中关闭自动锁屏；无物理显示器的虚拟机可顺手安装内置虚拟显示驱动 MttVDD。
+- **macOS**：
+  1. 开启 CraniBox「登录时自动启动」。
+  2. 在「系统设置 → 用户与群组 → 自动登录」中选择当前账户（若已开启 FileVault 全盘加密，macOS 会禁止自动登录，需先在「隐私与安全性 → FileVault」关闭）。
+  3. 将接通电源设为永不休眠并关闭自动锁屏；可选运行 `sudo pmset -c sleep 0 autorestart 1` 以在断电来电后自动开机。
+- **Linux（KDE / GNOME / LightDM）**：
+  1. 开启 CraniBox「登录时自动启动」（写入 `~/.config/autostart/Cranibox Node.desktop`）。
+  2. 在桌面系统设置中开启自动登录（KDE 的 SDDM、GNOME 的 GDM 或 LightDM），或按 CraniBox 面板提供的配置命令写入 drop-in 配置。
+  3. 关闭系统自动休眠（`sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target`）与超时自动锁屏。无桌面 Linux 服务器可直接通过 `systemd` + `sudo loginctl enable-linger "$USER"` 保持 CLI 节点常驻。
+
 ## CraniBox 内置的 Windows 桌面
 
-需要开机后从另一台机器连接 Windows 登录界面时，请参阅 [CraniBox Windows Console 安装、撤销与验收](../apps/windows-console/README.md)。该预览组件通过独立的系统服务提供控制台入口，仅允许安装时确认的一台查看设备。使用后缀为 Windows Console 的设备进行连接。请在系统登录界面正常认证。停用此服务需单独卸载组件。
-
-普通 Windows 桌面由用户会话中的 CraniBox 提供。安装包包含嵌入的 TailRemote 代码。节点能响应状态查询时，用户桌面仍可能被锁定或断开。虚拟显示驱动只能增加显示器，无法创建或解锁登录会话。
+Windows 桌面由用户会话中的 CraniBox 提供。安装包包含嵌入的 TailRemote 代码。当前版本没有登录前的 Windows 桌面服务。节点能响应状态查询时，用户桌面仍可能被锁定或断开。虚拟显示驱动只能增加显示器，无法创建或解锁登录会话。
 
 - 看到「Windows 用户会话已断开」时，在 Windows 主机登录，或使用 Windows App 重新连接原来的用户会话。看到锁屏提示时，通过 Windows 正常解锁。查看器每四秒重新查询状态，恢复后再协商视频。
 - 已通过 RDP 登录且控制台空闲时，可从 Windows 托盘选择「断开 RDP 并保留桌面…」。这会把已解锁的桌面交给本机控制台，能接触控制台的人也能操作它。原有锁屏策略继续生效。

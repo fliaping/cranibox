@@ -313,7 +313,6 @@ fn build_windows(vendor_dir: &Path, out_dir: &Path, profile: &str) {
         .args([
             "-S",
             win_dir.to_str().unwrap(),
-            &format!("-DCMAKE_BUILD_TYPE={cmake_cfg}"),
             "-B",
             build_dir.to_str().unwrap(),
         ])

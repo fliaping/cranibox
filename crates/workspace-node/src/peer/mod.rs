@@ -7,7 +7,7 @@ mod server;
 pub mod transport_iroh;
 pub(crate) use server::NetworkEndpoint;
 pub(crate) use server::start_node;
-pub use server::{Running, console, start};
+pub use server::{Running, start};
 
 use agent_workspace_pty::engine::Engine;
 use agent_workspace_runtime::{

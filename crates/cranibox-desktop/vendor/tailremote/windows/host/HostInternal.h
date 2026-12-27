@@ -31,7 +31,6 @@ struct HostState {
     bool test = false;
     bool physicalModes = false;
     bool embedded = false;
-    bool consoleHost = false;
     int port = 0;
     std::string localHost;
     std::string localKey;
@@ -56,7 +55,7 @@ struct HostState {
     std::function<bool(int, int)> tailscaleProxyVerifier;
     std::function<std::vector<Display>()> available;
 
-    explicit HostState(std::wstring transferDir = {}, bool transfers = true) : transfer(std::move(transferDir), transfers) {}
+    explicit HostState(std::wstring transferDir = {}) : transfer(std::move(transferDir)) {}
 };
 struct PeerNetworkInfo {
     std::string peerId;
