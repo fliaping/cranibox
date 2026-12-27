@@ -133,7 +133,7 @@ export function resolveHostCaptureCause(status) {
   if (status?.sessionDisconnected) {
     return { code: 'session-disconnected', message: t('conn.sessionDisconnected'), rawError: '' };
   }
-  if (status?.lastSessionErrorCode === 'session-locked') {
+  if (status?.sessionLocked || status?.lastSessionErrorCode === 'session-locked') {
     return {
       code: 'session-locked',
       message: t('conn.sessionLocked'),
@@ -176,6 +176,7 @@ export function resetRemoteCursor() {
 }
 
 export function initOverlay({
+  onWindowsUnavailable,
   getHost,
   getPrefs,
   getPanels,
@@ -502,6 +503,11 @@ export function initOverlay({
         void probeHostCaptureCause(true).then((cause) => {
           if (seq !== connectionShowSeq || $('connection').hidden || !$('connection').classList.contains('failed')) return;
           if (!cause) return;
+          if (getHost()?.platform === 'windows' && onWindowsUnavailable &&
+              ['session-locked', 'session-disconnected'].includes(cause.code)) {
+            onWindowsUnavailable(cause.code === 'session-disconnected');
+            return;
+          }
           $('connectionTitle').textContent = cause.message;
           $('dataSaverButton').hidden = true;
           $('fallbackH264Button').hidden = true;

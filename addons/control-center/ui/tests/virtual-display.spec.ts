@@ -31,6 +31,7 @@ async function viewer(page: Page, status: Record<string, unknown>, race = false)
       }
       return route.fulfill({ json: virtual });
     }
+    if (path === 'api/offer' && status.holdOffer) return route.fallback();
     if (path.startsWith('api/')) return route.fulfill({ status: 400, json: { error: 'No media in fixture' } });
     await route.fulfill({ path: fileURLToPath(new URL(path || 'index.html', root)) });
   });
@@ -188,3 +189,39 @@ test('a status timeout followed by a disconnected Windows session recovers witho
   expect(changes).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+for (const state of ['locked', 'disconnected']) {
+  test('a Windows channel that becomes ' + state + ' waits for the desktop before reconnecting', async ({ page }) => {
+    await page.addInitScript(() => {
+      const create = RTCPeerConnection.prototype.createDataChannel;
+      RTCPeerConnection.prototype.createDataChannel = function(label, options) {
+        const channel = create.call(this, label, options);
+        if (label === 'input') (window as any).testInput = channel;
+        return channel;
+      };
+    });
+    // Hold the offer so the fixture's generic 400 cannot retire the channel
+    // before the lock notification. The late response must then be ignored.
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    await page.route(base + 'api/offer', async route => {
+      await pending;
+      await route.fulfill({ status: 409, json: { error: 'stale offer' } });
+    });
+    const status = { platform: 'windows', displays: [virtual], connections: 1, holdOffer: true };
+    const requested = page.waitForRequest(base + 'api/offer');
+    const { changes, errors } = await viewer(page, status);
+    await requested;
+    await page.evaluate(state => {
+      const input = (window as any).testInput;
+      (window as any).retiredInput = input;
+      input.onmessage({ data: 'session-' + state });
+    }, state);
+    release();
+    await expect(page.locator('#connectionTitle')).toHaveText(state === 'locked' ? /Windows is locked/ : /session disconnected/);
+    await expect(page.locator('#unlockForm')).toBeHidden();
+    await page.waitForFunction(() => (window as any).retiredInput !== (window as any).testInput, undefined, { timeout: 6500 });
+    expect(changes).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+}

@@ -199,10 +199,29 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         // transition. Query Windows before touching the display provider.
         const bool disconnected = isCurrentProcessSessionDisconnected();
         const bool sessionLocked = isCurrentProcessSessionLocked();
+        if (state.embedded && (disconnected || sessionLocked)) {
+            // The viewer needs only WTS state until the desktop returns. Do not
+            // block this poll on DXGI, driver setup, LAN enumeration or a media
+            // thread tearing down its session. Never report zero on contention.
+            payload.set("platform", "windows")
+                   .set("version", "2.5.1")
+                   .set("sameDevice", false)
+                   .set("sessionDisconnected", disconnected)
+                   .set("sessionLocked", sessionLocked)
+                   .set("remoteUnlock", false)
+                   .set("virtualDisplays", false)
+                   .set("screenRecording", false)
+                   .set("accessibility", false);
+            payload.addArr("displays");
+            std::unique_lock lock(mutex, std::try_to_lock);
+            if (lock.owns_lock()) payload.set("connections", static_cast<uint64_t>(sessions.size()));
+            return doc;
+        }
         auto outputs = disconnected ? decltype(available()){} : available();
         const auto vddState = vdd::queryDriverState();
-        const bool loginLaunch = launchAtLogin();
-        const bool hasService = serviceInstalled();
+        // The standalone TailRemote installation does not manage CraniBox.
+        const bool loginLaunch = !state.embedded && launchAtLogin();
+        const bool hasService = !state.embedded && serviceInstalled();
         const auto childExit = hasService ? lastServiceChildExit() : ServiceChildExit{};
         const auto localLans = wol::activeLanInterfaces();
         const auto cachedPeers =

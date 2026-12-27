@@ -371,6 +371,15 @@ async function startViewer() {
     return true;
   }
 
+  function onWindowsUnavailable(disconnected) {
+    const generation = beginSelection();
+    session.setSuppressAutoReconnect(true);
+    session.stopSession();
+    waitForWindowsDesktop({
+      platform: 'windows', sessionDisconnected: disconnected, sessionLocked: !disconnected,
+    }, generation);
+  }
+
   async function load({ autoCreate = true, statusRetries = 0 } = {}) {
     const generation = beginSelection();
     panels?.closePanel();
@@ -610,15 +619,13 @@ async function startViewer() {
     },
     onDisplayChange: createDisplayConfigHandler,
     onSessionReady: applyViewerFps,
-    // Windows can disconnect between the successful status read and the offer.
-    onWindowsUnavailable: disconnected => waitForWindowsDesktop({
-      platform: 'windows', sessionDisconnected: disconnected, sessionLocked: !disconnected,
-    }, beginSelection()),
+    onWindowsUnavailable,
     getInput: () => input,
     getTransfer: () => transfer,
     getOverlay: () => overlay,
   });
   overlay = initOverlay({
+    onWindowsUnavailable,
     getHost,
     getPrefs,
     getPanels: () => panels,

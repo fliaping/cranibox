@@ -342,7 +342,15 @@ export function initSession({
           await onDisplayConfigChanged();
           return;
         }
-        if (data === 'session-locked') { stopSession(); ov()?.showLocked(); return; }
+        if (data === 'session-locked' || data === 'session-disconnected') {
+          if (getHost()?.platform === 'windows' && onWindowsUnavailable) {
+            onWindowsUnavailable(data === 'session-disconnected');
+          } else if (data === 'session-locked') {
+            stopSession();
+            ov()?.showLocked();
+          }
+          return;
+        }
         if (data === 'direction-switched' || data === 'session-replaced') directionSwitched(data === 'session-replaced' ? t('conn.lost') : t('conn.directionSwitched'));
       };
       const stream = new MediaStream();
