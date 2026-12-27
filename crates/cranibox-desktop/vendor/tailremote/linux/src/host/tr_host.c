@@ -307,44 +307,9 @@ static void cleanup_idle_virtual_display(tr_host_t *host) {
     pthread_mutex_unlock(&host->vdisp_mu);
 }
 
-static uint64_t run_update_check(tr_host_t *host, uint64_t now) {
-    pthread_mutex_lock(&host->mu);
-    tr_update_info_t info = host->update;
-    uint64_t checked = host->update_checked_ms;
-    host->update_checked_ms = now;
-    pthread_mutex_unlock(&host->mu);
-    if (!tr_update_refresh_if_stale(TAILREMOTE_VERSION, &host->update_stop, &info, &checked, now, 0))
-        return now + 30ULL * 60ULL * 1000ULL;
-
-    char notify_ver[64] = {0};
-    pthread_mutex_lock(&host->mu);
-    if (!host->stopping) {
-        host->update = info;
-        if (info.available && info.latest[0] &&
-            strcmp(host->notified_update_version, info.latest) != 0) {
-            snprintf(host->notified_update_version, sizeof(host->notified_update_version),
-                     "%s", info.latest);
-            snprintf(notify_ver, sizeof(notify_ver), "%s", info.latest);
-        }
-    }
-    pthread_mutex_unlock(&host->mu);
-
-    if (notify_ver[0]) {
-        char body[192];
-        snprintf(body, sizeof(body),
-                 "TailRemote v%s is available. Click Update in the TailRemote panel to upgrade.",
-                 notify_ver);
-        (void)tr_omarchy_notify("TailRemote update available", body);
-    }
-    return now + 6ULL * 3600ULL * 1000ULL;
-}
-
 static void *reaper_thread_main(void *arg) {
     tr_host_t *host = (tr_host_t *)arg;
-    uint64_t start_ms = tr_host_now_ms();
-    uint64_t last_ts_check_ms = start_ms;
-    const char *upd_env = getenv("TAILREMOTE_UPDATE_URL");
-    uint64_t next_update_check_ms = start_ms + ((upd_env && upd_env[0]) ? 1000ULL : 5000ULL);
+    uint64_t last_ts_check_ms = tr_host_now_ms();
     bool ts_needs_recovery = false;
 
     pthread_mutex_lock(&host->mu);
@@ -366,9 +331,7 @@ static void *reaper_thread_main(void *arg) {
 
         struct timespec ts;
         clock_gettime(CLOCK_MONOTONIC, &ts);
-        uint64_t cur_ms = tr_host_now_ms();
-        bool update_soon = (next_update_check_ms <= cur_ms + 2000ULL);
-        ts.tv_sec += (idle_pending || update_soon) ? 1 : (ts_needs_recovery ? 4 : 5);
+        ts.tv_sec += idle_pending ? 1 : (ts_needs_recovery ? 4 : 5);
         pthread_cond_timedwait(&host->reaper_cv, &host->reaper_mu, &ts);
         if (host->reaper_stop) break;
         pthread_mutex_unlock(&host->reaper_mu);
@@ -381,33 +344,6 @@ static void *reaper_thread_main(void *arg) {
             last_ts_check_ms = now;
             ts_needs_recovery = tr_host_refresh_tailscale_state(host, periodic_check);
             tr_host_sync_direct_mdns(host);
-        }
-        pthread_mutex_lock(&host->mu);
-        bool refresh_update = host->update_refresh_requested;
-        bool install_update = host->update_install_requested;
-        host->update_refresh_requested = false;
-        host->update_install_requested = false;
-        bool stale_install = !host->update_checked_ms || now - host->update_checked_ms >= 60000ULL;
-        pthread_mutex_unlock(&host->mu);
-        if (now >= next_update_check_ms || refresh_update || (install_update && stale_install)) {
-            next_update_check_ms = run_update_check(host, tr_host_now_ms());
-        }
-
-        if (install_update) {
-            pthread_mutex_lock(&host->mu);
-            tr_update_info_t upd = host->update;
-            pthread_mutex_unlock(&host->mu);
-            bool launched = upd.available && tr_update_launch_terminal(upd.latest, upd.pkg_url, upd.sha256);
-            const char *err = launched
-                ? ""
-                : (tr_update_platform_key()
-                       ? "Could not open a terminal on the host."
-                       : "Automatic updates are not available on this system. Download the latest release from GitHub.");
-            pthread_mutex_lock(&host->mu);
-            host->update_launching = false;
-            snprintf(host->update_error, sizeof(host->update_error), "%s", err);
-            if (launched) host->update_launch_ms = tr_host_now_ms();
-            pthread_mutex_unlock(&host->mu);
         }
         pthread_mutex_lock(&host->reaper_mu);
     }
@@ -570,7 +506,6 @@ int tr_host_start(tr_host_t *host) {
     tr_host_sync_direct_mdns(host);
 
     host->reaper_stop = false;
-    atomic_store(&host->update_stop, false);
     if (pthread_create(&host->reaper_thread, NULL, reaper_thread_main, host) == 0) {
         host->reaper_started = true;
     }
@@ -583,7 +518,6 @@ int tr_host_start(tr_host_t *host) {
 
 void tr_host_stop(tr_host_t *host) {
     if (!host) return;
-    atomic_store(&host->update_stop, true);
     pthread_mutex_lock(&host->mu);
     host->stopping = true;
     for (int i = 0; i < TR_MAX_SESSIONS; ++i) {
@@ -718,8 +652,13 @@ void tr_host_sync_direct_mdns(tr_host_t *host) {
         ts_active = false;
         ts_url[0] = '\0';
     }
-    uint16_t port = ts_active ? ts_port : (direct_active ? direct_port : 0);
-    if ((!ts_active && !direct_active) || port == 0) {
+    char lan_ip[64] = {0};
+    if (direct_active) {
+        pick_primary_lan_ip(lan_ip, sizeof(lan_ip));
+    }
+    bool advertise_direct = direct_active && (lan_ip[0] != '\0' || !ts_active);
+    uint16_t port = advertise_direct ? direct_port : (ts_active ? ts_port : 0);
+    if ((!ts_active && !advertise_direct) || port == 0) {
         tr_mdns_stop(host->direct_mdns);
         host->direct_mdns = NULL;
         pthread_mutex_unlock(&host->direct_ctrl_mu);
@@ -729,10 +668,15 @@ void tr_host_sync_direct_mdns(tr_host_t *host) {
     tr_mdns_config_t cfg;
     memset(&cfg, 0, sizeof(cfg));
     snprintf(cfg.display_name, sizeof(cfg.display_name), "%s", hostname);
-    pick_primary_lan_ip(cfg.host_ip, sizeof(cfg.host_ip));
+    if (!host->cfg.direct_mode) {
+        (void)tr_settings_load_or_create_device_id(cfg.device_id, sizeof(cfg.device_id));
+    }
     cfg.port = port;
     if (ts_url[0]) snprintf(cfg.url, sizeof(cfg.url), "%s", ts_url);
-    else snprintf(cfg.scheme, sizeof(cfg.scheme), "http");
+    if (advertise_direct) {
+        if (lan_ip[0]) snprintf(cfg.host_ip, sizeof(cfg.host_ip), "%s", lan_ip);
+        snprintf(cfg.scheme, sizeof(cfg.scheme), "http");
+    }
     if (!tr_mdns_matches(host->direct_mdns, &cfg)) {
         tr_mdns_stop(host->direct_mdns);
         host->direct_mdns = tr_mdns_start(&cfg);

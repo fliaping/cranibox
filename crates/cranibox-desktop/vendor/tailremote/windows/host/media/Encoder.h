@@ -12,6 +12,7 @@
 #include <vector>
 
 struct IMFTransform;
+struct IMFMediaType;
 struct IMFSample;
 struct IMFMediaBuffer;
 struct IMFMediaEventGenerator;
@@ -66,6 +67,7 @@ private:
         ComPtr<IMFMediaEventGenerator> events;
         ComPtr<IMFShutdown> shutdown;
         ComPtr<IMFDXGIDeviceManager> dxgiManager;
+        ComPtr<IMFMediaType> configuredOutType;
         ComPtr<IMFSample> outSample;
         ComPtr<IMFMediaBuffer> outBuffer;
         DWORD outBufferCap = 0;
@@ -82,6 +84,7 @@ private:
         int activeInvokes = 0;
         int inputCredits = 0;
         int pendingOutputs = 0;
+        int consecutiveStreamChanges = 0;
         bool drainComplete = false;
         bool hasAsyncError = false;
         bool timedOut = false;
@@ -97,7 +100,8 @@ private:
     static bool requireHr(HRESULT hr, const char* op, std::string* err);
     static void setCodecU32(ICodecAPI* api, const GUID& prop, UINT32 val);
     static bool createDxgiSurfaceBuffer(ID3D11Texture2D* tex, ComPtr<IMFMediaBuffer>& buffer, std::string* err);
-    static bool drainOutput(AsyncState& st, std::string* err, bool* producedOut = nullptr);
+    static bool reconfigureOutputType(AsyncState& st, std::string* err);
+    static bool drainOutput(AsyncState& st, bool async, std::string* err, bool* producedOut = nullptr);
     static void recordAsyncError(AsyncState& st, HRESULT hr, const char* op);
     static void onAsyncEvent(const std::shared_ptr<AsyncState>& st, IMFAsyncCallback* self, IMFAsyncResult* result);
     bool startAsyncEvents(std::string* err);

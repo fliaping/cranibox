@@ -120,7 +120,7 @@ void Encoder::onAsyncEvent(const std::shared_ptr<AsyncState>& st, IMFAsyncCallba
     } else if (type == METransformHaveOutput) {
         if (!st->stopping.load(std::memory_order_acquire)) {
             std::string drainErr;
-            if (!drainOutput(*st, &drainErr)) {
+            if (!drainOutput(*st, true, &drainErr)) {
                 {
                     std::lock_guard lk(st->stateMutex);
                     if (!st->hasAsyncError) {
@@ -205,19 +205,125 @@ bool Encoder::drain(unsigned timeoutMs, std::string* err) {
     }
     for (;;) {
         bool got = false;
-        if (!drainOutput(*st_, err, &got)) return false;
+        if (!drainOutput(*st_, false, err, &got)) return false;
         if (!got) break;
     }
     return true;
 }
 
-bool Encoder::drainOutput(AsyncState& st, std::string* err, bool* producedOut) {
+namespace {
+
+bool outputCandidateCompatible(IMFMediaType* cand, IMFMediaType* configured) {
+    if (!configured) return true;
+    GUID candGuid = GUID_NULL;
+    GUID cfgGuid = GUID_NULL;
+    if (SUCCEEDED(cand->GetGUID(MF_MT_MAJOR_TYPE, &candGuid)) && candGuid != MFMediaType_Video) return false;
+    if (SUCCEEDED(configured->GetGUID(MF_MT_SUBTYPE, &cfgGuid)) &&
+        SUCCEEDED(cand->GetGUID(MF_MT_SUBTYPE, &candGuid)) && candGuid != cfgGuid) {
+        return false;
+    }
+    UINT32 candW = 0, candH = 0, cfgW = 0, cfgH = 0;
+    if (SUCCEEDED(MFGetAttributeSize(configured, MF_MT_FRAME_SIZE, &cfgW, &cfgH)) &&
+        SUCCEEDED(MFGetAttributeSize(cand, MF_MT_FRAME_SIZE, &candW, &candH)) &&
+        (candW != cfgW || candH != cfgH)) {
+        return false;
+    }
+    auto u32Compatible = [&](const GUID& key) {
+        UINT32 candVal = 0, cfgVal = 0;
+        return FAILED(configured->GetUINT32(key, &cfgVal)) ||
+               FAILED(cand->GetUINT32(key, &candVal)) || candVal == cfgVal;
+    };
+    if (!u32Compatible(MF_MT_MPEG2_PROFILE)) return false;
+    UINT32 cfgTransfer = 0;
+    if (SUCCEEDED(configured->GetUINT32(MF_MT_TRANSFER_FUNCTION, &cfgTransfer)) &&
+        cfgTransfer == MFVideoTransFunc_2084) {
+        for (const GUID& key : {MF_MT_TRANSFER_FUNCTION, MF_MT_VIDEO_PRIMARIES,
+                                MF_MT_YUV_MATRIX, MF_MT_VIDEO_NOMINAL_RANGE}) {
+            if (!u32Compatible(key)) return false;
+        }
+    }
+    return true;
+}
+
+void completeOutputCandidate(IMFMediaType* cand, IMFMediaType* configured) {
+    if (!configured) return;
+    auto copyGuidIfMissing = [&](const GUID& key) {
+        GUID existing = GUID_NULL, cfg = GUID_NULL;
+        if (FAILED(cand->GetGUID(key, &existing)) && SUCCEEDED(configured->GetGUID(key, &cfg))) {
+            cand->SetGUID(key, cfg);
+        }
+    };
+    auto copyU32IfMissing = [&](const GUID& key) {
+        UINT32 existing = 0, cfg = 0;
+        if (FAILED(cand->GetUINT32(key, &existing)) && SUCCEEDED(configured->GetUINT32(key, &cfg))) {
+            cand->SetUINT32(key, cfg);
+        }
+    };
+    auto copyU64IfMissing = [&](const GUID& key) {
+        UINT64 existing = 0, cfg = 0;
+        if (FAILED(cand->GetUINT64(key, &existing)) && SUCCEEDED(configured->GetUINT64(key, &cfg))) {
+            cand->SetUINT64(key, cfg);
+        }
+    };
+    copyGuidIfMissing(MF_MT_MAJOR_TYPE);
+    copyGuidIfMissing(MF_MT_SUBTYPE);
+    copyU64IfMissing(MF_MT_FRAME_SIZE);
+    copyU64IfMissing(MF_MT_FRAME_RATE);
+    copyU64IfMissing(MF_MT_PIXEL_ASPECT_RATIO);
+    copyU32IfMissing(MF_MT_AVG_BITRATE);
+    copyU32IfMissing(MF_MT_INTERLACE_MODE);
+    copyU32IfMissing(MF_MT_MPEG2_PROFILE);
+    copyU32IfMissing(MF_MT_YUV_MATRIX);
+    copyU32IfMissing(MF_MT_VIDEO_PRIMARIES);
+    copyU32IfMissing(MF_MT_TRANSFER_FUNCTION);
+    copyU32IfMissing(MF_MT_VIDEO_NOMINAL_RANGE);
+}
+
+} // namespace
+
+bool Encoder::reconfigureOutputType(AsyncState& st, std::string* err) {
+    HRESULT lastHr = MF_E_NO_MORE_TYPES;
+    for (DWORD typeIdx = 0; ; ++typeIdx) {
+        ComPtr<IMFMediaType> newType;
+        const HRESULT typeHr = st.mft->GetOutputAvailableType(st.outStreamId, typeIdx, &newType);
+        if (typeHr == MF_E_NO_MORE_TYPES) break;
+        if (FAILED(typeHr)) {
+            lastHr = typeHr;
+            break;
+        }
+        if (!outputCandidateCompatible(newType.Get(), st.configuredOutType.Get())) {
+            lastHr = MF_E_INVALIDMEDIATYPE;
+        } else {
+            completeOutputCandidate(newType.Get(), st.configuredOutType.Get());
+            lastHr = st.mft->SetOutputType(st.outStreamId, newType.Get(), 0);
+            if (SUCCEEDED(lastHr)) break;
+        }
+        if (typeIdx == UINT32_MAX) break;
+    }
+    if (!requireHr(lastHr, "SetOutputType after stream change", err)) return false;
+
+    MFT_OUTPUT_STREAM_INFO info{};
+    if (!requireHr(st.mft->GetOutputStreamInfo(st.outStreamId, &info), "GetOutputStreamInfo", err)) return false;
+    st.providesSamples = (info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES)) != 0;
+    st.outBufferSize = std::max<DWORD>(info.cbSize, 1024 * 1024);
+    if (st.providesSamples) {
+        st.outBuffer.Reset();
+        st.outSample.Reset();
+        st.outBufferCap = 0;
+    }
+    return true;
+}
+
+bool Encoder::drainOutput(AsyncState& st, bool async, std::string* err, bool* producedOut) {
+    constexpr int kMaxSyncAttempts = 2;
+    constexpr int kMaxConsecutiveStreamChanges = 8;
     if (producedOut) *producedOut = false;
     ComPtr<IMFSample> sample;
     {
         std::lock_guard lk(st.mftMutex);
         if (st.stopping.load(std::memory_order_acquire) || !st.mft) return true;
-        for (int attempt = 0; attempt < 2; ++attempt) {
+        const int maxAttempts = async ? 1 : kMaxSyncAttempts;
+        for (int attempt = 0; attempt < maxAttempts; ++attempt) {
             MFT_OUTPUT_DATA_BUFFER outBuf{};
             outBuf.dwStreamID = st.outStreamId;
             if (!st.providesSamples) {
@@ -250,30 +356,29 @@ bool Encoder::drainOutput(AsyncState& st, std::string* err, bool* producedOut) {
             DWORD status = 0;
             HRESULT hr = st.mft->ProcessOutput(0, 1, &outBuf, &status);
             if (outBuf.pEvents) outBuf.pEvents->Release();
-            if (hr == MF_E_TRANSFORM_NEED_MORE_INPUT) return true;
+            ComPtr<IMFSample> mftSample;
+            if (st.providesSamples && outBuf.pSample) mftSample.Attach(outBuf.pSample);
+            if (st.stopping.load(std::memory_order_acquire) || hr == MF_E_TRANSFORM_NEED_MORE_INPUT) {
+                return true;
+            }
             if (hr == MF_E_TRANSFORM_STREAM_CHANGE) {
-                ComPtr<IMFMediaType> newType;
-                if (SUCCEEDED(st.mft->GetOutputAvailableType(st.outStreamId, 0, &newType))) {
-                    st.mft->SetOutputType(st.outStreamId, newType.Get(), 0);
-                    MFT_OUTPUT_STREAM_INFO info{};
-                    if (SUCCEEDED(st.mft->GetOutputStreamInfo(st.outStreamId, &info))) {
-                        st.providesSamples = (info.dwFlags & (MFT_OUTPUT_STREAM_PROVIDES_SAMPLES | MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES)) != 0;
-                        st.outBufferSize = std::max<DWORD>(info.cbSize, 1024 * 1024);
-                        if (st.providesSamples) {
-                            st.outBuffer.Reset();
-                            st.outSample.Reset();
-                            st.outBufferCap = 0;
-                        }
-                    }
+                mftSample.Reset();
+                if (++st.consecutiveStreamChanges > kMaxConsecutiveStreamChanges) {
+                    return requireHr(hr, "ProcessOutput", err);
                 }
+                if (!reconfigureOutputType(st, err)) return false;
+                if (async) return true;
+                if (attempt + 1 >= maxAttempts) return requireHr(hr, "ProcessOutput", err);
                 continue;
             }
             if (!requireHr(hr, "ProcessOutput", err)) return false;
-            if (st.providesSamples) {
-                sample.Attach(outBuf.pSample);
-            } else {
-                sample = st.outSample;
+            const DWORD outStatus = outBuf.dwStatus & ~MFT_OUTPUT_DATA_BUFFER_INCOMPLETE;
+            if (outStatus == MFT_OUTPUT_DATA_BUFFER_NO_SAMPLE) return true;
+            if (outStatus == MFT_OUTPUT_DATA_BUFFER_STREAM_END) {
+                return requireHr(MF_E_END_OF_STREAM, "ProcessOutput", err);
             }
+            st.consecutiveStreamChanges = 0;
+            sample = st.providesSamples ? std::move(mftSample) : st.outSample;
             break;
         }
     }
@@ -598,7 +703,7 @@ bool Encoder::submitSample(IMFSample* sample, int64_t pts, bool key,
     }
     for (;;) {
         bool got = false;
-        if (!drainOutput(*st_, err, &got)) return false;
+        if (!drainOutput(*st_, false, err, &got)) return false;
         if (!got) break;
     }
     return true;

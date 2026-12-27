@@ -64,6 +64,8 @@ void tr_input_release_all(tr_input_t *in);
 /* Keep Hyprland / hypridle awake while a viewer session is active. */
 void tr_input_set_idle_inhibit(tr_input_t *in, bool active);
 
+bool tr_clipboard_can_poll(void);
+
 /* Rich clipboard via ext-data-control-v1 / zwlr-data-control-v1.
  * On success, *data_out is heap-allocated and NUL-terminated at (*data_out)[*len_out]; caller frees *data_out. */
 int tr_clipboard_read(char *mime_out, size_t mime_cap, uint8_t **data_out, size_t *len_out);

@@ -11,60 +11,56 @@ static void sctp_advance_in_ssn(tailrtc_sctp_t *sctp, uint16_t stream_id, uint16
     }
 }
 
+static int sctp_received(const tailrtc_sctp_t *sctp, uint32_t tsn)
+{
+    return sctp->rx_received[(uint16_t)tsn >> 3] & (1u << (tsn & 7u));
+}
+
+static uint32_t sctp_skip_run(const tailrtc_sctp_t *sctp, uint32_t d, uint32_t span, int present)
+{
+    while (d <= span) {
+        uint32_t tsn = sctp->peer_cum_tsn + d;
+        uint8_t bits = sctp->rx_received[(uint16_t)tsn >> 3];
+        if (bits == (present ? 0xffu : 0u)) {
+            d += 8u - (tsn & 7u);
+        } else if (!!sctp_received(sctp, tsn) == present) {
+            d++;
+        } else {
+            break;
+        }
+    }
+    return d;
+}
+
 void sctp_send_sack(tailrtc_sctp_t *sctp)
 {
     if (!sctp->has_peer_tsn || sctp->state != SCTP_STATE_ESTABLISHED) {
         return;
     }
-    uint16_t gap_starts[32];
-    uint16_t gap_ends[32];
-    uint16_t gap_count = 0;
-
-    int in_gap = 0;
-    for (uint32_t d = 1u; d < SCTP_RX_OOO_SLOTS; d++) {
-        uint32_t tsn = sctp->peer_cum_tsn + d;
-        const sctp_rx_ooo_t *slot = &sctp->rx_ooo[tsn & SCTP_RX_OOO_MASK];
-        int present = (slot->valid && slot->tsn == tsn);
-        if (present && !in_gap) {
-            if (gap_count < 32u) {
-                gap_starts[gap_count] = (uint16_t)d;
-                gap_ends[gap_count] = (uint16_t)d;
-                in_gap = 1;
-            }
-        } else if (present && in_gap) {
-            gap_ends[gap_count] = (uint16_t)d;
-        } else if (!present && in_gap) {
-            gap_count++;
-            in_gap = 0;
-        }
-    }
-    if (in_gap) {
-        gap_count++;
-    }
-
+    uint8_t chunk[1200 - 12];
     uint16_t dup_count = (uint16_t)sctp->dup_tsn_count;
-    size_t clen = 16u + (size_t)gap_count * 4u + (size_t)dup_count * 4u;
-    uint8_t chunk[16 + 32 * 4 + 8 * 4];
+    uint16_t gap_count = 0;
+    size_t off = 16u;
+    uint32_t span = sctp->rx_ooo_count ? sctp->rx_high_tsn - sctp->peer_cum_tsn : 0;
+    for (uint32_t d = 2; d <= span && off + 4u + dup_count * 4u <= sizeof(chunk);) {
+        d = sctp_skip_run(sctp, d, span, 0);
+        if (d > span) break;
+        sctp_wr_be16(chunk + off, (uint16_t)d);
+        d = sctp_skip_run(sctp, d, span, 1);
+        sctp_wr_be16(chunk + off + 2u, (uint16_t)(d - 1u));
+        gap_count++;
+        off += 4u;
+    }
+    size_t clen = off + dup_count * 4u;
     chunk[0] = SCTP_CHUNK_SACK;
     chunk[1] = 0u;
     sctp_wr_be16(chunk + 2, (uint16_t)clen);
     sctp_wr_be32(chunk + 4, sctp->peer_cum_tsn);
-    uint32_t rwnd = SCTP_DEFAULT_RWND;
-    if (sctp->rx_msg_len < SCTP_DEFAULT_RWND - 65536u) {
-        rwnd = (uint32_t)(SCTP_DEFAULT_RWND - sctp->rx_msg_len);
-    } else {
-        rwnd = 65536u;
-    }
+    uint32_t rwnd = sctp->rx_buffered < SCTP_RX_RWND ? SCTP_RX_RWND - sctp->rx_buffered : 0;
+    if (rwnd > UINT16_MAX - span) rwnd = UINT16_MAX - span;
     sctp_wr_be32(chunk + 8, rwnd);
     sctp_wr_be16(chunk + 12, gap_count);
     sctp_wr_be16(chunk + 14, dup_count);
-
-    size_t off = 16u;
-    for (uint16_t i = 0; i < gap_count; i++) {
-        sctp_wr_be16(chunk + off, gap_starts[i]);
-        sctp_wr_be16(chunk + off + 2u, gap_ends[i]);
-        off += 4u;
-    }
     for (uint16_t i = 0; i < dup_count; i++) {
         sctp_wr_be32(chunk + off, sctp->dup_tsns[i]);
         off += 4u;
@@ -73,7 +69,17 @@ void sctp_send_sack(tailrtc_sctp_t *sctp)
     sctp->dup_tsn_count = 0;
     sctp->rx_unacked_pkts = 0;
     sctp->sack_pending = 0;
+    sctp->sack_now = 0;
     (void)sctp_send_raw_packet(sctp, sctp->peer_vtag, chunk, clen);
+}
+
+void sctp_request_sack(tailrtc_sctp_t *sctp)
+{
+    if (sctp->in_feed) {
+        sctp->sack_now = 1;
+    } else {
+        sctp_send_sack(sctp);
+    }
 }
 
 int sctp_send_data_chunk(tailrtc_sctp_t *sctp, const sctp_tx_chunk_t *c)
@@ -279,9 +285,12 @@ static void sctp_dispatch_message(tailrtc_sctp_t *sctp,
                 memcpy(label, data + 12u, copy_n);
                 label[copy_n] = '\0';
 
-                if (stream_id < SCTP_MAX_STREAMS &&
-                    (strcmp(label, "input") == 0 || strcmp(label, "mouse") == 0)) {
-                    sctp->interactive_streams |= UINT64_C(1) << stream_id;
+                if (stream_id < SCTP_MAX_STREAMS) {
+                    if (strcmp(label, "input") == 0 || strcmp(label, "mouse") == 0) {
+                        sctp->bulk_streams &= ~(UINT64_C(1) << stream_id);
+                    } else {
+                        sctp->bulk_streams |= UINT64_C(1) << stream_id;
+                    }
                 }
                 if (strcmp(label, "mouse") != 0) {
                     if (!atomic_load_explicit(&sctp->dc_open_atomic, memory_order_acquire) ||
@@ -377,76 +386,92 @@ static void sctp_deliver_ordered_chunk(tailrtc_sctp_t *sctp,
     }
 }
 
-static void sctp_release_stream_ooo(tailrtc_sctp_t *sctp,
-                                    uint16_t stream_id,
-                                    uint64_t now_ms)
+/* Packed records in TSN order. Delivered chunks keep only their receipt bit. */
+static int sctp_buffer_chunk(tailrtc_sctp_t *sctp, sctp_rx_ooo_t record, const uint8_t *payload)
 {
-    if (stream_id >= SCTP_MAX_STREAMS || sctp->rx_msg_in_progress) {
-        return;
+    size_t size = sizeof(record) + record.len;
+    if (size > sizeof(sctp->rx_ooo) - sctp->rx_used) return 0;
+    size_t pos = sctp->rx_used;
+    if (sctp->rx_ooo_count && sctp_tsn_lt(record.tsn, sctp->rx_high_tsn)) {
+        pos = 0;
+        while (pos < sctp->rx_used) {
+            sctp_rx_ooo_t next;
+            memcpy(&next, sctp->rx_ooo + pos, sizeof(next));
+            if (sctp_tsn_lt(record.tsn, next.tsn)) break;
+            pos += sizeof(next) + next.len;
+        }
+        memmove(sctp->rx_ooo + pos + size, sctp->rx_ooo + pos, sctp->rx_used - pos);
     }
-    for (;;) {
-        int progressed = 0;
-        for (uint32_t k = 1u; k < SCTP_RX_OOO_SLOTS; k++) {
-            uint32_t t = sctp->peer_cum_tsn + k;
-            sctp_rx_ooo_t *s = &sctp->rx_ooo[t & SCTP_RX_OOO_MASK];
-            if (!s->valid || s->delivered || s->tsn != t) {
-                continue;
-            }
-            if (s->stream_id != stream_id ||
-                (s->flags & SCTP_DATA_FLAG_U) ||
-                !(s->flags & SCTP_DATA_FLAG_B) ||
-                !(s->flags & SCTP_DATA_FLAG_E)) {
-                continue;
-            }
-            if (s->stream_seq == sctp->in_ssn[stream_id]) {
-                uint32_t ppid = s->ppid;
-                uint16_t len = s->len;
-                sctp->in_ssn[stream_id]++;
-                s->delivered = 1u;
-                s->len = 0u;
-                sctp_dispatch_message(sctp, stream_id, ppid, s->data, len, now_ms);
-                progressed = 1;
-                if (sctp->rx_msg_in_progress) {
-                    return;
+    memcpy(sctp->rx_ooo + pos, &record, sizeof(record));
+    memcpy(sctp->rx_ooo + pos + sizeof(record), payload, record.len);
+    sctp->rx_used += (uint32_t)size;
+    sctp->rx_buffered += record.len;
+    return 1;
+}
+
+static void sctp_release_stream_ooo(tailrtc_sctp_t *sctp, uint16_t stream_id, uint64_t now_ms)
+{
+    if (stream_id >= SCTP_MAX_STREAMS || sctp->rx_msg_in_progress) return;
+    uint32_t out = 0;
+    for (uint32_t pos = 0; pos < sctp->rx_used;) {
+        sctp_rx_ooo_t r;
+        memcpy(&r, sctp->rx_ooo + pos, sizeof(r));
+        uint32_t size = (uint32_t)sizeof(r) + r.len;
+        if (r.stream_id == stream_id && r.stream_seq == sctp->in_ssn[stream_id] &&
+            (r.flags & 7u) == (SCTP_DATA_FLAG_B | SCTP_DATA_FLAG_E)) {
+            sctp->in_ssn[stream_id]++;
+            sctp->rx_buffered -= r.len;
+            sctp_dispatch_message(sctp, stream_id, r.ppid, sctp->rx_ooo + pos + sizeof(r), r.len, now_ms);
+        } else {
+            if (out != pos) memmove(sctp->rx_ooo + out, sctp->rx_ooo + pos, size);
+            out += size;
+        }
+        pos += size;
+    }
+    sctp->rx_used = out;
+}
+
+static void sctp_drain_rx_ooo(tailrtc_sctp_t *sctp, uint32_t forward, uint64_t now_ms)
+{
+    uint64_t ordered_streams = 0;
+    uint32_t pos = 0;
+    while (sctp->rx_ooo_count) {
+        uint32_t tsn = sctp->peer_cum_tsn + 1u;
+        if (!sctp_received(sctp, tsn)) {
+            if (sctp_tsn_gt(tsn, forward)) break;
+            sctp->rx_msg_in_progress = 0;
+            sctp->rx_msg_len = 0;
+        } else {
+            sctp->rx_received[(uint16_t)tsn >> 3] &= (uint8_t)~(1u << (tsn & 7u));
+            sctp->rx_ooo_count--;
+            if (pos < sctp->rx_used) {
+                sctp_rx_ooo_t r;
+                memcpy(&r, sctp->rx_ooo + pos, sizeof(r));
+                if (r.tsn == tsn) {
+                    sctp_deliver_ordered_chunk(sctp, r.stream_id, r.stream_seq, r.ppid, r.flags,
+                                               sctp->rx_ooo + pos + sizeof(r), r.len, now_ms);
+                    pos += (uint32_t)sizeof(r) + r.len;
+                    sctp->rx_buffered -= r.len;
+                    if (!(r.flags & SCTP_DATA_FLAG_U) && r.stream_id < SCTP_MAX_STREAMS)
+                        ordered_streams |= UINT64_C(1) << r.stream_id;
                 }
             }
         }
-        if (!progressed) {
-            break;
-        }
+        sctp->peer_cum_tsn = tsn;
     }
-}
-
-static void sctp_drain_rx_ooo(tailrtc_sctp_t *sctp, uint64_t now_ms)
-{
-    uint64_t ordered_streams = 0u;
-    for (;;) {
-        uint32_t next_tsn = sctp->peer_cum_tsn + 1u;
-        sctp_rx_ooo_t *slot = &sctp->rx_ooo[next_tsn & SCTP_RX_OOO_MASK];
-        if (!slot->valid || slot->tsn != next_tsn) {
-            break;
-        }
-        uint8_t was_delivered = slot->delivered;
-        uint8_t sflags = slot->flags;
-        uint16_t sid = slot->stream_id;
-        slot->valid = 0u;
-        slot->delivered = 0u;
-        sctp->peer_cum_tsn = next_tsn;
-        if (!was_delivered) {
-            sctp_deliver_ordered_chunk(sctp, sid, slot->stream_seq,
-                                       slot->ppid, sflags,
-                                       slot->data, slot->len, now_ms);
-            if (!(sflags & SCTP_DATA_FLAG_U) && sid < SCTP_MAX_STREAMS) {
-                ordered_streams |= (1ULL << sid);
-            }
-        }
+    if (sctp_tsn_gt(forward, sctp->peer_cum_tsn)) {
+        sctp->peer_cum_tsn = forward;
+        sctp->rx_msg_in_progress = 0;
+        sctp->rx_msg_len = 0;
     }
-    if (ordered_streams != 0u) {
-        for (uint16_t sid = 0u; sid < SCTP_MAX_STREAMS && ordered_streams != 0u; sid++) {
-            if (ordered_streams & (1ULL << sid)) {
-                ordered_streams &= ~(1ULL << sid);
-                sctp_release_stream_ooo(sctp, sid, now_ms);
-            }
+    if (pos) {
+        sctp->rx_used -= pos;
+        memmove(sctp->rx_ooo, sctp->rx_ooo + pos, sctp->rx_used);
+    }
+    for (uint16_t sid = 0; ordered_streams; sid++) {
+        if (ordered_streams & (UINT64_C(1) << sid)) {
+            ordered_streams &= ~(UINT64_C(1) << sid);
+            sctp_release_stream_ooo(sctp, sid, now_ms);
         }
     }
 }
@@ -472,83 +497,58 @@ void sctp_handle_data(tailrtc_sctp_t *sctp,
         sctp->has_peer_tsn = 1;
     }
 
-    if (sctp_tsn_le(tsn, sctp->peer_cum_tsn)) {
+    uint32_t diff = tsn - sctp->peer_cum_tsn;
+    if (sctp_tsn_le(tsn, sctp->peer_cum_tsn) || (diff <= UINT16_MAX && sctp_received(sctp, tsn))) {
         /* Duplicate TSN */
         if (sctp->dup_tsn_count < 8u) {
             sctp->dup_tsns[sctp->dup_tsn_count++] = tsn;
         }
-        sctp_send_sack(sctp);
+        sctp_request_sack(sctp);
         return;
     }
 
-    uint32_t diff = tsn - sctp->peer_cum_tsn;
     if (diff == 1u) {
         sctp->peer_cum_tsn = tsn;
         sctp_deliver_ordered_chunk(sctp, stream_id, stream_seq, ppid, flags,
                                    payload, payload_len, now_ms);
         /* Drain contiguous out-of-order buffered chunks */
-        sctp_drain_rx_ooo(sctp, now_ms);
+        sctp_drain_rx_ooo(sctp, tsn, now_ms);
         if (!(flags & SCTP_DATA_FLAG_U) && stream_id < SCTP_MAX_STREAMS) {
             sctp_release_stream_ooo(sctp, stream_id, now_ms);
         }
 
         sctp->rx_unacked_pkts++;
+        int is_bulk_stream = (stream_id < SCTP_MAX_STREAMS) &&
+                             ((sctp->bulk_streams & (UINT64_C(1) << stream_id)) != 0u);
+        int is_interactive = !is_bulk_stream && (flags & SCTP_DATA_FLAG_E) != 0u;
         if (sctp->rx_unacked_pkts >= 2u ||
-            (stream_id < SCTP_MAX_STREAMS &&
-             (sctp->interactive_streams & (UINT64_C(1) << stream_id)))) {
-            sctp_send_sack(sctp);
+            sctp->rx_ooo_count > 0u ||
+            ppid == SCTP_PPID_DCEP ||
+            is_interactive) {
+            sctp_request_sack(sctp);
         } else if (!sctp->sack_pending) {
             sctp->sack_pending = 1;
             sctp->sack_expire_ms = now_ms + 20ULL;
         }
-    } else if (diff < SCTP_RX_OOO_SLOTS) {
-        sctp_rx_ooo_t *slot = &sctp->rx_ooo[tsn & SCTP_RX_OOO_MASK];
-        if (slot->valid && slot->tsn == tsn) {
-            if (sctp->dup_tsn_count < 8u) {
-                sctp->dup_tsns[sctp->dup_tsn_count++] = tsn;
-            }
-        } else if ((flags & SCTP_DATA_FLAG_U) &&
-                   (flags & SCTP_DATA_FLAG_B) &&
-                   (flags & SCTP_DATA_FLAG_E)) {
-            /* Fast-path A: unordered single-fragment delivered immediately (0 ms HoL) */
-            slot->valid = 1u;
-            slot->delivered = 1u;
-            slot->tsn = tsn;
-            slot->len = 0u;
-            sctp_dispatch_message(sctp, stream_id, ppid, payload, payload_len, now_ms);
-        } else if (!(flags & SCTP_DATA_FLAG_U) &&
-                   (flags & SCTP_DATA_FLAG_B) &&
-                   (flags & SCTP_DATA_FLAG_E) &&
-                   !sctp->rx_msg_in_progress &&
-                   stream_id < SCTP_MAX_STREAMS &&
-                   stream_seq == sctp->in_ssn[stream_id]) {
-            /* Fast-path B: ordered single-fragment on independent stream delivered immediately */
-            sctp->in_ssn[stream_id]++;
-            slot->valid = 1u;
-            slot->delivered = 1u;
-            slot->tsn = tsn;
-            slot->len = 0u;
-            sctp_dispatch_message(sctp, stream_id, ppid, payload, payload_len, now_ms);
-            sctp_release_stream_ooo(sctp, stream_id, now_ms);
-        } else if (payload_len <= sizeof(slot->data)) {
-            slot->valid = 1u;
-            slot->delivered = 0u;
-            slot->tsn = tsn;
-            slot->stream_id = stream_id;
-            slot->stream_seq = stream_seq;
-            slot->ppid = ppid;
-            slot->flags = flags;
-            slot->len = (uint16_t)payload_len;
-            if (payload_len > 0) {
-                memcpy(slot->data, payload, payload_len);
+        return;
+    }
+    if (diff <= UINT16_MAX && payload_len > 0) {
+        int unordered = flags & SCTP_DATA_FLAG_U;
+        int complete = (flags & (SCTP_DATA_FLAG_B | SCTP_DATA_FLAG_E)) == (SCTP_DATA_FLAG_B | SCTP_DATA_FLAG_E);
+        int immediate = complete && (unordered || (!sctp->rx_msg_in_progress &&
+                        stream_id < SCTP_MAX_STREAMS && stream_seq == sctp->in_ssn[stream_id]));
+        sctp_rx_ooo_t record = {tsn, ppid, stream_id, stream_seq, (uint16_t)payload_len, flags, 0};
+        if (immediate || sctp_buffer_chunk(sctp, record, payload)) {
+            if (!sctp->rx_ooo_count || sctp_tsn_gt(tsn, sctp->rx_high_tsn)) sctp->rx_high_tsn = tsn;
+            sctp->rx_ooo_count++;
+            sctp->rx_received[(uint16_t)tsn >> 3] |= (uint8_t)(1u << (tsn & 7u));
+            if (immediate) {
+                sctp_deliver_ordered_chunk(sctp, stream_id, stream_seq, ppid, flags, payload, payload_len, now_ms);
+                if (!unordered) sctp_release_stream_ooo(sctp, stream_id, now_ms);
             }
         }
-        /* Immediate SACK on out-of-order arrival to trigger fast retransmit */
-        sctp_send_sack(sctp);
-    } else {
-        /* Outside receive window: send SACK with current cum_tsn */
-        sctp_send_sack(sctp);
     }
+    sctp_request_sack(sctp);
 }
 
 void sctp_handle_forward_tsn(tailrtc_sctp_t *sctp,
@@ -563,7 +563,7 @@ void sctp_handle_forward_tsn(tailrtc_sctp_t *sctp,
     if (!sctp->has_peer_tsn) {
         sctp->peer_cum_tsn = new_cum_tsn;
         sctp->has_peer_tsn = 1;
-        sctp_send_sack(sctp);
+        sctp_request_sack(sctp);
         return;
     }
 
@@ -572,42 +572,18 @@ void sctp_handle_forward_tsn(tailrtc_sctp_t *sctp,
             sctp->rx_msg_in_progress = 0;
             sctp->rx_msg_len = 0u;
         }
-        uint32_t gap = new_cum_tsn - sctp->peer_cum_tsn;
-        uint32_t limit = gap < (uint32_t)SCTP_RX_OOO_SLOTS ? gap : (uint32_t)(SCTP_RX_OOO_SLOTS - 1u);
-        for (uint32_t k = 1u; k <= limit; k++) {
-            uint32_t t = sctp->peer_cum_tsn + k;
-            sctp_rx_ooo_t *slot = &sctp->rx_ooo[t & SCTP_RX_OOO_MASK];
-            if (slot->valid && slot->tsn == t) {
-                uint8_t was_delivered = slot->delivered;
-                slot->valid = 0u;
-                slot->delivered = 0u;
-                if (!was_delivered) {
-                    sctp_deliver_ordered_chunk(sctp, slot->stream_id, slot->stream_seq,
-                                               slot->ppid, slot->flags,
-                                               slot->data, slot->len, now_ms);
-                }
-            } else {
-                sctp->rx_msg_in_progress = 0;
-                sctp->rx_msg_len = 0u;
-            }
-        }
-        if (gap >= (uint32_t)SCTP_RX_OOO_SLOTS) {
-            sctp->rx_msg_in_progress = 0;
-            sctp->rx_msg_len = 0u;
-        }
-        sctp->peer_cum_tsn = new_cum_tsn;
+        sctp_drain_rx_ooo(sctp, new_cum_tsn, now_ms);
 
         /* Advance per-stream in_ssn for any skipped ordered streams (RFC 3758 §3.6) */
         for (size_t off = 4u; off + 4u <= body_len; off += 4u) {
             uint16_t sid = sctp_rd_be16(body + off);
             uint16_t sseq = sctp_rd_be16(body + off + 2u);
             sctp_advance_in_ssn(sctp, sid, sseq);
+            sctp_release_stream_ooo(sctp, sid, now_ms);
         }
-
-        sctp_drain_rx_ooo(sctp, now_ms);
     }
 
-    sctp_send_sack(sctp);
+    sctp_request_sack(sctp);
 }
 
 void sctp_handle_sack(tailrtc_sctp_t *sctp,

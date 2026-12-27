@@ -3,7 +3,6 @@
 #include "rtc/Session.h"
 #include "Tailnet.h"
 #include "transfer/Transfer.h"
-#include "updater/Updater.h"
 #include "TailHTTP.h"
 #include "SmallContainers.h"
 #include <atomic>
@@ -49,7 +48,6 @@ struct HostState {
     AuthFailures authFailures;
     Rtc rtc;
     Transfer transfer;
-    updater::RemoteManager updaterMgr;
     SessionMap sessions;
     bool restorePending = false;
     std::optional<std::chrono::steady_clock::time_point> idleSince;
@@ -89,7 +87,6 @@ inline void recordSessionDiagLocked(HostState& state, const SessionDiag& d) {
 void reply(Res& res, const MutJsonDoc& body, int status = 200);
 void replyEmpty(Res& res, int status = 200);
 void replyError(Res& res, std::string_view msg, int status = 400);
-void writeUpdateStatus(MutJsonVal out, const updater::RemoteSnapshot& s);
 JsonDoc parseBody(const std::string& text);
 std::string peerIP(const Req& req);
 std::string directPeerIP(const Req& req);

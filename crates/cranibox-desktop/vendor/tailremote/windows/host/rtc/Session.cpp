@@ -163,10 +163,13 @@ void Session::onDataChannelMessageCb(void* ud, const uint8_t* data, size_t len) 
     auto* self = static_cast<Session*>(ud);
     if (!data || len == 0 || self->closed_.load(std::memory_order_acquire)) return;
     self->peerEventCount_.fetch_add(1, std::memory_order_relaxed);
-    if (data[0] >= 0x01 && data[0] <= 0x08) {
+    if (data[0] >= 0x01 && data[0] <= 0x09) {
         self->input_.receiveBinary(data, len);
-        if (len == 11 && data[0] == 0x03 && data[2] == 0 && self->textFocus_)
+        if (self->textFocus_ &&
+            ((len == 11 && data[0] == 0x03 && data[2] == 0) ||
+             (len == 20 && data[0] == 0x09 && (data[1] & 0x03u) == 0x03u))) {
             self->textFocus_->request(self->input_.bounds());
+        }
         return;
     }
     std::string_view msg(reinterpret_cast<const char*>(data), len);
@@ -476,6 +479,7 @@ bool Session::switchDisplay(Display display, std::optional<int> fps, std::option
         displayId_ = display_.id;
     }
     if (textFocus_) textFocus_->cancel();
+    input_.release();
     input_.setBounds(display_.bounds);
     return true;
 }

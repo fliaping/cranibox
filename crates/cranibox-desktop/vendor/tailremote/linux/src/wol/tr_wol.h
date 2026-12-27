@@ -23,6 +23,7 @@ typedef struct {
 
 typedef struct {
     char id[128];
+    char device_id[64];
     char dns[256];
     char name[128];
     char host_name[128];

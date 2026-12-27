@@ -254,6 +254,7 @@ tr_transfer_t *tr_transfer_create(void) {
     tr_transfer_t *t = (tr_transfer_t *)calloc(1, sizeof(*t));
     if (!t) return NULL;
     pthread_mutex_init(&t->mu, NULL);
+    atomic_init(&t->clip_polling, false);
     pthread_mutex_init(&t->clip_mu, NULL);
     pthread_cond_init(&t->clip_cv, NULL);
     tr_transfer_ensure_staging_dir(t->clipboard_dir, sizeof(t->clipboard_dir));

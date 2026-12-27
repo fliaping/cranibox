@@ -142,6 +142,7 @@ static void sanitize_host_label(const char *raw, char *out, size_t cap) {
 
 typedef struct {
     char display_name[128];
+    char device_id[128];
     char instance_fqdn[192];
     char host_fqdn[128];
     char host_ip[64];
@@ -150,6 +151,7 @@ typedef struct {
     uint16_t port;
     uint32_t ipv4_net;
     bool has_ipv4;
+    bool has_direct;
 } mdns_names_t;
 
 static void trim_ascii_copy(const char *src, char *dst, size_t cap) {
@@ -176,16 +178,25 @@ static void prepare_names(const tr_mdns_config_t *cfg, mdns_names_t *out) {
 
     snprintf(out->display_name, sizeof(out->display_name), "%s",
              cfg->display_name[0] ? cfg->display_name : "Linux");
+    trim_ascii_copy(cfg->device_id, out->device_id, sizeof(out->device_id));
     snprintf(out->instance_fqdn, sizeof(out->instance_fqdn), "%s.%s", inst_label, TR_MDNS_SVC_TYPE);
     snprintf(out->host_fqdn, sizeof(out->host_fqdn), "%s.local", host_label);
-    snprintf(out->scheme, sizeof(out->scheme), "%s", cfg->scheme[0] ? cfg->scheme : "http");
     trim_ascii_copy(cfg->url, out->url, sizeof(out->url));
+    char trimmed_scheme[16];
+    trim_ascii_copy(cfg->scheme, trimmed_scheme, sizeof(trimmed_scheme));
+    char trimmed_ip[64];
+    trim_ascii_copy(cfg->host_ip, trimmed_ip, sizeof(trimmed_ip));
+    out->has_direct = (out->url[0] == '\0') || (trimmed_ip[0] != '\0' && trimmed_scheme[0] != '\0');
+    if (out->has_direct) {
+        snprintf(out->scheme, sizeof(out->scheme), "%s",
+                 trimmed_scheme[0] ? trimmed_scheme : "http");
+    }
     out->port = cfg->port;
 
-    if (cfg->host_ip[0]) {
+    if (out->has_direct && trimmed_ip[0]) {
         struct in_addr a;
-        if (inet_pton(AF_INET, cfg->host_ip, &a) == 1) {
-            snprintf(out->host_ip, sizeof(out->host_ip), "%s", cfg->host_ip);
+        if (inet_pton(AF_INET, trimmed_ip, &a) == 1) {
+            snprintf(out->host_ip, sizeof(out->host_ip), "%s", trimmed_ip);
             out->ipv4_net = a.s_addr;
             out->has_ipv4 = true;
         }
@@ -250,9 +261,13 @@ static void w_rr_txt(dns_writer_t *w, const mdns_names_t *n, uint32_t ttl) {
 
     w_txt_kv(w, "name", n->display_name);
     w_txt_kv(w, "os", "Linux");
+    if (n->device_id[0]) {
+        w_txt_kv(w, "id", n->device_id);
+    }
     if (n->url[0]) {
         w_txt_kv(w, "url", n->url);
-    } else {
+    }
+    if (n->has_direct) {
         if (n->has_ipv4) {
             w_txt_kv(w, "host", n->host_ip);
         }
@@ -633,6 +648,7 @@ bool tr_mdns_matches(const tr_mdns_t *mdns, const tr_mdns_config_t *cfg) {
     if (!mdns || !cfg) return false;
     return mdns->cfg.port == cfg->port &&
            strcmp(mdns->cfg.display_name, cfg->display_name) == 0 &&
+           strcmp(mdns->cfg.device_id, cfg->device_id) == 0 &&
            strcmp(mdns->cfg.host_ip, cfg->host_ip) == 0 &&
            strcmp(mdns->cfg.scheme, cfg->scheme) == 0 &&
            strcmp(mdns->cfg.url, cfg->url) == 0;

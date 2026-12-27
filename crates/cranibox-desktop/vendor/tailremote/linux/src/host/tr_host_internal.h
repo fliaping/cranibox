@@ -3,13 +3,13 @@
 #include "tr_host.h"
 #include "tr_capture_fit.h"
 #include "tr_vdisp_state.h"
-#include "tr_update.h"
 #include "tr_audio.h"
 #include "tr_capture.h"
 #include "capture/tr_portal_session.h"
 #include "tr_encoder.h"
 #include "tailhttp/tailhttp.h"
 #include "tr_input.h"
+#include "input/tr_stylus_uinput.h"
 #include "tr_json.h"
 #include "tr_omarchy.h"
 #include "tr_tailscale.h"
@@ -100,6 +100,7 @@ typedef struct tr_session {
     char last_error[128];
     bool codec_renegotiate_sent;
     uint32_t last_pointer_seq;
+    tr_stylus_uinput_t stylus;
 } tr_session_t;
 
 struct tr_host_lock;
@@ -138,14 +139,6 @@ struct tr_host {
     void *peer_cache;
     tr_omarchy_theme_t omarchy;
     tr_sleep_inhibit_t sleep_inhibit;
-    tr_update_info_t update;
-    uint64_t update_checked_ms;
-    bool update_refresh_requested;
-    bool update_install_requested;
-    char update_error[128];
-    bool update_launching;
-    uint64_t update_launch_ms;
-    char notified_update_version[64];
 
     pthread_mutex_t mu;
     pthread_mutex_t direct_ctrl_mu;
@@ -165,7 +158,6 @@ struct tr_host {
     pthread_mutex_t reaper_mu;
     pthread_cond_t reaper_cv;
     bool reaper_stop;
-    atomic_bool update_stop;
 };
 
 /* tr_host.c */
@@ -196,7 +188,6 @@ int tr_host_start_http(tr_host_t *host);
 void tr_host_write_display_json(tr_jb_t *jb, const tr_display_t *d, bool hdr, tr_capture_backend_t backend);
 void tr_host_handle_status(tr_host_t *host, tailhttp_conn_t *conn,
                            const tailhttp_req_t *req, bool is_direct_req);
-void tr_host_handle_update_install(tr_host_t *host, tailhttp_conn_t *conn);
 void tr_host_handle_index_html(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req,
                                bool is_direct_req, bool inline_status, const char *extra_headers);
 void tr_host_handle_device(tr_host_t *host, tailhttp_conn_t *conn,

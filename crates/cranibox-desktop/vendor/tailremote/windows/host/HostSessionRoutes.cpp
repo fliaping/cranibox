@@ -136,7 +136,6 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
     srv.Get("/api/control-state", control);
     srv.Post("/api/control-state", control);
     srv.Post("/api/offer", [&, isDirect, ownerOf](const Req& r, Res& res){
-        if (!test) state.updaterMgr.checkIfStale(resolvedLanguage(), skippedUpdateVersion());
         if (!isDirect && !test && local(r)) return replyError(res, "Open TailRemote from another tailnet device", 403);
         if (isCurrentProcessSessionDisconnected()) {
             auto doc = MutJsonDoc::object();

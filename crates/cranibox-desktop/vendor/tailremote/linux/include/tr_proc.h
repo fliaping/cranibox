@@ -13,6 +13,7 @@ void tr_proc_close_fds_from(int min_fd);
 
 /* Return true if cmd is an executable non-directory in PATH (or at its path if it contains '/'). */
 bool tr_proc_find_in_path(const char *cmd);
+bool tr_proc_resolve_in_path(const char *cmd, char *full, size_t cap);
 
 /*
  * Run argv[] directly (no shell) and capture stdout (plus stderr if merge_stderr).

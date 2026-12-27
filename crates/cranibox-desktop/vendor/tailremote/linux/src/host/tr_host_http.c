@@ -551,11 +551,6 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
         return;
     }
 
-    if (strcmp(req->method, "POST") == 0 && strcmp(req->path, "/api/update/install") == 0) {
-        tr_host_handle_update_install(host, conn);
-        return;
-    }
-
     if (strcmp(req->method, "POST") == 0 && strcmp(req->path, "/api/wake") == 0) {
         tr_host_handle_wake(host, conn, req, is_direct_req, local);
         return;

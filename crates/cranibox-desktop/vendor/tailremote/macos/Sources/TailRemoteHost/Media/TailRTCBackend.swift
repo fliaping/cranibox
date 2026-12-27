@@ -217,7 +217,7 @@ final class TailRTCSession: @unchecked Sendable {
             guard let userData else { return }
             let box = Unmanaged<TailRTCCallbackBox>.fromOpaque(userData).takeUnretainedValue()
             guard let session = box.session else { return }
-            if let dataPtr, len > 0, dataPtr.pointee >= 0x01, dataPtr.pointee <= 0x08 {
+            if let dataPtr, len > 0, dataPtr.pointee >= 0x01, dataPtr.pointee <= 0x09 {
                 if let input = session.inputSession {
                     input.handle(UnsafeRawBufferPointer(start: dataPtr, count: len))
                 }

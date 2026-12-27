@@ -237,6 +237,7 @@ static void on_rtc_disconnected(void *userdata) {
     pthread_mutex_unlock(&s->media_mu);
     if (atomic_load(&s->tearing_down)) return;
     tr_input_t *in = s->input ? s->input : (s->host ? s->host->input : NULL);
+    tr_stylus_uinput_close(&s->stylus, in);
     if (in) {
         tr_input_release_all(in);
     }
@@ -249,7 +250,10 @@ static void on_rtc_disconnected(void *userdata) {
 static void on_rtc_request_keyframe(void *userdata) {
     tr_session_t *s = (tr_session_t *)userdata;
     if (!s) return;
+    pthread_mutex_lock(&s->media_mu);
     atomic_store(&s->force_idr, true);
+    if (s->cap) tr_capture_request_settle(s->cap);
+    pthread_mutex_unlock(&s->media_mu);
 }
 
 static void on_rtc_target_bitrate(void *userdata, uint32_t bitrate_bps) {
@@ -301,6 +305,7 @@ void tr_host_media_on_datachannel_message(tr_session_t *s, const uint8_t *data, 
             return;
         }
         s->last_pointer_seq = seq;
+        if (!tr_stylus_uinput_leave_proximity(&s->stylus, in, true)) return;
         double nx = (double)read_le16(data + 2) / 65535.0;
         double ny = (double)read_le16(data + 4) / 65535.0;
         tr_input_mouse_move(in, nx, ny);
@@ -311,6 +316,7 @@ void tr_host_media_on_datachannel_message(tr_session_t *s, const uint8_t *data, 
         double nx = (double)read_le16(data + 3) / 65535.0;
         double ny = (double)read_le16(data + 5) / 65535.0;
         s->last_pointer_seq = read_le32(data + 7);
+        tr_stylus_uinput_leave_proximity(&s->stylus, in, false);
         tr_input_mouse_move(in, nx, ny);
         tr_input_mouse_button(in, button, op == 0x02);
         if (op == 0x03 && button == 0) tr_host_focus_request(s);
@@ -318,6 +324,7 @@ void tr_host_media_on_datachannel_message(tr_session_t *s, const uint8_t *data, 
     }
     if (op == 0x04 && len == 15 && in) {
         uint8_t flags = data[2];
+        tr_stylus_uinput_leave_proximity(&s->stylus, in, false);
         if (flags & 0x02) {
             double nx = (double)read_le16(data + 3) / 65535.0;
             double ny = (double)read_le16(data + 5) / 65535.0;
@@ -361,6 +368,7 @@ void tr_host_media_on_datachannel_message(tr_session_t *s, const uint8_t *data, 
     if (op == 0x08 && len == 11 && in) {
         uint8_t phase_raw = data[1];
         if (phase_raw > 2) return;
+        tr_stylus_uinput_leave_proximity(&s->stylus, in, false);
         tr_magnify_phase_t phase = (phase_raw == 0) ? TR_MAGNIFY_BEGIN
                                  : (phase_raw == 1) ? TR_MAGNIFY_CHANGE
                                                     : TR_MAGNIFY_END;
@@ -372,12 +380,15 @@ void tr_host_media_on_datachannel_message(tr_session_t *s, const uint8_t *data, 
         tr_input_magnify(in, phase, has_pos, nx, ny, amount);
         return;
     }
+    if (op == 0x09 && len == 20) {
+        bool pen_up = false;
+        tr_stylus_uinput_handle(&s->stylus, data, len, in, &pen_up);
+        if (pen_up) tr_host_focus_request(s);
+        return;
+    }
 
     if (len == 16 && memcmp(data, "request-keyframe", 16) == 0) {
-        atomic_store(&s->force_idr, true);
-        pthread_mutex_lock(&s->media_mu);
-        if (s->cap) tr_capture_request_settle(s->cap);
-        pthread_mutex_unlock(&s->media_mu);
+        on_rtc_request_keyframe(s);
         return;
     }
     if (len == 11 && memcmp(data, "video-ready", 11) == 0) {
@@ -450,6 +461,7 @@ void tr_host_teardown_session_resources(tr_session_t *s) {
         tailrtc_destroy(s->rtc);
         s->rtc = NULL;
     }
+    tr_stylus_uinput_destroy(&s->stylus, s->input ? s->input : (s->host ? s->host->input : NULL));
     tr_host_focus_destroy(s);
     if (s->input) {
         tr_input_destroy(s->input);

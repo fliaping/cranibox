@@ -530,6 +530,7 @@ int tailrtc_bwe_on_twcc_feedback(tailrtc_bwe_t *bwe,
     int silence_restarted = 0;
     if (bwe->has_owd && now_us > bwe->last_owd_us &&
         (now_us - bwe->last_owd_us) >= BWE_OWD_SILENCE_US) {
+        bwe->burst_delivery_bps = 0.0;
         int sender_was_idle = (bwe->sender_idle_gap_us > bwe->last_owd_us) ||
                               (bwe->last_send_us > 0 && now_us > bwe->last_send_us &&
                                (now_us - bwe->last_send_us) >= BWE_OWD_SILENCE_US);
@@ -559,6 +560,8 @@ int tailrtc_bwe_on_twcc_feedback(tailrtc_bwe_t *bwe,
     int64_t fb_max_send_us = 0;
     int has_fb_max_send = 0;
     uint32_t acked_bytes = 0u;
+    uint32_t burst_bytes = 0;
+    int64_t burst_us = 0;
     uint32_t recv_cnt = 0u;
     uint32_t lost_cnt = 0u;
 
@@ -611,6 +614,10 @@ int tailrtc_bwe_on_twcc_feedback(tailrtc_bwe_t *bwe,
                     sent->send_time_us >= bwe->last_pkt_send_us) {
                     int64_t send_gap = sent->send_time_us - bwe->last_pkt_send_us;
                     int64_t recv_gap = pkt_recv_us - bwe->last_pkt_recv_us;
+                    if ((uint16_t)(seq - bwe->last_pkt_seq) == 1u && send_gap < 250 && recv_gap >= 0) {
+                        burst_bytes += sent->size_bytes;
+                        burst_us += recv_gap;
+                    }
                     int consec = ((uint16_t)(seq - bwe->last_pkt_seq) <= 2u);
                     if ((send_gap < 100000LL && recv_gap >= 95000LL &&
                          (recv_gap - send_gap) >= 85000LL &&
@@ -665,6 +672,9 @@ int tailrtc_bwe_on_twcc_feedback(tailrtc_bwe_t *bwe,
         }
     }
 
+    if (burst_bytes >= 16384u) {
+        bwe->burst_delivery_bps = burst_bytes * 8000000.0 / (double)(burst_us + 250);
+    }
     if (has_fb_owd) owd_update(bwe, now_us, fb_min_owd_us, fb_last_owd_us, silence_restarted);
     if (has_fb_max_send) {
         bwe->fb_max_send_us = fb_max_send_us;

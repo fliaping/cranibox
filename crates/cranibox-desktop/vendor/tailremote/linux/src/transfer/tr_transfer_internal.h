@@ -4,6 +4,7 @@
 
 #include <limits.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <time.h>
 #include <sys/types.h>
 #include "tailhttp/tailhttp.h"
@@ -27,6 +28,7 @@ struct tr_transfer {
     pthread_mutex_t clip_mu;
     pthread_cond_t clip_cv;
     pthread_t clip_thread;
+    atomic_bool clip_polling;
     bool monitor_started, monitor_stop, clip_seen;
     uint64_t clip_wake, clip_revision;
     uint8_t *clip_frame;

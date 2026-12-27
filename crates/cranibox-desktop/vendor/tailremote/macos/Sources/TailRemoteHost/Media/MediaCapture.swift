@@ -132,21 +132,35 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         }
     }
 
+    private func activateStream(_ streamID: ObjectIdentifier, color: MediaColor) {
+        queue.async {
+            self.activeStreamID = streamID
+            self.queueColor = color
+            self.queueColorTransition = false
+        }
+    }
+
+    private func clearActiveStream(matching streamID: ObjectIdentifier? = nil) {
+        queue.async {
+            if streamID == nil || self.activeStreamID == streamID {
+                self.activeStreamID = nil
+            }
+        }
+    }
+
     @HostActor
     func detachStream() -> SCStream? {
         transport.advanceVideoEncoderGeneration()
         let current = stream
         stream = nil
         config = nil
-        queue.sync {
-            self.activeStreamID = nil
-        }
+        clearActiveStream()
         return current
     }
 
     func resetFrameStateForRestart() {
         transport.advanceVideoEncoderGeneration()
-        queue.sync {
+        queue.async {
             self.disarmSettleTimerLocked()
             self.cancelDropRetryTimerLocked()
             self.inPostStopPhase = false
@@ -292,10 +306,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
                  maxSize: (width: Int, height: Int)? = nil, showCursor: Bool = false) async throws {
         let generation = transport.advanceVideoEncoderGeneration()
         self.fps = fps
-        queue.sync {
-            self.queueFps = max(1, fps)
-            self.recentMotionIntervalMs = 0
-        }
+        setCaptureRate(fps)
         self.limits = limits
         self.maxSize = maxSize
         self.showCursor = showCursor
@@ -322,23 +333,15 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
         let streamID = ObjectIdentifier(stream)
-        queue.sync {
-            self.activeStreamID = streamID
-            self.queueColor = color
-            self.queueColorTransition = false
-        }
+        activateStream(streamID, color: color)
         do {
             try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         } catch {
-            queue.sync {
-                if self.activeStreamID == streamID { self.activeStreamID = nil }
-            }
+            clearActiveStream(matching: streamID)
             throw error
         }
         if Task.isCancelled {
-            queue.sync {
-                if self.activeStreamID == streamID { self.activeStreamID = nil }
-            }
+            clearActiveStream(matching: streamID)
             try? stream.removeStreamOutput(self, type: .screen)
             throw CancellationError()
         }
@@ -427,26 +430,45 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         applyFittedSize(to: config)
         color.apply(to: config)
         if gamutChanged {
-            queue.sync { self.queueColorTransition = true }
+            setColorTransition(true)
         }
         do {
             try await stream.updateContentFilter(filter)
             try await stream.updateConfiguration(config)
             if gamutChanged {
-                queue.sync {
-                    self.queueColor = color
-                    self.queueColorTransition = false
-                    self.firstPictureBuffer = nil
-                    self.lastPixelBuffer = nil
-                    self.forceNextKeyframe = true
-                }
+                applyDisplayState(color: color, fps: self.fps)
             }
         } catch {
             previousColor.apply(to: config)
             if gamutChanged {
-                queue.sync { self.queueColorTransition = false }
+                setColorTransition(false)
             }
             throw error
+        }
+    }
+
+    private func setColorTransition(_ active: Bool) {
+        queue.async { self.queueColorTransition = active }
+    }
+
+    private func applyDisplayState(color: MediaColor, fps: Int) {
+        queue.async {
+            self.queueColor = color
+            self.queueColorTransition = false
+            self.queueFps = max(1, fps)
+            self.recentMotionIntervalMs = 0
+            self.disarmSettleTimerLocked()
+            self.cancelDropRetryTimerLocked()
+            self.firstPictureBuffer = nil
+            self.lastPixelBuffer = nil
+            self.forceNextKeyframe = true
+        }
+    }
+
+    private func setCaptureRate(_ fps: Int) {
+        queue.async {
+            self.queueFps = max(1, fps)
+            self.recentMotionIntervalMs = 0
         }
     }
 
@@ -480,23 +502,13 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         color.apply(to: config)
         applyFittedSize(to: config)
         if gamutChanged {
-            queue.sync { self.queueColorTransition = true }
+            setColorTransition(true)
         }
         var configUpdated = false
         do {
             try await stream.updateConfiguration(config)
             configUpdated = true
-            queue.sync {
-                self.queueColor = color
-                self.queueColorTransition = false
-                self.queueFps = max(1, self.fps)
-                self.recentMotionIntervalMs = 0
-                self.disarmSettleTimerLocked()
-                self.cancelDropRetryTimerLocked()
-                self.firstPictureBuffer = nil
-                self.lastPixelBuffer = nil
-                self.forceNextKeyframe = true
-            }
+            applyDisplayState(color: color, fps: self.fps)
             try await stream.updateContentFilter(filter)
         } catch {
             self.displayID = prevDisplayID
@@ -510,25 +522,19 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
                 let appliedColor = MediaColor(configuration: config)
                 previousColor.apply(to: config)
                 if gamutChanged {
-                    queue.sync { self.queueColorTransition = true }
+                    setColorTransition(true)
                 }
                 do {
                     try await stream.updateConfiguration(config)
-                    queue.sync {
-                        self.queueColor = previousColor
-                        self.queueColorTransition = false
-                        self.firstPictureBuffer = nil
-                        self.lastPixelBuffer = nil
-                        self.forceNextKeyframe = true
-                    }
+                    applyDisplayState(color: previousColor, fps: prevFps)
                 } catch {
                     appliedColor.apply(to: config)
-                    queue.sync { self.queueColorTransition = false }
+                    setColorTransition(false)
                 }
             } else {
                 previousColor.apply(to: config)
                 if gamutChanged {
-                    queue.sync { self.queueColorTransition = false }
+                    setColorTransition(false)
                 }
             }
             throw error
@@ -542,10 +548,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         if let fps {
             transport.advanceVideoEncoderGeneration()
             self.fps = fps
-            queue.sync {
-                self.queueFps = max(1, fps)
-                self.recentMotionIntervalMs = 0
-            }
+            setCaptureRate(fps)
         }
         if let showCursor {
             self.showCursor = showCursor

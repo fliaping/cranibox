@@ -1,4 +1,5 @@
 #include "HttpClient.h"
+#include "SettingsStore.h"
 #include "SmallContainers.h"
 #include "Tailnet.h"
 #include <windows.h>
@@ -89,6 +90,8 @@ static std::vector<TailnetPeer> sweepDesktops(
             bool viewing = response.root().boolean("viewing", false);
             TailnetPeer out;
             out.id = peer.id.empty() ? peer.dns : peer.id;
+            auto rawDid = response.root().str("deviceId");
+            if (settings::isValidDeviceId(rawDid)) out.deviceId = std::move(rawDid);
             const std::string rawName = response.root().str("name");
             out.hostName = rawName.empty() ? peer.hostName : rawName;
             out.name = resolvePeerDisplayName(rawName, peer.dns, peer.hostName);
@@ -185,6 +188,7 @@ static std::vector<TailnetPeer> mergeOffline(std::vector<TailnetPeer> found,
             }
             TailnetPeer offline;
             offline.id = c.id.empty() ? c.dns : c.id;
+            if (settings::isValidDeviceId(c.deviceId)) offline.deviceId = c.deviceId;
             std::string matchedDns = c.dns;
             std::string matchedHostName;
             for (const auto& p : peers) {

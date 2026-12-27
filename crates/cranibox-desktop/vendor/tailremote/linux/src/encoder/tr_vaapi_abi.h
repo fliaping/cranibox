@@ -693,6 +693,8 @@ typedef VAStatus (*PFN_vaGetConfigAttributes)(VADisplay dpy, VAProfile profile, 
 typedef VAStatus (*PFN_vaCreateConfig)(VADisplay dpy, VAProfile profile, VAEntrypoint entrypoint,
                                        VAConfigAttrib *attrib_list, int num_attribs, VAConfigID *config_id);
 typedef VAStatus (*PFN_vaDestroyConfig)(VADisplay dpy, VAConfigID config_id);
+typedef VAStatus (*PFN_vaQuerySurfaceAttributes)(VADisplay dpy, VAConfigID config,
+                                                 VASurfaceAttrib *attrib_list, unsigned int *num_attribs);
 
 typedef VAStatus (*PFN_vaCreateSurfaces)(VADisplay dpy, unsigned int format,
                                          unsigned int width, unsigned int height,

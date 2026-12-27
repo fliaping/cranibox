@@ -2,11 +2,13 @@
 #include "HttpClient.h"
 #include "I18n.h"
 #include "ProtectedFs.h"
-#include "updater/Updater.h"
+#include <bcrypt.h>
+#include <wincrypt.h>
+#include <softpub.h>
+#include <wintrust.h>
 #include "WinFs.h"
 #include <windows.h>
 #include <shellapi.h>
-#include "Json.h"
 #include <algorithm>
 #include <cctype>
 #include <utility>
@@ -41,13 +43,87 @@ std::string toLowerAscii(std::string s) {
     return s;
 }
 
-std::string driverPlatformKey() {
-    return "windows-x64-vdd";
+std::string computeFileSha256(const std::wstring& filePath) {
+    HANDLE f = CreateFileW(filePath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return {};
+
+    BCRYPT_ALG_HANDLE hAlg = nullptr;
+    BCRYPT_HASH_HANDLE hHash = nullptr;
+    if (BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0) {
+        CloseHandle(f);
+        return {};
+    }
+
+    DWORD hashObjSize = 0, cbData = 0, hashLen = 0;
+    bool ok = (BCryptGetProperty(hAlg, BCRYPT_OBJECT_LENGTH, reinterpret_cast<PUCHAR>(&hashObjSize), sizeof(hashObjSize), &cbData, 0) == 0) &&
+              (BCryptGetProperty(hAlg, BCRYPT_HASH_LENGTH, reinterpret_cast<PUCHAR>(&hashLen), sizeof(hashLen), &cbData, 0) == 0);
+    std::vector<uint8_t> hashObj(hashObjSize);
+    std::vector<uint8_t> digest(hashLen);
+
+    if (ok && BCryptCreateHash(hAlg, &hHash, hashObj.data(), hashObjSize, nullptr, 0, 0) == 0) {
+        char buf[65536];
+        for (;;) {
+            DWORD got = 0;
+            if (!ReadFile(f, buf, sizeof(buf), &got, nullptr)) {
+                ok = false;
+                break;
+            }
+            if (got == 0) break;
+            if (BCryptHashData(hHash, reinterpret_cast<PUCHAR>(buf), got, 0) != 0) {
+                ok = false;
+                break;
+            }
+        }
+        if (ok) ok = (BCryptFinishHash(hHash, digest.data(), hashLen, 0) == 0);
+    } else {
+        ok = false;
+    }
+    CloseHandle(f);
+
+    if (hHash) BCryptDestroyHash(hHash);
+    if (hAlg) BCryptCloseAlgorithmProvider(hAlg, 0);
+    if (!ok || digest.size() != 32) return {};
+
+    static constexpr char hex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(64);
+    for (uint8_t b : digest) {
+        out.push_back(hex[b >> 4]);
+        out.push_back(hex[b & 0x0f]);
+    }
+    return out;
 }
 
-bool httpGetString(const std::wstring& url, std::string& out, int timeoutMs) {
-    std::string err;
-    return tv::http::getString(url, out, err, L"TailRemote-VDD/1.0", nullptr, 2 * 1024 * 1024, timeoutMs, timeoutMs);
+long verifyAuthenticodeSignature(const std::wstring& filePath) {
+    auto verifyWithFlags = [&](DWORD provFlags) -> LONG {
+        WINTRUST_FILE_INFO fileInfo{};
+        fileInfo.cbStruct = sizeof(fileInfo);
+        fileInfo.pcwszFilePath = filePath.c_str();
+
+        WINTRUST_DATA wt{};
+        wt.cbStruct = sizeof(wt);
+        wt.dwUIChoice = WTD_UI_NONE;
+        wt.fdwRevocationChecks = WTD_REVOKE_NONE;
+        wt.dwUnionChoice = WTD_CHOICE_FILE;
+        wt.pFile = &fileInfo;
+        wt.dwStateAction = WTD_STATEACTION_VERIFY;
+        wt.dwProvFlags = provFlags;
+
+        GUID action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+        LONG status = WinVerifyTrust(static_cast<HWND>(INVALID_HANDLE_VALUE), &action, &wt);
+
+        wt.dwStateAction = WTD_STATEACTION_CLOSE;
+        WinVerifyTrust(static_cast<HWND>(INVALID_HANDLE_VALUE), &action, &wt);
+        return status;
+    };
+
+    // Verify signature without WTD_SAFER_FLAG; try cache-only first, then allow AIA/root retrieval.
+    LONG status = verifyWithFlags(WTD_CACHE_ONLY_URL_RETRIEVAL);
+    if (status == CERT_E_UNTRUSTEDROOT || status == CERT_E_CHAINING) {
+        status = verifyWithFlags(0);
+    }
+    return status;
 }
 
 bool httpDownloadFile(const std::wstring& url, const std::wstring& dest, std::string& error) {
@@ -73,83 +149,9 @@ DriverSpec pinnedDriverSpec() {
         "26.12.3",
         {
             "https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/download/26.12.3/VirtualDisplayDriver-x64.Driver.Only.zip",
-            "https://dl.tailremote.com/drivers/vdd/26.12.3/VirtualDisplayDriver-x64.Driver.Only.zip"
         },
         "9238068c6288e05445381e7bfb111d71e1a554d44f5f9293d5156d181c83c066"
     };
-}
-
-bool isApprovedVddMirrorUrl(std::string_view url) {
-    if (url.size() <= 8) return false;
-    for (unsigned char c : url) {
-        if (c <= 0x20 || c >= 0x7f) return false;
-    }
-    const std::string scheme = toLowerAscii(std::string(url.substr(0, 8)));
-    if (scheme != "https://") return false;
-
-    const std::string_view rest = url.substr(8);
-    const size_t slash = rest.find('/');
-    if (slash == std::string_view::npos || slash == 0 || slash + 1 >= rest.size()) return false;
-    const std::string_view authority = rest.substr(0, slash);
-    if (authority.find('@') != std::string_view::npos ||
-        authority.find('\\') != std::string_view::npos ||
-        authority.find('?') != std::string_view::npos ||
-        authority.find('#') != std::string_view::npos) {
-        return false;
-    }
-
-    std::string_view hostView = authority;
-    const size_t colon = authority.find(':');
-    if (colon != std::string_view::npos) {
-        if (authority.substr(colon) != ":443") return false;
-        hostView = authority.substr(0, colon);
-    }
-    if (hostView.empty()) return false;
-
-    const std::string host = toLowerAscii(std::string(hostView));
-    static constexpr std::string_view kAllowedHosts[] = {
-        "github.com",
-        "objects.githubusercontent.com",
-        "release-assets.githubusercontent.com",
-        "dl.tailremote.com",
-    };
-    for (const auto allowed : kAllowedHosts) {
-        if (host == allowed) return true;
-    }
-    return false;
-}
-
-DriverSpec mergeRemoteDriverManifest(const DriverSpec& pinned, std::string_view manifestJson) {
-    DriverSpec spec = pinned;
-    if (manifestJson.empty()) return spec;
-    auto doc = JsonDoc::parse(std::string(manifestJson));
-    const auto key = driverPlatformKey();
-    if (auto d = doc["drivers"][key]; d.isObject()) {
-        const std::string remoteSha = toLowerAscii(d.str("sha256"));
-        if (!remoteSha.empty() && remoteSha != toLowerAscii(pinned.sha256)) {
-            return spec;
-        }
-        std::vector<std::string> urls;
-        d["urls"].forEachArray([&](JsonVal u) {
-            if (u.isString()) {
-                auto s = u.str();
-                if (isApprovedVddMirrorUrl(s)) urls.push_back(std::move(s));
-            }
-        });
-        if (!urls.empty()) {
-            spec.urls = std::move(urls);
-        }
-    }
-    return spec;
-}
-
-DriverSpec resolveDriverSpec() {
-    auto spec = pinnedDriverSpec();
-    std::string body;
-    if (httpGetString(updater::kManifestUrl, body, 3000)) {
-        spec = mergeRemoteDriverManifest(spec, body);
-    }
-    return spec;
 }
 
 namespace detail {
@@ -165,7 +167,7 @@ bool extractAndVerifyDriverZip(const std::wstring& zipPath,
     }
 
     const std::string expectedSha = toLowerAscii(pinnedDriverSpec().sha256);
-    const std::string actualSha = updater::computeFileSha256(zipPath);
+    const std::string actualSha = computeFileSha256(zipPath);
     if (actualSha.empty() || toLowerAscii(actualSha) != expectedSha) {
         errorOut = "Driver SHA-256 verification failed.";
         return false;
@@ -210,7 +212,7 @@ bool extractAndVerifyDriverZip(const std::wstring& zipPath,
         {catPath, "MttVDD.cat"},
     };
     for (const auto& [path, label] : signedFiles) {
-        const long trust = updater::verifyAuthenticodeSignature(path);
+        const long trust = verifyAuthenticodeSignature(path);
         if (trust != ERROR_SUCCESS) {
             fs::removeAll(extractDir);
             const uint32_t code = static_cast<uint32_t>(trust);
@@ -239,7 +241,7 @@ PreparedDriver prepareVerifiedDriverPackage(const std::wstring& stagePrefix,
                                             const std::function<void(const std::string&)>& onStage) {
     PreparedDriver out;
     if (onStage) onStage("downloading");
-    auto spec = resolveDriverSpec();
+    const auto spec = pinnedDriverSpec();
 
     out.workDir = fs::createProtectedStagingDir(L"TailRemoteVDD-" + stagePrefix, isProcessElevated());
     if (out.workDir.empty()) {

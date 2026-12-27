@@ -110,6 +110,7 @@ public:
     explicit MutJsonVal(detail::JsonNode* val) : val_(val) {}
 
     explicit operator bool() const { return val_ != nullptr; }
+    JsonVal view() const { return JsonVal(val_); }
 
     MutJsonVal& set(const char* key, std::unique_ptr<detail::JsonNode> v);
     MutJsonVal& set(const char* key, bool v);

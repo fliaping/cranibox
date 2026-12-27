@@ -45,8 +45,8 @@ const DEFAULTS = {
   audio: true,
   touch: 'mouse',
   view: 'fit',
+  followWindow: true,
   hud: false,
-  hdr: false,
 };
 
 startViewer();
@@ -79,7 +79,13 @@ async function startViewer() {
     stage.classList.toggle('cursor-baked', !touchViewer && Boolean(display?.cursorBaked));
   };
   const setDisplay = (next) => {
+    const renumbered = display?.isVirtual && next?.isVirtual && display.id !== next.id;
     display = next;
+    if (renumbered) {
+      save();
+      writeStorage('localStorage', 'tailremote.lastDisplay', display.id);
+      history.replaceState(null, '', resolveUrl('/display/' + encodeURIComponent(display.id)) + location.search);
+    }
     syncCursorBaked();
     displaySwitcher?.refresh();
   };
@@ -134,7 +140,14 @@ async function startViewer() {
     }
   });
 
-  const prefKey = () => 'tailremote.display.' + display.id;
+  const prefKey = (id = display.id) => 'tailremote.display.' + id;
+  function savedDisplayPrefs(id) {
+    try {
+      const value = JSON.parse(readStorage('localStorage', prefKey(id)) || '{}');
+      if (value && typeof value === 'object') return value;
+    } catch {}
+    return {};
+  }
   function save() {
     if (!display || !prefs) return;
     writeStorage('localStorage', prefKey(), JSON.stringify(Object.fromEntries(Object.entries(prefs).filter(([key]) => key !== 'codec'))));
@@ -235,15 +248,17 @@ async function startViewer() {
     current() {
       const active = getCurrent();
       if (!(display?.isVirtual || display?.resizeOnOffer) || !active?.id || active.pc?.connectionState !== 'connected' ||
-          document.hidden || overlay?.hostUpdating || window.innerWidth < 240 || window.innerHeight < 240 ||
-          document.activeElement === $('softKeyboard') || prefs?.view === 'actual') return null;
+          document.hidden || window.innerWidth < 240 || window.innerHeight < 240 ||
+          document.activeElement === $('softKeyboard') || !prefs?.followWindow || prefs.view === 'actual') return null;
       return { id: display.id, sessionID: active.id, generation: selectionGeneration };
     },
     changed(updated) {
       host.displays = host.displays.map(d => d.id === display.id ? updated : d);
       setDisplay(updated);
       refreshBadges();
-      if (updated.reconnectRequired || !sameOfferMaxSize(getCurrent()?.offerMaxSize,
+      panels?.syncDisplay?.(updated);
+      if (!touchViewer) zoom.setViewMode(prefs.view);
+      if (session.hdrChanged() || updated.reconnectRequired || !sameOfferMaxSize(getCurrent()?.offerMaxSize,
           resolveOfferMaxSize(touchViewer, updated, Boolean(prefs?.dataSaver)))) session.connect();
       else getCurrent()?.sendRaw?.('request-keyframe');
     },
@@ -275,6 +290,14 @@ async function startViewer() {
     refreshBadges();
   };
   window.addEventListener('resize', onViewportChange);
+  // Moving a window between displays can change scale without changing CSS size.
+  function watchScale() {
+    matchMedia('(resolution: ' + window.devicePixelRatio + 'dppx)').addEventListener('change', () => {
+      watchScale();
+      onViewportChange();
+    }, { once: true });
+  }
+  watchScale();
   document.addEventListener('visibilitychange', scheduleVirtualResize);
   screen?.orientation?.addEventListener?.('change', onViewportChange);
   syncFullscreenButton();
@@ -328,6 +351,14 @@ async function startViewer() {
   }
   refreshPin();
 
+  function showNoDisplay(status) {
+    const message = status.desktopSessionUnavailable
+      ? t(status.runningAsRoot ? 'conn.desktopRoot' : 'conn.desktopUnavailable')
+      : t('conn.noDisplay');
+    overlay.showConnection(message, true);
+    $('addVirtualButton').hidden = status.virtualDisplays === false;
+  }
+
   function waitForWindowsDesktop(status, generation) {
     if (status.platform !== 'windows') return false;
     const disconnected = status.sessionDisconnected ||
@@ -353,11 +384,6 @@ async function startViewer() {
       const status = await api('/api/status');
       if (!isSelectionCurrent(generation)) return;
       host = status;
-      if (overlay.completedUpdateVersion && status.update?.current !== overlay.completedUpdateVersion) {
-        overlay.clearCompletedUpdateVersion();
-      }
-      overlay.receiveHostUpdate(host.update);
-      if (overlay.hostUpdating) return;
       if (waitForWindowsDesktop(host, generation)) return;
       if (host.sessionLocked) { overlay.showLocked(); return; }
       if (host.sameDevice) {
@@ -380,6 +406,7 @@ async function startViewer() {
       if (!host.screenRecording && host.platform === 'macos')
         throw new Error(t('conn.needScreenPerm'));
       if (!next) {
+        if (host.desktopSessionUnavailable) return showNoDisplay(host);
         const blocker = virtualDisplayBlocker(host);
         if (!blocker && autoCreate) {
           await addVirtual(generation, true);
@@ -407,7 +434,9 @@ async function startViewer() {
 
   async function selectDisplay(next, push, generation = beginSelection(), matchViewer = true) {
     if (!isSelectionCurrent(generation)) return;
+    const saved = savedDisplayPrefs(next.id);
     if (next.isVirtual && matchViewer && !phoneViewer && !host.connections &&
+        saved.followWindow !== false && saved.view !== 'actual' && !document.hidden &&
         (host.virtualDisplayModes ?? host.displayModes) !== false) {
       const isWin = host.platform === 'windows';
       const target = virtualTarget(host);
@@ -416,7 +445,10 @@ async function startViewer() {
       const curHiDPI = !isWin && (next.pixelWidth || next.width) > next.width;
       if (curW !== target.width || curH !== target.height || curHiDPI !== target.hiDPI) {
         try {
-          next = await api('/api/displays/' + encodeURIComponent(next.id) + '/mode', 'POST', target);
+          const updated = await api('/api/displays/' + encodeURIComponent(next.id) + '/mode', 'POST', target);
+          if (!isSelectionCurrent(generation)) return;
+          host.displays = host.displays.map(d => d.id === next.id ? updated : d);
+          next = updated;
         } catch {
           // Keep current virtual mode if the host cannot apply this geometry.
         }
@@ -425,14 +457,8 @@ async function startViewer() {
     if (!isSelectionCurrent(generation)) return;
     const prevSession = getCurrent();
     const prevCodec = prefs?.codec;
-    const prevHdrActive = Boolean(prefs?.hdr && display?.hdr);
     display = next;
     syncCursorBaked();
-    let saved = {};
-    try {
-      const parsed = JSON.parse(readStorage('localStorage', prefKey()) || '{}');
-      if (parsed && typeof parsed === 'object') saved = parsed;
-    } catch {}
     prefs = Object.fromEntries(Object.entries(DEFAULTS).map(([key, value]) => [key, saved[key] ?? value]));
     if (saved.dataSaver === undefined) {
       const oldBitrate = String(saved.maxBitrate ?? '');
@@ -441,7 +467,6 @@ async function startViewer() {
       prefs.dataSaver = Boolean(prefs.dataSaver);
     }
     prefs.codec = debugCodec;
-    prefs.hdr = Boolean(prefs.hdr);
     prefs.fps = streamMode(prefs).fps;
     const hostCodecs = Array.isArray(host.codecs) ? host.codecs : [];
     if (prefs.codec !== 'auto' && !hostCodecs.includes(prefs.codec)) prefs.codec = 'auto';
@@ -468,9 +493,8 @@ async function startViewer() {
       prevSession?.id &&
       getCurrent() === prevSession &&
       prevSession.pc?.connectionState === 'connected' &&
-      !overlay.hostUpdating &&
       prevCodec === prefs.codec &&
-      prevHdrActive === Boolean(prefs.hdr && display.hdr) &&
+      !session.hdrChanged() &&
       !(prefs.audio && !prevSession.audio) &&
       sameOfferMaxSize(prevSession.offerMaxSize, resolveOfferMaxSize(touchViewer, display, Boolean(prefs.dataSaver)))
     ) {
@@ -494,8 +518,9 @@ async function startViewer() {
           if (prevSession.switching) prevSession.switching = null;
         }
         if (!isSelectionCurrent(generation) || getCurrent() !== prevSession) return;
+        overlay.refreshHud();
         session.claimTab(display.id);
-        if (display.resizeOnOffer) scheduleVirtualResize();
+        if (display.isVirtual || display.resizeOnOffer) scheduleVirtualResize();
         prevSession.applyAudio?.();
         prevSession.sendRaw?.('request-keyframe');
         return;
@@ -528,9 +553,16 @@ async function startViewer() {
             history.replaceState(null, '', resolveUrl('/display/' + encodeURIComponent(fallback.id)));
             await selectDisplay(fallback, false, beginSelection(), false);
           } else {
-            // Recover from unplugging the last physical monitor. Respect
-            // explicit removal of the last virtual monitor.
-            await load({ autoCreate: !display?.isVirtual });
+            const autoCreate = !display?.isVirtual;
+            panels?.closePanel();
+            session.stopSession();
+            display = null;
+            syncCursorBaked();
+            displaySwitcher?.refresh();
+            prefs = null;
+            session.setSuppressAutoReconnect(true);
+            if (autoCreate) await load();
+            else showNoDisplay(status);
           }
         }
       } catch (err) {
@@ -552,7 +584,7 @@ async function startViewer() {
     onFirstFrame: () => {
       // A second drag may have finished while the new peer connection was opening.
       const sent = getCurrent()?.desktopTarget;
-      if (display?.resizeOnOffer && sent) {
+      if ((display?.isVirtual || display?.resizeOnOffer) && sent) {
         const target = virtualTarget(host);
         if (target.width !== sent.width || target.height !== sent.height) scheduleVirtualResize();
       }
@@ -588,7 +620,7 @@ async function startViewer() {
   $('keepDirection').onclick = () => overlay.showConnection(t('conn.kept'), true);
   $('reconnect').onclick = load;
   $('dataSaverButton').onclick = () => {
-    if (overlay.hostUpdating || !display || !prefs) return;
+    if (!display || !prefs) return;
     session.resetStartupRecovery();
     prefs.dataSaver = true;
     prefs.fps = streamMode(prefs).fps;
@@ -597,7 +629,7 @@ async function startViewer() {
     session.connect();
   };
   $('fallbackH264Button').onclick = () => {
-    if (overlay.hostUpdating || !display || !prefs) return;
+    if (!display || !prefs) return;
     session.resetStartupRecovery();
     session.resetHevcAutoFallback();
     prefs.codec = 'H264';
@@ -703,6 +735,9 @@ async function startViewer() {
     getSelectionGeneration,
     isSelectionCurrent,
     connect: session.connect,
+    scheduleVirtualResize,
+    hdrChanged: session.hdrChanged,
+    onHdrChange: session.onHdrChange,
     load,
     refreshBadges,
     refreshHud: overlay.refreshHud,
@@ -710,7 +745,6 @@ async function startViewer() {
     getLatestRtcStats: overlay.getLatestRtcStats,
     scheduleHide,
     clearHideTimer: () => clearTimeout(hideTimer),
-    onHostUpdate: overlay.receiveHostUpdate,
     showToast: (msg, ms) => transfer.showToast(msg, ms),
     restoreStageFocus,
   });

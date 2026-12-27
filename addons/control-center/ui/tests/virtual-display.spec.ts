@@ -136,3 +136,42 @@ test('KWin primary renegotiates once without creating or deleting a Portal displ
   }, {base, primary});
   expect(events).toEqual(['connect']);
 });
+
+for (const platform of ['macos', 'windows']) {
+  test(platform + ' remembers fixed mode, switches from 1:1 to follow and ignores upstream updates', async ({ page }) => {
+    const { errors } = await viewer(page, { platform, displays: [virtual], connections: 1,
+      update: { installing: true, available: true }, displayModes: false, virtualDisplayModes: true });
+    await expect(page).toHaveURL(base + 'display/virtual');
+    await expect(page.locator('#updateButton')).toHaveCount(0);
+    await page.locator('#displayButton').evaluate(b => b.click());
+    const follow = page.locator('.segmented button').filter({ hasText: 'Follow window' });
+    const fixed = page.locator('.segmented button').filter({ hasText: 'Fixed' });
+    const actual = page.locator('.segmented button').filter({ hasText: '1:1' });
+    const prefs = () => page.evaluate(() => JSON.parse(localStorage.getItem('tailremote.display.virtual')!));
+    await expect(follow).toHaveAttribute('aria-pressed', 'true');
+    await actual.evaluate(b => b.click());
+    await expect(fixed).toHaveAttribute('aria-pressed', 'true');
+    expect(await prefs()).toMatchObject({ followWindow: false, view: 'actual' });
+    await follow.evaluate(b => b.click());
+    await expect(actual).toHaveAttribute('aria-pressed', 'false');
+    expect(await prefs()).toMatchObject({ followWindow: true, view: 'fit' });
+    await fixed.evaluate(b => b.click());
+    expect(await prefs()).toMatchObject({ followWindow: false, view: 'fit' });
+    await page.goto(base);
+    await expect(page).toHaveURL(base + 'display/virtual');
+    await page.locator('#displayButton').evaluate(b => b.click());
+    await expect(fixed).toHaveAttribute('aria-pressed', 'true');
+    expect(errors).toEqual([]);
+  });
+}
+
+test('embedded viewer ignores the standalone host update frame', async ({ page }) => {
+  await viewer(page, { displays: [virtual], connections: 1 });
+  const result = await page.evaluate(async base => {
+    const { decodeHostMessage } = await import(base + 'input-sender.js');
+    // Legacy 0x16 frame with a version, no error and empty release notes.
+    const bytes = [0x16, 2, 0, 5, 0, ...new TextEncoder().encode('2.5.1'), 0, 0, 0, 0];
+    return [decodeHostMessage(new Uint8Array(bytes)), decodeHostMessage(new Uint8Array([0x15]))];
+  }, base);
+  expect(result).toEqual([null, { type: 'clipboard-rich' }]);
+});

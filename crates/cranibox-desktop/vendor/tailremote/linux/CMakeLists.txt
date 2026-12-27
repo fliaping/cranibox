@@ -83,6 +83,7 @@ add_library(tailremote_host STATIC
   src/tr_drop_target_hypr.c
   src/tr_input_keyboard.c
   src/tr_input_wayland.c
+  src/input/tr_stylus_uinput.c
   src/input/tr_input_outputs.c
   src/input/tr_input_portal.c
   src/input/tr_input_xkb.c
@@ -97,6 +98,7 @@ add_library(tailremote_host STATIC
   src/capture/tr_capture_wayland.c
   src/capture/tr_capture_wayland_dmabuf.c
   src/capture/tr_portal_session.c
+  src/capture/portal/tr_portal_gnome.c
   src/capture/portal/tr_portal_stream_parse.c
   src/capture/portal/tr_portal_streams.c
   src/capture/tr_portal_virtual.c
@@ -135,7 +137,6 @@ add_library(tailremote_host STATIC
   src/host/tr_host_offer.c
   src/host/tr_host_sessions.c
   src/host/tr_host_transfer.c
-  src/host/tr_update.c
   src/transfer/tr_transfer.c
   src/transfer/tr_transfer_clipboard.c
   src/transfer/tr_transfer_export.c
@@ -154,7 +155,7 @@ target_include_directories(tailremote_host PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}"
 )
 target_compile_definitions(tailremote_host PRIVATE
-  TAILREMOTE_VERSION="2.5.0"
+  TAILREMOTE_VERSION="2.5.1"
   TAILREMOTE_HAS_VAAPI=1
   _GNU_SOURCE
 )

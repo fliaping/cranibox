@@ -28,6 +28,9 @@ extension HostController {
                 "deviceType": Self.localDeviceType,
                 "viewing": media.hasViewer(address: req.clientIP),
             ]
+            if let deviceId = Self.localDeviceID {
+                devicePayload["deviceId"] = deviceId
+            }
             if !req.direct {
                 devicePayload["lan"] = WakeOnLAN.activeLANInterfaces().map(\.dictionary)
             }
@@ -37,11 +40,6 @@ extension HostController {
         case ("POST", "/api/control-state"):
             media.endViewers(address: req.clientIP)
             return ["viewing": false]
-        case ("POST", "/api/update/install"):
-            guard AppUpdater.shared.installAvailableForRemote() else {
-                throw PlatformError("No update available.", status: 409)
-            }
-            return ["update": AppUpdater.shared.remoteStatusPayload()]
         case ("DELETE", let p) where p.hasPrefix("/api/sessions/"):
             let sessionID = String(p.dropFirst("/api/sessions/".count))
             try authorizeSessionAccess(req, sessionID: sessionID)
@@ -65,15 +63,19 @@ extension HostController {
             "networkError": networkError as Any, "displayError": displayError as Any,
             "screenRecording": system.screenRecording,
             "accessibility": AXIsProcessTrusted(),
+            "stylus": true,
             "launchAtLogin": system.launchAtLogin,
             "connections": media.sessionCount, "sessions": sessions,
             "displays": displays.list(),
             "virtualDisplays": true,
             "codecs": media.supportedCodecs, "localSettings": req.local,
-            "update": AppUpdater.shared.remoteStatusPayload(),
+            "version": "2.5.1",
             "direct": directStatusPayload(includeToken: req.local),
             "lan": localLANs.map(\.dictionary)
         ]
+        if let deviceId = Self.localDeviceID {
+            status["deviceId"] = deviceId
+        }
         if !req.direct {
             let wakeable = wakeablePeersPayload(localLANs: localLANs)
             if !wakeable.isEmpty { status["wakeablePeers"] = wakeable }

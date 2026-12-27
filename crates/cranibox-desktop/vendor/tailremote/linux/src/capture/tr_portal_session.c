@@ -134,8 +134,8 @@ static int on_portal_response(sd_bus_message *m, void *userdata, sd_bus_error *r
     (void)ret_err;
     portal_resp_t *resp = (portal_resp_t *)userdata;
     uint32_t code = 2;
-    if (sd_bus_message_read(m, "u", &code) < 0) {
-        resp->response = 2;
+    if (sd_bus_message_read(m, "u", &code) <= 0) {
+        resp->response = UINT32_MAX;
         resp->done = true;
         return 0;
     }
@@ -252,7 +252,8 @@ static bool portal_call_and_wait(sd_bus *bus, sd_bus_message *call,
     return ok;
 }
 
-static bool portal_step_create_session(sd_bus *bus, char *handle_out, size_t handle_cap, tr_portal_startup_t *startup) {
+static bool portal_step_create_session(sd_bus *bus, char *handle_out, size_t handle_cap,
+                                       bool *rejected, tr_portal_startup_t *startup) {
     char req_tok[64];
     char sess_tok[64];
     char req_path[256];
@@ -274,6 +275,7 @@ static bool portal_step_create_session(sd_bus *bus, char *handle_out, size_t han
     portal_resp_t resp;
     bool ok = portal_call_and_wait(bus, m, req_path, &resp, TR_PORTAL_STEP_TIMEOUT_MS, startup);
     sd_bus_message_unref(m);
+    *rejected = resp.done && resp.response == 2;
     if (!ok || resp.session_handle[0] == '\0') {
         return false;
     }
@@ -404,12 +406,14 @@ static int portal_step_open_pw_remote(sd_bus *bus, const char *session_handle) {
     return dup_fd;
 }
 
-static bool portal_name_has_owner(sd_bus *bus, const char *name) {
-    sd_bus_message *reply = NULL;
+bool tr_portal_name_has_owner(sd_bus *bus, const char *name, uint64_t timeout_us) {
+    sd_bus_message *call = NULL, *reply = NULL;
     int owned = 0;
-    int r = sd_bus_call_method(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
-                               "org.freedesktop.DBus", "NameHasOwner", NULL, &reply,
-                               "s", name);
+    int r = sd_bus_message_new_method_call(bus, &call, "org.freedesktop.DBus",
+        "/org/freedesktop/DBus", "org.freedesktop.DBus", "NameHasOwner");
+    if (r >= 0) r = sd_bus_message_append(call, "s", name);
+    if (r >= 0) r = sd_bus_call(bus, call, timeout_us, NULL, &reply);
+    sd_bus_message_unref(call);
     if (r >= 0) r = sd_bus_message_read(reply, "b", &owned);
     sd_bus_message_unref(reply);
     return r > 0 && owned;
@@ -469,23 +473,27 @@ static tr_portal_session_t *portal_session_open_impl(bool show_cursor, bool virt
 
     bool ok = false;
     for (int attempt = 0; attempt < 2; ++attempt) {
-        const char *tok = (attempt == 0 && has_token) ? saved_token : NULL;
+        bool rejected = false;
         session_handle[0] = '\0';
-
-        if (!portal_step_create_session(bus, session_handle, sizeof(session_handle), startup)) {
-            break;
+        if (portal_step_create_session(bus, session_handle, sizeof(session_handle), &rejected, startup)) {
+            if (portal_step_select_devices(bus, session_handle, has_token ? saved_token : NULL, startup) &&
+                portal_step_select_sources(bus, session_handle, source_types, show_cursor, startup) &&
+                portal_step_start(bus, session_handle, &start_resp, startup)) {
+                ok = true;
+                break;
+            }
+            rejected = start_resp.done && start_resp.response == 2;
+            (void)sd_bus_call_method(bus, TR_PORTAL_DEST, session_handle,
+                                     TR_PORTAL_IFACE_SESS, "Close", NULL, NULL, "");
         }
-        if (portal_step_select_devices(bus, session_handle, tok, startup) &&
-            portal_step_select_sources(bus, session_handle, source_types, show_cursor, startup) &&
-            portal_step_start(bus, session_handle, &start_resp, startup)) {
-            ok = true;
-            break;
+        const atomic_bool *cancel = startup ? startup->cancel : NULL;
+        if (attempt || (cancel && atomic_load(cancel))) break;
+        if (rejected && tr_portal_wake_gnome(bus, cancel)) {
+            usleep(200000);
+            if (startup) startup->error[0] = '\0';
+            continue;
         }
-        (void)sd_bus_call_method(bus, TR_PORTAL_DEST, session_handle,
-                                 TR_PORTAL_IFACE_SESS, "Close", NULL, NULL, "");
-        if (!tok || (startup && startup->cancel && atomic_load(startup->cancel))) {
-            break;
-        }
+        if (!session_handle[0] || !has_token || (cancel && atomic_load(cancel))) break;
         if (virtual_display) {
             tr_portal_virtual_token_clear();
         } else {
@@ -537,8 +545,8 @@ static tr_portal_session_t *portal_session_open_impl(bool show_cursor, bool virt
     pthread_mutex_init(&ps->monitor_join_mu, NULL);
     atomic_init(&ps->open, true);
     ps->is_virtual = virtual_display;
-    ps->uses_mutter = portal_name_has_owner(bus, "org.gnome.Mutter.RemoteDesktop");
-    ps->uses_kde = portal_name_has_owner(bus, "org.freedesktop.impl.portal.desktop.kde");
+    ps->uses_mutter = tr_portal_name_has_owner(bus, TR_MUTTER_REMOTE_DESKTOP, 0);
+    ps->uses_kde = tr_portal_name_has_owner(bus, "org.freedesktop.impl.portal.desktop.kde", 0);
     atomic_init(&ps->monitor_stop, false);
     ps->monitor_wake_fd = -1;
     snprintf(ps->session_handle, sizeof(ps->session_handle), "%s", session_handle);

@@ -185,12 +185,14 @@ void tr_transfer_clipboard_suppress(tr_transfer_t *t) {
     uint8_t *data = NULL;
     size_t len = 0;
     char mime[128];
-    (void)snapshot(t, &data, &len, mime);
+    if (atomic_load(&t->clip_polling)) (void)snapshot(t, &data, &len, mime);
     pthread_mutex_unlock(&t->clip_mu);
 }
 
 static void *monitor(void *arg) {
     tr_transfer_t *t = arg;
+    uint64_t probed = 0;
+    bool can_poll = false;
     pthread_mutex_lock(&t->mu);
     while (!t->monitor_stop) {
         uint64_t wake = t->clip_wake;
@@ -198,22 +200,32 @@ static void *monitor(void *arg) {
         void *ctx = t->clip_ctx;
         pthread_mutex_unlock(&t->mu);
         bool active = cb(ctx, NULL, 0, 0);
-        if (active) {
-            size_t len = 0;
-            uint64_t revision = 0;
-            uint8_t *frame = poll_clipboard(t, &len, &revision);
-            if (frame) { (void)cb(ctx, frame, len, revision); free(frame); }
+        if (active && wake != probed) {
+            can_poll = tr_clipboard_can_poll();
+            probed = wake;
         }
         pthread_mutex_lock(&t->mu);
-        if (t->monitor_stop) break;
-        if (!active && wake == t->clip_wake) pthread_cond_wait(&t->clip_cv, &t->mu);
-        else {
-            struct timespec deadline;
-            clock_gettime(CLOCK_REALTIME, &deadline);
-            deadline.tv_nsec += 500000000;
-            if (deadline.tv_nsec >= 1000000000) { deadline.tv_sec++; deadline.tv_nsec -= 1000000000; }
-            pthread_cond_timedwait(&t->clip_cv, &t->mu, &deadline);
+        if (t->monitor_stop || wake != t->clip_wake) continue;
+        atomic_store(&t->clip_polling, active && can_poll);
+        if (!active || !can_poll) {
+            while (!t->monitor_stop && wake == t->clip_wake)
+                pthread_cond_wait(&t->clip_cv, &t->mu);
+            continue;
         }
+        pthread_mutex_unlock(&t->mu);
+
+        size_t len = 0;
+        uint64_t revision = 0;
+        uint8_t *frame = poll_clipboard(t, &len, &revision);
+        if (frame) { (void)cb(ctx, frame, len, revision); free(frame); }
+
+        pthread_mutex_lock(&t->mu);
+        if (t->monitor_stop || wake != t->clip_wake) continue;
+        struct timespec deadline;
+        clock_gettime(CLOCK_REALTIME, &deadline);
+        deadline.tv_nsec += 500000000;
+        if (deadline.tv_nsec >= 1000000000) { deadline.tv_sec++; deadline.tv_nsec -= 1000000000; }
+        pthread_cond_timedwait(&t->clip_cv, &t->mu, &deadline);
     }
     pthread_mutex_unlock(&t->mu);
     return NULL;
@@ -223,6 +235,7 @@ void tr_transfer_monitor_clipboard(tr_transfer_t *t, tr_clipboard_event_cb cb, v
     if (!t) return;
     pthread_mutex_lock(&t->mu);
     t->clip_wake++;
+    atomic_store(&t->clip_polling, false);
     t->clip_cb = cb;
     t->clip_ctx = ctx;
     if (!t->monitor_started && pthread_create(&t->clip_thread, NULL, monitor, t) == 0)

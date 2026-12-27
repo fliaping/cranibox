@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -285,25 +286,91 @@ static bool parse_share_tab_from_doc(const tr_jv_t *root) {
     return (tab && strcmp(tab, "direct") == 0);
 }
 
-static bool write_settings_state_locked(const char *path,
-                                        const tr_direct_settings_t *dn,
-                                        bool write_direct,
-                                        bool share_tab_direct) {
-    tr_jb_t jb;
-    tr_jb_init(&jb, 256);
-    tr_jb_obj_begin(&jb);
-    if (write_direct) {
-        tr_jb_kv_obj_begin(&jb, "directNetwork");
-        tr_jb_kv_bool(&jb, "enabled", dn->enabled);
-        tr_jb_kv_uint(&jb, "port", dn->port ? dn->port : TR_DIRECT_DEFAULT_PORT);
-        tr_jb_kv_str(&jb, "token", dn->token);
-        tr_jb_obj_end(&jb);
+static bool fill_csprng_bytes(uint8_t *buf, size_t len) {
+    size_t got = 0;
+#ifdef __linux__
+    while (got < len) {
+        ssize_t r = getrandom(buf + got, len - got, 0);
+        if (r > 0) {
+            got += (size_t)r;
+            continue;
+        }
+        if (r < 0 && errno == EINTR) continue;
+        if (r < 0 && errno == ENOSYS) break;
+        return false;
     }
-    tr_jb_kv_str(&jb, "shareTab", share_tab_direct ? "direct" : "tailscale");
-    tr_jb_obj_end(&jb);
+    if (got == len) return true;
+#endif
+    int ufd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if (ufd < 0) return false;
+    while (got < len) {
+        ssize_t r = read(ufd, buf + got, len - got);
+        if (r > 0) {
+            got += (size_t)r;
+            continue;
+        }
+        if (r < 0 && errno == EINTR) continue;
+        close(ufd);
+        return false;
+    }
+    close(ufd);
+    return true;
+}
 
+static void write_jv_to_jb(tr_jb_t *jb, const tr_jv_t *v) {
+    if (!v) {
+        tr_jb_null(jb);
+        return;
+    }
+    switch (v->type) {
+    case TR_JV_NULL:
+        tr_jb_null(jb);
+        break;
+    case TR_JV_BOOL:
+        tr_jb_bool(jb, v->u.b);
+        break;
+    case TR_JV_NUMBER:
+        if (v->u.num.is_int) tr_jb_int(jb, v->u.num.i);
+        else tr_jb_double(jb, v->u.num.d);
+        break;
+    case TR_JV_STRING:
+        tr_jb_strn(jb, v->u.str.s ? v->u.str.s : "", v->u.str.len);
+        break;
+    case TR_JV_ARRAY:
+        tr_jb_arr_begin(jb);
+        for (size_t i = 0; i < v->u.arr.count; ++i) {
+            write_jv_to_jb(jb, v->u.arr.items[i]);
+        }
+        tr_jb_arr_end(jb);
+        break;
+    case TR_JV_OBJECT:
+        tr_jb_obj_begin(jb);
+        for (size_t i = 0; i < v->u.obj.count; ++i) {
+            if (!v->u.obj.pairs[i].key) continue;
+            tr_jb_key(jb, v->u.obj.pairs[i].key);
+            write_jv_to_jb(jb, v->u.obj.pairs[i].val);
+        }
+        tr_jb_obj_end(jb);
+        break;
+    }
+}
+
+static void copy_other_root_keys(tr_jb_t *jb, const tr_jv_t *root,
+                                 const char *skip1, const char *skip2) {
+    if (!tr_jv_is_obj(root)) return;
+    for (size_t i = 0; i < root->u.obj.count; ++i) {
+        const char *k = root->u.obj.pairs[i].key;
+        if (!k) continue;
+        if (skip1 && strcmp(k, skip1) == 0) continue;
+        if (skip2 && strcmp(k, skip2) == 0) continue;
+        tr_jb_key(jb, k);
+        write_jv_to_jb(jb, root->u.obj.pairs[i].val);
+    }
+}
+
+static bool write_jb_atomic_locked(const char *path, tr_jb_t *jb) {
     size_t len = 0;
-    char *json = tr_jb_take(&jb, &len);
+    char *json = tr_jb_take(jb, &len);
     if (!json) return false;
     bool ok = tr_settings_write_atomic_0600(path, json, len);
     free(json);
@@ -332,8 +399,19 @@ bool tr_settings_save_direct(const tr_direct_settings_t *cfg) {
     if (lock_fd < 0) return false;
     tr_jv_t *root = read_settings_doc();
     bool share_tab_direct = parse_share_tab_from_doc(root);
+    tr_jb_t jb;
+    tr_jb_init(&jb, 512);
+    tr_jb_obj_begin(&jb);
+    copy_other_root_keys(&jb, root, "directNetwork", "shareTab");
+    tr_jb_kv_obj_begin(&jb, "directNetwork");
+    tr_jb_kv_bool(&jb, "enabled", cfg->enabled);
+    tr_jb_kv_uint(&jb, "port", cfg->port ? cfg->port : TR_DIRECT_DEFAULT_PORT);
+    tr_jb_kv_str(&jb, "token", cfg->token);
+    tr_jb_obj_end(&jb);
+    tr_jb_kv_str(&jb, "shareTab", share_tab_direct ? "direct" : "tailscale");
+    tr_jb_obj_end(&jb);
     tr_json_free(root);
-    bool ok = write_settings_state_locked(path, cfg, true, share_tab_direct);
+    bool ok = write_jb_atomic_locked(path, &jb);
     tr_settings_lock_release(lock_fd);
     return ok;
 }
@@ -461,10 +539,97 @@ bool tr_settings_save_share_tab_is_direct(bool is_direct) {
     int lock_fd = tr_settings_lock_acquire(path);
     if (lock_fd < 0) return false;
     tr_jv_t *root = read_settings_doc();
-    tr_direct_settings_t dn;
-    parse_direct_from_doc(root, &dn);
+    tr_jb_t jb;
+    tr_jb_init(&jb, 512);
+    tr_jb_obj_begin(&jb);
+    copy_other_root_keys(&jb, root, "shareTab", NULL);
+    tr_jb_kv_str(&jb, "shareTab", is_direct ? "direct" : "tailscale");
+    tr_jb_obj_end(&jb);
     tr_json_free(root);
-    bool ok = write_settings_state_locked(path, &dn, dn.has_enabled, is_direct);
+    bool ok = write_jb_atomic_locked(path, &jb);
     tr_settings_lock_release(lock_fd);
+    return ok;
+}
+
+bool tr_settings_is_valid_device_id(const char *s) {
+    if (!s) return false;
+    size_t len = strlen(s);
+    if (len < 16 || len >= 64) return false;
+    for (size_t i = 0; i < len; ++i) {
+        unsigned char c = (unsigned char)s[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+              (c >= 'A' && c <= 'Z') || c == '-')) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool tr_settings_load_or_create_device_id(char *out, size_t cap) {
+    if (!out || cap < 33) return false;
+    out[0] = '\0';
+    char path[PATH_MAX];
+    if (!tr_settings_path(path, sizeof(path))) return false;
+
+    static pthread_mutex_t g_device_id_mu = PTHREAD_MUTEX_INITIALIZER;
+    static char cached[64] = {0};
+    static char cached_path[PATH_MAX] = {0};
+
+    pthread_mutex_lock(&g_device_id_mu);
+    if (cached[0] && strcmp(cached_path, path) == 0 && access(path, F_OK) == 0) {
+        snprintf(out, cap, "%s", cached);
+        pthread_mutex_unlock(&g_device_id_mu);
+        return true;
+    }
+
+    int lock_fd = tr_settings_lock_acquire(path);
+    if (lock_fd < 0) {
+        pthread_mutex_unlock(&g_device_id_mu);
+        return false;
+    }
+
+    tr_jv_t *root = read_settings_doc();
+    const char *existing = tr_jv_str(tr_jv_get(root, "deviceId"), "");
+    if (tr_settings_is_valid_device_id(existing)) {
+        snprintf(cached, sizeof(cached), "%s", existing);
+        snprintf(cached_path, sizeof(cached_path), "%s", path);
+        snprintf(out, cap, "%s", cached);
+        tr_json_free(root);
+        tr_settings_lock_release(lock_fd);
+        pthread_mutex_unlock(&g_device_id_mu);
+        return true;
+    }
+
+    uint8_t raw[16];
+    if (!fill_csprng_bytes(raw, sizeof(raw))) {
+        tr_json_free(root);
+        tr_settings_lock_release(lock_fd);
+        pthread_mutex_unlock(&g_device_id_mu);
+        return false;
+    }
+    static const char hex[] = "0123456789abcdef";
+    char local_id[33];
+    for (size_t i = 0; i < sizeof(raw); ++i) {
+        local_id[i * 2] = hex[(raw[i] >> 4) & 0xF];
+        local_id[i * 2 + 1] = hex[raw[i] & 0xF];
+    }
+    local_id[32] = '\0';
+
+    tr_jb_t jb;
+    tr_jb_init(&jb, 512);
+    tr_jb_obj_begin(&jb);
+    copy_other_root_keys(&jb, root, "deviceId", NULL);
+    tr_jb_kv_str(&jb, "deviceId", local_id);
+    tr_jb_obj_end(&jb);
+    tr_json_free(root);
+
+    bool ok = write_jb_atomic_locked(path, &jb);
+    if (ok) {
+        snprintf(cached, sizeof(cached), "%s", local_id);
+        snprintf(cached_path, sizeof(cached_path), "%s", path);
+        snprintf(out, cap, "%s", local_id);
+    }
+    tr_settings_lock_release(lock_fd);
+    pthread_mutex_unlock(&g_device_id_mu);
     return ok;
 }

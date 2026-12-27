@@ -1,7 +1,9 @@
 #include "HostInternal.h"
 #include "DisplayModes.h"
+#include "input/Stylus.h"
 #include "media/DesktopSync.h"
 #include "Service.h"
+#include "SettingsStore.h"
 #include "VirtualDisplay.h"
 #include "media/VirtualDisplayPolicy.h"
 #include "WakeOnLAN.h"
@@ -141,30 +143,6 @@ void replyEmpty(Res& res, int status) {
     res.status = status;
     res.set_content("{}", "application/json");
 }
-void writeUpdateStatus(MutJsonVal out, const updater::RemoteSnapshot& s) {
-    out.set("current", s.current);
-    const char* stateStr = "idle";
-    switch (s.phase) {
-    case updater::RemotePhase::Idle:        stateStr = "idle"; break;
-    case updater::RemotePhase::Available:   stateStr = "available"; break;
-    case updater::RemotePhase::Downloading: stateStr = "downloading"; break;
-    case updater::RemotePhase::Verifying:   stateStr = "verifying"; break;
-    case updater::RemotePhase::Installing:  stateStr = "installing"; break;
-    case updater::RemotePhase::Error:       stateStr = "error"; break;
-    }
-    out.set("state", stateStr);
-    if (s.phase == updater::RemotePhase::Downloading) {
-        out.set("progress", std::clamp(s.progress, 0.0, 1.0));
-    }
-    if (s.phase == updater::RemotePhase::Error && !s.error.empty()) {
-        out.set("error", s.error);
-    }
-    if (s.phase != updater::RemotePhase::Idle && !s.available.empty()) {
-        out.set("available", s.available);
-        if (!s.notes.empty()) out.set("notes", s.notes);
-    }
-}
-
 void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
     auto& test = state.test;
     auto& physicalModes = state.physicalModes;
@@ -175,7 +153,6 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
     auto& net = state.net;
     auto& rtc = state.rtc;
     auto& transfer = state.transfer;
-    auto& updaterMgr = state.updaterMgr;
     auto& sessions = state.sessions;
     auto& directCfg = state.directCfg;
     auto& directError = state.directError;
@@ -203,8 +180,10 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
             }
         }
         auto doc = MutJsonDoc::object();
-        doc.root().set("service", "tailremote")
-                  .set("name", deviceName())
+        const std::string devId = settings::loadOrCreateDeviceId();
+        doc.root().set("service", "tailremote");
+        if (!devId.empty()) doc.root().set("deviceId", devId);
+        doc.root().set("name", deviceName())
                   .set("deviceType", deviceType())
                   .set("viewing", viewing);
         if (!isDirect) {
@@ -227,8 +206,6 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         const auto localLans = wol::activeLanInterfaces();
         const auto cachedPeers =
             (!isDirect && !localLans.empty()) ? wol::loadCachedPeers() : decltype(wol::loadCachedPeers()){};
-        const std::string skippedVer = hostLocal ? skippedUpdateVersion() : std::string{};
-        const auto updateSnap = updaterMgr.snapshot();
 
         std::string netAuthority;
         std::string netError;
@@ -281,6 +258,9 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
             }
         }
 
+        if (const std::string devId = settings::loadOrCreateDeviceId(); !devId.empty()) {
+            payload.set("deviceId", devId);
+        }
         payload.set("name", deviceName())
                .set("platform", "windows")
                .set("deviceType", deviceType())
@@ -288,7 +268,8 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
                .set("sessionDisconnected", disconnected)
                .set("sessionLocked", sessionLocked)
                .set("screenRecording", !outputs.empty() && !sessionLocked)
-               .set("accessibility", true);
+               .set("accessibility", true)
+               .set("stylus", stylusSupported());
         auto codecs = payload.addArr("codecs");
         if (rtc.hevcSupported()) codecs.push("H265");
         codecs.push("H264");
@@ -345,7 +326,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
             if (childExit.hasExitCode) payload.set("lastServiceChildExitCode", static_cast<uint64_t>(childExit.exitCode));
             if (!childExit.at.empty()) payload.set("lastServiceChildExitAt", childExit.at);
         }
-        writeUpdateStatus(payload.addObj("update"), updateSnap);
+        payload.set("version", "2.5.1");
         writeDirectStatus(payload.addObj("direct"), directCfgSnap, directErrSnap, hostLocal);
         writeLanList(payload.addArr("lan"), localLans);
         if (!cachedPeers.empty()) {
@@ -392,13 +373,9 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
                 }
             }
         }
-        if (hostLocal) {
-            payload.set("skippedUpdateVersion", skippedVer);
-        }
         return doc;
     };
     srv.Get("/api/status", [&, buildStatusDoc](const Req& r, Res& res){
-        if (!test) updaterMgr.checkIfStale(resolvedLanguage(), skippedUpdateVersion());
         auto doc = buildStatusDoc(r);
         reply(res, doc);
     });
@@ -466,44 +443,6 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         auto out = MutJsonDoc::object();
         out.root().set("ok", true).set("mac", *mac).set("via", deviceName()).set("relayed", false);
         reply(res, out);
-    });
-    srv.Post("/api/update/check", [&, isDirect](const Req& r, Res& res) {
-        if (isDirect || !local(r)) return replyError(res, "Local access required.", 403);
-        bool manual = true;
-        if (!r.body.empty()) {
-            auto bodyDoc = JsonDoc::parse(r.body);
-            if (bodyDoc.root().isObject()) manual = bodyDoc.root().boolean("manual", true);
-        }
-        auto check = updaterMgr.checkNow(resolvedLanguage(), manual, skippedUpdateVersion());
-        auto doc = MutJsonDoc::object();
-        doc.root().set("ok", check.ok)
-                  .set("updateAvailable", check.updateAvailable)
-                  .set("currentVersion", check.currentVersion)
-                  .set("error", check.error);
-        writeUpdateStatus(doc.root().addObj("update"), updaterMgr.snapshot());
-        reply(res, doc);
-    });
-    srv.Post("/api/update/install", [&, isDirect](const Req& r, Res& res) {
-        const bool hostLocal = !isDirect && local(r);
-        bool relaunchPanel = false;
-        unsigned long panelPid = 0;
-        std::string manualLang;
-        if (hostLocal && !r.body.empty()) {
-            auto bodyDoc = JsonDoc::parse(r.body);
-            auto body = bodyDoc.root();
-            if (body.isObject()) {
-                relaunchPanel = body.boolean("relaunchPanel", false);
-                int64_t pidVal = body.i64("panelPid", 0);
-                if (pidVal > 0) panelPid = static_cast<unsigned long>(pidVal);
-                if (body.boolean("manual", false)) manualLang = resolvedLanguage();
-            }
-        }
-        if (!updaterMgr.installAvailable(relaunchPanel, panelPid, manualLang)) {
-            return replyError(res, "No update available.", 409);
-        }
-        auto doc = MutJsonDoc::object();
-        writeUpdateStatus(doc.root().addObj("update"), updaterMgr.snapshot());
-        reply(res, doc);
     });
     auto displayModeRoute = [&, ownerOf](const Req& r, Res& res) {
         if (!physicalModes && !state.embedded) return replyError(res, "Display modes unavailable", 404);
@@ -581,6 +520,14 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         auto before = list;
         list = available();
         d = findDisplay(list);
+        // A driver restart can reassign the display number. Only follow the
+        // unique virtual output, never a physical monitor reusing its ID.
+        if (isVirt && (d == list.end() || !vdd::isVirtualOutput(d->name))) {
+            const auto virt = [](const auto& item){ return vdd::isVirtualOutput(item.name); };
+            d = std::count_if(before.begin(), before.end(), virt) == 1 &&
+                std::count_if(list.begin(), list.end(), virt) == 1
+                ? std::find_if(list.begin(), list.end(), virt) : list.end();
+        }
         if (d == list.end()) {
             {
                 std::lock_guard lock(mutex);

@@ -1,6 +1,6 @@
-import { api, readStorage, removeStorage, resolveUrl, writeStorage } from './api.js';
+import { api } from './api.js';
 import { copyTextToClipboard } from './clipboard-data.js';
-import { getLanguage, localizeError, t } from './i18n.js';
+import { getLanguage, t } from './i18n.js';
 import { formatNetworkPath, initConnectionAuth } from './panels.js';
 
 export const $ = (id) => document.getElementById(id);
@@ -191,19 +191,10 @@ export function initOverlay({
   reveal,
   load,
 } = {}) {
-  let hostUpdating = false;
-  let terminalUpdate = false;
-  let initialVersion;
-  let expectedVersion;
-  const UPDATED_VERSION_KEY = 'tailremote-updated-version';
-  let completedUpdateVersion = readStorage('sessionStorage', UPDATED_VERSION_KEY);
-  removeStorage('sessionStorage', UPDATED_VERSION_KEY);
-  let updatePollTimer;
-  let updatePollGeneration = 0;
   let hudTimer;
   let hudPrev = null;
   let hudPath = '';
-  let hudPathSession = null;
+  let hudGeneration = 0;
   let hudPathFetchedAt = 0;
   const statsListeners = new Set();
   let latestStats = null;
@@ -238,10 +229,6 @@ export function initOverlay({
     return hostCauseProbeInFlight;
   };
 
-  const clearCompletedUpdateVersion = () => {
-    completedUpdateVersion = null;
-  };
-
   const subscribeRtcStats = (listener) => {
     statsListeners.add(listener);
     return () => statsListeners.delete(listener);
@@ -258,84 +245,6 @@ export function initOverlay({
         listener(targetSession, report, error);
       } catch {}
     }
-  };
-
-  const receiveHostUpdate = (update) => {
-    const panels = getPanels();
-    panels.refreshUpdate(update);
-    if (hostUpdating || terminalUpdate) {
-      if (update?.available && (!expectedVersion || update.available.localeCompare(expectedVersion, undefined, { numeric: true }) > 0)) {
-        expectedVersion = update.available;
-        writeStorage('sessionStorage', UPDATED_VERSION_KEY, expectedVersion);
-      }
-      const runningVersion = update?.current;
-      if (runningVersion && ((initialVersion && runningVersion !== initialVersion) ||
-          (expectedVersion && runningVersion.localeCompare(expectedVersion, undefined, { numeric: true }) >= 0))) {
-        writeStorage('sessionStorage', UPDATED_VERSION_KEY, runningVersion);
-        location.reload();
-        return true;
-      }
-    }
-    if ((hostUpdating && ['error', 'available', 'idle'].includes(update?.state)) ||
-        (terminalUpdate && ['error', 'idle'].includes(update?.state))) {
-      terminalUpdate = false;
-      hostUpdating = false;
-      ++updatePollGeneration;
-      clearTimeout(updatePollTimer);
-      removeStorage('sessionStorage', UPDATED_VERSION_KEY);
-      completedUpdateVersion = null;
-      const session = getCurrent();
-      if (session?.pc.connectionState === 'connected') {
-        $('connection').hidden = true;
-        $('connectionSub').hidden = true;
-        session.armFirstFrameWatchdog?.();
-      } else showConnection(update.error ? localizeError(update.error) : t('update.failed'), true, {
-        context: 'Host update',
-        error: update.error || 'Update failed',
-      });
-      if (update.state === 'error') getTransfer().showToast(update.error ? localizeError(update.error) : t('update.failed'), 5000);
-      return;
-    }
-    const installing = update?.state === 'installing';
-    if (hostUpdating || (!installing && (!update?.launching || terminalUpdate))) return;
-    terminalUpdate = !installing;
-    panels.closePanel();
-    writeStorage('sessionStorage', UPDATED_VERSION_KEY, update.available || '');
-    if (installing) {
-      showConnection(t('update.reconnectingTitle', { version: update.available || '' }));
-      hostUpdating = true;
-      $('connectionSub').textContent = t('update.reconnectingSub');
-      $('connectionSub').hidden = false;
-    }
-    initialVersion = update.current;
-    expectedVersion = update.available;
-    const pollGeneration = ++updatePollGeneration;
-    const deadline = terminalUpdate ? Infinity : Date.now() + 45000;
-    const poll = async () => {
-      if ((!hostUpdating && !terminalUpdate) || pollGeneration !== updatePollGeneration) return;
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) {
-        hostUpdating = false;
-        showConnection(t('conn.lost'), true, {
-          context: 'Host update reconnect',
-          error: 'Timed out waiting for host after update',
-        });
-        return;
-      }
-      try {
-        const response = await fetch(resolveUrl('/api/status'), { cache: 'no-store', signal: AbortSignal.timeout(Math.min(remaining, 2000)) });
-        if ((!hostUpdating && !terminalUpdate) || pollGeneration !== updatePollGeneration) return;
-        if (response.ok) {
-          const status = await response.json();
-          if ((!hostUpdating && !terminalUpdate) || pollGeneration !== updatePollGeneration) return;
-          if (receiveHostUpdate(status.update)) return;
-        }
-      } catch {}
-      if ((hostUpdating || terminalUpdate) && pollGeneration === updatePollGeneration) {
-        updatePollTimer = setTimeout(poll, Math.min(terminalUpdate ? 2000 : 350, Math.max(0, deadline - Date.now())));
-      }
-    };
-    updatePollTimer = setTimeout(poll, 400);
   };
 
   function setRevealNetState(state) {
@@ -363,25 +272,29 @@ export function initOverlay({
     weakNetSession = getCurrent() || null;
   };
 
+  const resetHud = () => {
+    ++hudGeneration;
+    hudPrev = null;
+    hudPath = '';
+    hudPathFetchedAt = 0;
+    const current = getCurrent();
+    if (current) current.hdr = false;
+    $('statsHudText').textContent = t('hud.connecting');
+    $('statsHudDot').className = 'hudDot';
+  };
+
   const refreshHud = () => {
     clearInterval(hudTimer);
-    hudPrev = null;
-    const hud = $('statsHud');
-    const showHud = Boolean(getPrefs()?.hud);
-    hud.hidden = !showHud;
-    if (showHud) {
-      $('statsHudText').textContent = t('hud.connecting');
-      $('statsHudDot').className = 'hudDot';
-    }
+    resetHud();
+    $('statsHud').hidden = !getPrefs()?.hud;
     const sampleHud = async () => {
       if (document.visibilityState !== 'visible') return;
+      const generation = hudGeneration;
       const curSession = getCurrent();
       if (!curSession) {
         latestStats = null;
         setRevealNetState('ok');
         setRevealRelayState('');
-        hudPath = '';
-        hudPathSession = null;
         if (weakNetSession !== null) {
           weakNet.reset();
           weakNetSession = null;
@@ -412,12 +325,13 @@ export function initOverlay({
       }
       if (curSession.id && curSession.pc.connectionState === 'connected') {
         const nowMs = Date.now();
-        if (hudPathSession !== curSession || nowMs - hudPathFetchedAt >= 5000) {
-          hudPathSession = curSession;
+        if (nowMs - hudPathFetchedAt >= 5000) {
           hudPathFetchedAt = nowMs;
           api('/api/sessions/' + encodeURIComponent(curSession.id) + '/stats')
             .then((rec) => {
-              if (getCurrent() !== curSession) return;
+              if (generation !== hudGeneration || getCurrent() !== curSession) return;
+              if (rec.framesEncoded === 0) hudPathFetchedAt = 0;
+              curSession.hdr = rec.hdr === true;
               hudPath = rec.networkPath || '';
               setRevealRelayState(hudPath);
             })
@@ -434,7 +348,7 @@ export function initOverlay({
       }
       try {
         const report = await curSession.pc.getStats();
-        if (curSession !== getCurrent()) return;
+        if (generation !== hudGeneration || curSession !== getCurrent()) return;
         latestStats = { session: curSession, report, at: performance.now() };
         recordRtcStats?.(report, curSession.pc);
         notifyStats(curSession, report, null);
@@ -502,8 +416,9 @@ export function initOverlay({
           hudPath.startsWith('relay:') || hudPath === 'peer-relay'
             ? formatNetworkPath(hudPath)
             : null;
+        const name = codec?.mimeType?.split('/')[1]?.toUpperCase();
         const parts = [
-          codec?.mimeType ? codec.mimeType.split('/')[1]?.toUpperCase() : null,
+          /^(H\.?265|HEVC)$/.test(name) ? (curSession.hdr ? 'H.265 HDR' : 'H.265') : name,
           fps !== null ? fps + ' fps' : null,
           rtt !== null ? rtt + ' ms' : null,
           relayLabel,
@@ -533,7 +448,7 @@ export function initOverlay({
     const host = getHost();
     const prefs = getPrefs();
     const platform = `Web Viewer (${navigator.userAgent})`;
-    const version = host?.update?.current || host?.version || 'unknown';
+    const version = host?.version || 'unknown';
     const ctx = redactToken(diag.context || 'Web Viewer');
     const err = redactToken(diag.error || 'Unknown error');
     const session = getCurrent();
@@ -558,7 +473,6 @@ export function initOverlay({
   }
 
   const showConnection = (title, failed = false, aiDiag = null) => {
-    if (hostUpdating) return;
     const seq = ++connectionShowSeq;
     $('connectionSub').hidden = true;
     clearConnectOverlay();
@@ -586,7 +500,7 @@ export function initOverlay({
       void refreshRtcStats?.();
       if (shouldProbeHostCaptureCause(aiDiag)) {
         void probeHostCaptureCause(true).then((cause) => {
-          if (seq !== connectionShowSeq || hostUpdating || $('connection').hidden || !$('connection').classList.contains('failed')) return;
+          if (seq !== connectionShowSeq || $('connection').hidden || !$('connection').classList.contains('failed')) return;
           if (!cause) return;
           $('connectionTitle').textContent = cause.message;
           $('dataSaverButton').hidden = true;
@@ -618,7 +532,7 @@ export function initOverlay({
   const startSlowConnectDiag = (curSession) => {
     clearSlowConnect();
     const updateDiag = async () => {
-      if (hostUpdating || getCurrent() !== curSession || $('connection').hidden || $('connection').classList.contains('failed')) {
+      if (getCurrent() !== curSession || $('connection').hidden || $('connection').classList.contains('failed')) {
         clearSlowConnect();
         return;
       }
@@ -627,13 +541,13 @@ export function initOverlay({
       const pkts = diag?.packetsReceived || 0;
       const decoded = diag?.framesDecoded || 0;
       const codecMime = diag?.codec || '';
-      if (hostUpdating || getCurrent() !== curSession || $('connection').hidden || $('connection').classList.contains('failed')) return;
+      if (getCurrent() !== curSession || $('connection').hidden || $('connection').classList.contains('failed')) return;
       const sub = $('connectionSub');
       if (ice !== 'connected' && ice !== 'completed') {
         sub.textContent = t('conn.diagIce');
       } else if (pkts === 0) {
         const cause = await probeHostCaptureCause();
-        if (hostUpdating || getCurrent() !== curSession || $('connection').hidden || $('connection').classList.contains('failed')) return;
+        if (getCurrent() !== curSession || $('connection').hidden || $('connection').classList.contains('failed')) return;
         if (cause) {
           sub.textContent = cause.message;
           sub.hidden = false;
@@ -704,15 +618,8 @@ export function initOverlay({
   });
 
   return {
-    get hostUpdating() {
-      return hostUpdating;
-    },
-    get completedUpdateVersion() {
-      return completedUpdateVersion;
-    },
-    clearCompletedUpdateVersion,
-    receiveHostUpdate,
     refreshHud,
+    resetHud,
     resetWeakNetworkDetector,
     showConnection,
     clearSlowConnect,

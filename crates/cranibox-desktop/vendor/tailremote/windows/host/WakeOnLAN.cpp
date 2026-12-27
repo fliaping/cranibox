@@ -353,6 +353,8 @@ std::vector<CachedPeerWol> loadCachedPeers() {
         if (name.empty() || !normMac) return;
         CachedPeerWol e{std::string(key), std::move(name), val.str("hostName"), val.str("dns"), val.str("deviceType", "laptop"),
                         *normMac, val.str("ip"), val.str("broadcast"), val.str("subnet"), {}, val.i64("updatedAt", 0)};
+        auto rawDid = val.str("deviceId");
+        if (settings::isValidDeviceId(rawDid)) e.deviceId = std::move(rawDid);
         val["lan"].forEachArray([&](JsonVal item) {
             if (!item.isObject()) return;
             auto m = normalizeMac(item.str("mac"));
@@ -379,12 +381,17 @@ void cacheOnlinePeers(const std::vector<TailnetPeer>& peers) {
         for (const auto& p : peers) {
             const std::string key = p.id.empty() ? p.dns : p.id;
             if (!p.available || p.lan.empty() || key.empty()) continue;
+            const std::string prevDid = map.view()[key].str("deviceId");
             const auto& pri = p.lan.front();
             auto entry = map.addObj(key.c_str());
             entry.set("name", p.name.empty() ? p.dns : p.name).set("dns", p.dns)
                  .set("deviceType", p.deviceType.empty() ? "laptop" : p.deviceType)
                  .set("mac", pri.mac).set("ip", pri.ip).set("broadcast", pri.broadcast)
                  .set("subnet", pri.subnet).set("updatedAt", now);
+            const std::string& did = settings::isValidDeviceId(p.deviceId) ? p.deviceId : prevDid;
+            if (settings::isValidDeviceId(did)) {
+                entry.set("deviceId", did);
+            }
             if (!p.hostName.empty()) {
                 entry.set("hostName", p.hostName);
             }

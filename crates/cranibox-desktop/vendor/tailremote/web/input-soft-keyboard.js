@@ -148,7 +148,7 @@ function resolveAndroidFallbackCode(event) {
   return '';
 }
 
-export function createKeyCodeResolver(held, { androidFallback = false } = {}) {
+export function createKeyCodeResolver(held, { androidFallback = false, getHostPlatform } = {}) {
   const resolvedCodes = new Map();
   const unresolvedShifts = new Map();
   const androidFallbackHeld = new Map();
@@ -173,7 +173,9 @@ export function createKeyCodeResolver(held, { androidFallback = false } = {}) {
   }
 
   function resolveStaticCode(raw, event) {
-    if (event.key === 'HangulMode') return 'Lang1';
+    if (event.key === 'HangulMode') {
+      return getHostPlatform?.() === 'macos' ? 'HangulMode' : 'Lang1';
+    }
     if (raw) return raw;
     const ime = imeKeyCodes.get(event.key);
     if (ime) return ime;

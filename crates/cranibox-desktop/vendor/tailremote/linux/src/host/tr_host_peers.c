@@ -1,5 +1,6 @@
 #include "tr_host_internal.h"
 #include "tr_json.h"
+#include "tr_settings.h"
 #include "util/tr_curl.h"
 #include "wol/tr_wol.h"
 
@@ -13,6 +14,7 @@
 
 typedef struct {
     char id[128];
+    char device_id[64];
     char name[128];
     char dns[256];
     char os[32];
@@ -133,12 +135,16 @@ static size_t sweep(tr_host_peer_row_t *rows, const tr_ts_status_t *ts, const at
         }
 
         const char *name = tr_jv_str(tr_jv_get(root, "name"), "");
+        const char *dev_id = tr_jv_str(tr_jv_get(root, "deviceId"), "");
         const char *dev_type = tr_jv_str(tr_jv_get(root, "deviceType"), "desktop");
         bool viewing = tr_jv_bool(tr_jv_get(root, "viewing"), false);
 
         tr_host_peer_row_t *dst = &rows[row_count++];
         memset(dst, 0, sizeof(*dst));
         snprintf(dst->id, sizeof(dst->id), "%s", m->ts_peer.id);
+        if (tr_settings_is_valid_device_id(dev_id)) {
+            snprintf(dst->device_id, sizeof(dst->device_id), "%s", dev_id);
+        }
         tr_tailscale_resolve_peer_name(name, m->ts_peer.dns, m->ts_peer.hostname,
                                        dst->name, sizeof(dst->name));
         snprintf(dst->dns, sizeof(dst->dns), "%s", m->ts_peer.dns);
@@ -156,6 +162,9 @@ static size_t sweep(tr_host_peer_row_t *rows, const tr_ts_status_t *ts, const at
             tr_wol_cached_peer_t entry;
             memset(&entry, 0, sizeof(entry));
             snprintf(entry.id, sizeof(entry.id), "%s", dst->id);
+            if (dst->device_id[0]) {
+                snprintf(entry.device_id, sizeof(entry.device_id), "%s", dst->device_id);
+            }
             snprintf(entry.dns, sizeof(entry.dns), "%s", dst->dns);
             snprintf(entry.name, sizeof(entry.name), "%s", dst->name);
             snprintf(entry.host_name, sizeof(entry.host_name), "%s",
@@ -349,6 +358,9 @@ void tr_host_handle_peers(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
         tr_host_peer_row_t *dst = &rows[row_count++];
         memset(dst, 0, sizeof(*dst));
         snprintf(dst->id, sizeof(dst->id), "%s", tp->id);
+        if (cached->device_id[0]) {
+            snprintf(dst->device_id, sizeof(dst->device_id), "%s", cached->device_id);
+        }
         const char *raw_host = cached->host_name[0]
             ? cached->host_name
             : ((!tp->dns[0] && !tp->hostname[0]) ? cached->name : "");
@@ -385,6 +397,9 @@ void tr_host_handle_peers(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
         const tr_host_peer_row_t *p = &rows[i];
         tr_jb_obj_begin(&jb);
         tr_jb_kv_str(&jb, "id", p->id);
+        if (p->device_id[0]) {
+            tr_jb_kv_str(&jb, "deviceId", p->device_id);
+        }
         tr_jb_kv_str(&jb, "name", p->name);
         tr_jb_kv_str(&jb, "dns", p->dns);
         tr_jb_kv_str(&jb, "os", p->os);

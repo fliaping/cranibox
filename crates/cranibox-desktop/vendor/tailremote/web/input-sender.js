@@ -13,9 +13,6 @@ const BIN_CLIPBOARD_TEXT = 0x12;
 const BIN_CLIPBOARD_FILE = 0x13;
 const BIN_SAS_RESULT = 0x14;
 const BIN_CLIPBOARD_RICH = 0x15;
-const BIN_HOST_UPDATE = 0x16;
-
-const HOST_UPDATE_STATES = ['idle', 'checking', 'available', 'downloading', 'verifying', 'installing', 'error'];
 const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder();
 
@@ -81,38 +78,6 @@ export function decodeHostMessage(data) {
   }
   if (op === BIN_CLIPBOARD_RICH) {
     return { type: 'clipboard-rich' };
-  }
-  if (op === BIN_HOST_UPDATE) {
-    if (len < 9) return null;
-    const state = HOST_UPDATE_STATES[bytes[1]];
-    if (!state) return null;
-    const progressPct = bytes[2];
-    if (progressPct > 100 && progressPct !== 255) return null;
-    let off = 3;
-    const availLen = view.getUint16(off, true);
-    off += 2;
-    if (off + availLen + 2 > len) return null;
-    const available = utf8Decoder.decode(bytes.subarray(off, off + availLen));
-    off += availLen;
-    const errLen = view.getUint16(off, true);
-    off += 2;
-    if (off + errLen + 2 > len) return null;
-    const error = utf8Decoder.decode(bytes.subarray(off, off + errLen));
-    off += errLen;
-    const notesLen = view.getUint16(off, true);
-    off += 2;
-    if (off + notesLen > len) return null;
-    const notes = utf8Decoder.decode(bytes.subarray(off, off + notesLen));
-    return {
-      type: 'host-update-state',
-      update: {
-        state,
-        ...(progressPct <= 100 ? { progress: progressPct / 100 } : {}),
-        ...(available ? { available } : {}),
-        ...(error ? { error } : {}),
-        ...(notes ? { notes } : {}),
-      },
-    };
   }
   return null;
 }

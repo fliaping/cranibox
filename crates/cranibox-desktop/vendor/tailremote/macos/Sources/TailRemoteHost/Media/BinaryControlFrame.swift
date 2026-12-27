@@ -13,7 +13,6 @@ enum BinaryControlFrame: Equatable {
     case clipboardFile([ClipboardFileRecord])
     case sasResult(Bool)
     case clipboardRich
-    case hostUpdate(stateCode: UInt8, progressPct: UInt8, available: String, error: String, notes: String)
 
     static let maxClipboardFileRecords = 32
 
@@ -108,64 +107,6 @@ enum BinaryControlFrame: Equatable {
         Data([0x15])
     }
 
-    static func hostUpdateStateCode(for state: String) -> UInt8? {
-        switch state {
-        case "idle": return 0
-        case "checking": return 1
-        case "available": return 2
-        case "downloading": return 3
-        case "verifying": return 4
-        case "installing": return 5
-        case "error": return 6
-        default: return nil
-        }
-    }
-
-    static func encodeHostUpdate(
-        stateCode: UInt8,
-        progressPct: UInt8 = 255,
-        available: String,
-        error: String,
-        notes: String = ""
-    ) -> Data? {
-        guard stateCode <= 6, progressPct <= 100 || progressPct == 255 else { return nil }
-        let availBytes = Array(available.utf8)
-        let errBytes = Array(error.utf8)
-        let notesBytes = Array(notes.utf8)
-        guard availBytes.count <= Int(UInt16.max),
-              errBytes.count <= Int(UInt16.max),
-              notesBytes.count <= Int(UInt16.max) else { return nil }
-        var data = Data(capacity: 9 + availBytes.count + errBytes.count + notesBytes.count)
-        data.append(0x16)
-        data.append(stateCode)
-        data.append(progressPct)
-        appendUInt16LE(UInt16(availBytes.count), to: &data)
-        data.append(contentsOf: availBytes)
-        appendUInt16LE(UInt16(errBytes.count), to: &data)
-        data.append(contentsOf: errBytes)
-        appendUInt16LE(UInt16(notesBytes.count), to: &data)
-        data.append(contentsOf: notesBytes)
-        return data
-    }
-
-    static func encodeHostUpdate(from payload: [String: Any]) -> Data? {
-        guard let state = payload["state"] as? String,
-              let code = hostUpdateStateCode(for: state) else { return nil }
-        let progressPct: UInt8
-        if let raw = payload["progress"] as? Double, raw.isFinite {
-            progressPct = UInt8(max(0, min(100, Int((raw * 100.0).rounded()))))
-        } else if let num = payload["progress"] as? NSNumber {
-            let raw = num.doubleValue
-            progressPct = raw.isFinite ? UInt8(max(0, min(100, Int((raw * 100.0).rounded())))) : 255
-        } else {
-            progressPct = 255
-        }
-        let available = (payload["available"] as? String) ?? ""
-        let error = (payload["error"] as? String) ?? ""
-        let notes = (payload["notes"] as? String) ?? ""
-        return encodeHostUpdate(stateCode: code, progressPct: progressPct, available: available, error: error, notes: notes)
-    }
-
     static func decode(_ data: Data) -> BinaryControlFrame? {
         guard !data.isEmpty else { return nil }
         return data.withUnsafeBytes { raw -> BinaryControlFrame? in
@@ -223,30 +164,6 @@ enum BinaryControlFrame: Equatable {
                 return .sasResult(base[1] != 0)
             case 0x15:
                 return .clipboardRich
-            case 0x16:
-                guard count >= 9 else { return nil }
-                let stateCode = base[1]
-                let progressPct = base[2]
-                guard stateCode <= 6, progressPct <= 100 || progressPct == 255 else { return nil }
-                var off = 3
-                let availLen = Int(readUInt16LE(base, at: off))
-                off += 2
-                guard off + availLen + 2 <= count else { return nil }
-                let availBuf = UnsafeBufferPointer(start: base.advanced(by: off), count: availLen)
-                guard let available = String(bytes: availBuf, encoding: .utf8) else { return nil }
-                off += availLen
-                let errLen = Int(readUInt16LE(base, at: off))
-                off += 2
-                guard off + errLen + 2 <= count else { return nil }
-                let errBuf = UnsafeBufferPointer(start: base.advanced(by: off), count: errLen)
-                guard let error = String(bytes: errBuf, encoding: .utf8) else { return nil }
-                off += errLen
-                let notesLen = Int(readUInt16LE(base, at: off))
-                off += 2
-                guard off + notesLen <= count else { return nil }
-                let notesBuf = UnsafeBufferPointer(start: base.advanced(by: off), count: notesLen)
-                guard let notes = String(bytes: notesBuf, encoding: .utf8) else { return nil }
-                return .hostUpdate(stateCode: stateCode, progressPct: progressPct, available: available, error: error, notes: notes)
             default:
                 return nil
             }

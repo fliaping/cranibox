@@ -3,6 +3,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -10,16 +11,70 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include <wayland-client.h>
 
 enum {
     TR_CLIP_TIMEOUT_MS   = 1500,
     TR_CLIP_MAX_BYTES    = 16 * 1024 * 1024, /* 16 MiB cap */
     TR_CLIP_TYPES_CAP    = 8192,
 };
+
+static const char wlr_manager[] = "zwlr_data_control_manager_v1";
+static const char ext_manager[] = "ext_data_control_manager_v1";
+
+struct clipboard_globals {
+    bool wlr, ext;
+};
+
+static void clipboard_global(void *data, struct wl_registry *registry, uint32_t name,
+                             const char *interface, uint32_t version) {
+    (void)registry; (void)name; (void)version;
+    struct clipboard_globals *globals = data;
+    if (!strcmp(interface, wlr_manager)) globals->wlr = true;
+    if (!strcmp(interface, ext_manager)) globals->ext = true;
+}
+
+static void clipboard_global_remove(void *data, struct wl_registry *registry, uint32_t name) {
+    (void)data; (void)registry; (void)name;
+}
+
+static bool paste_supports(struct clipboard_globals globals) {
+    char path[PATH_MAX];
+    if (!tr_proc_resolve_in_path("wl-paste", path, sizeof(path))) return false;
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    struct stat st;
+    void *image = MAP_FAILED;
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0)
+        image = mmap(NULL, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (image == MAP_FAILED) return false;
+    bool match = (globals.wlr && memmem(image, st.st_size, wlr_manager, sizeof(wlr_manager)-1)) ||
+                 (globals.ext && memmem(image, st.st_size, ext_manager, sizeof(ext_manager)-1));
+    munmap(image, st.st_size);
+    return match;
+}
+
+bool tr_clipboard_can_poll(void) {
+    static const struct wl_registry_listener listener = {
+        .global = clipboard_global, .global_remove = clipboard_global_remove,
+    };
+    struct wl_display *display = wl_display_connect(NULL);
+    if (!display) return false;
+    struct wl_registry *registry = wl_display_get_registry(display);
+    struct clipboard_globals globals = {0};
+    bool ok = registry && wl_registry_add_listener(registry, &listener, &globals) == 0 &&
+              wl_display_roundtrip(display) >= 0;
+    if (registry) wl_registry_destroy(registry);
+    wl_display_disconnect(display);
+    return ok && (globals.wlr || globals.ext) && paste_supports(globals);
+}
 
 static int64_t monotonic_ms(void) {
     struct timespec ts;

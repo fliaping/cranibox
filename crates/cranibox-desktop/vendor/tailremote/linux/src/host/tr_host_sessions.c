@@ -452,6 +452,8 @@ void tr_host_handle_session_routes(tr_host_t *host, tailhttp_conn_t *conn,
             }
         }
         pthread_mutex_unlock(&s->media_mu);
+        tr_stylus_uinput_release(&s->stylus, s->input ? s->input : host->input);
+        tr_stylus_uinput_set_display(&s->stylus, s->display_id);
         if (s->input) {
             tr_input_set_output(s->input, s->display_id);
             tr_input_set_portal_stream(s->input, tr_capture_get_portal_session(new_cap),
@@ -575,6 +577,7 @@ static void apply_virtual_display_request(tr_host_t *host, tailhttp_conn_t *conn
         tr_session_t *s = host->sessions[i];
         if (s && strcmp(s->display_id, out_name) == 0) {
             has_session_on_display = true;
+            tr_stylus_uinput_set_display(&s->stylus, s->display_id);
             if (s->input) {
                 tr_input_set_output(s->input, s->display_id);
             }

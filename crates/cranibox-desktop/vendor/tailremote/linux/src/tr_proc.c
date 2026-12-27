@@ -275,11 +275,16 @@ static bool is_exec_non_dir(const char *path) {
 }
 
 bool tr_proc_find_in_path(const char *cmd) {
-    if (!cmd || !cmd[0]) {
-        return false;
-    }
+    char full[PATH_MAX];
+    return tr_proc_resolve_in_path(cmd, full, sizeof(full));
+}
+
+bool tr_proc_resolve_in_path(const char *cmd, char *full, size_t cap) {
+    if (!cmd || !cmd[0] || !full || cap == 0) return false;
     if (strchr(cmd, '/') != NULL) {
-        return is_exec_non_dir(cmd);
+        if (strlen(cmd) >= cap) return false;
+        strcpy(full, cmd);
+        return is_exec_non_dir(full);
     }
 
     const char *path_env = getenv("PATH");
@@ -287,7 +292,6 @@ bool tr_proc_find_in_path(const char *cmd) {
         return false;
     }
 
-    char full[PATH_MAX];
     const char *p = path_env;
     for (;;) {
         const char *colon = strchr(p, ':');
@@ -297,9 +301,9 @@ bool tr_proc_find_in_path(const char *cmd) {
             dir = ".";
             dlen = 1;
         }
-        int n = snprintf(full, sizeof(full), "%.*s/%s", (int)dlen, dir, cmd);
-        if (n > 0 && (size_t)n < sizeof(full) && is_exec_non_dir(full)) {
-            return true;
+        if (dlen < cap && dlen <= INT_MAX) {
+            int n = snprintf(full, cap, "%.*s/%s", (int)dlen, dir, cmd);
+            if (n > 0 && (size_t)n < cap && is_exec_non_dir(full)) return true;
         }
         if (!colon) {
             break;

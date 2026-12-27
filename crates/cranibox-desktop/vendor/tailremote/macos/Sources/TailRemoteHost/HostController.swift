@@ -3,6 +3,7 @@ import IOKit
 
 @HostActor
 final class HostController {
+    static var localDeviceID: String? { SettingsStore.localDeviceID }
     static let localDeviceType: String = {
         let battery = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
         if battery != IO_OBJECT_NULL {
@@ -48,11 +49,6 @@ final class HostController {
         }
         transfer.onClipboardEvent = { [weak engine] frame in
             engine?.broadcastBinary(frame)
-        }
-        AppUpdater.shared.onStateChanged = { [weak engine] update in
-            if let frame = BinaryControlFrame.encodeHostUpdate(from: update) {
-                engine?.broadcastBinary(frame)
-            }
         }
         return engine
     }()
@@ -230,7 +226,6 @@ final class HostController {
             let response: Any
             switch (req.method, req.path) {
             case ("GET", "/api/status"):
-                AppUpdater.shared.checkIfStale()
                 let system = await PlatformStatusCache.shared.snapshot()
                 let sessions = await media.sessionSummaries()
                 response = buildStatusPayload(req, sessions: sessions, system: system)
@@ -251,14 +246,6 @@ final class HostController {
                 }
             case ("POST", "/api/wake"):
                 response = try await handleWake(req)
-            case ("POST", "/api/update/check"):
-                guard req.local else { throw PlatformError("Local access required.", status: 403) }
-                let checkError: String? = await withCheckedContinuation { cont in
-                    AppUpdater.shared.checkForUpdates(manual: true, showAlerts: false) { cont.resume(returning: $0) }
-                }
-                var payload: [String: Any] = ["ok": checkError == nil, "update": AppUpdater.shared.remoteStatusPayload()]
-                if let checkError { payload["error"] = checkError }
-                response = payload
             case ("POST", "/api/direct"):
                 let parsed = try parseDirectPost(req)
                 _ = try await withCheckedThrowingContinuation { (cont: CheckedContinuation<DirectNetworkConfig, Error>) in
@@ -266,7 +253,6 @@ final class HostController {
                 }
                 response = directStatusPayload(includeToken: true)
             case ("POST", "/api/offer"):
-                AppUpdater.shared.checkIfStale()
                 response = try await handleOffer(req)
             case ("POST", let p) where p.hasPrefix("/api/sessions/"):
                 response = try await handleSessionPost(req)

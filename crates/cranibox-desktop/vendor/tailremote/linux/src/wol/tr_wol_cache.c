@@ -80,6 +80,10 @@ static size_t wol_cache_load_entries(const tr_jv_t *root, tr_wol_cached_peer_t *
         tr_wol_cached_peer_t entry;
         memset(&entry, 0, sizeof(entry));
         snprintf(entry.id, sizeof(entry.id), "%s", tr_jv_str(tr_jv_get(it, "id"), ""));
+        const char *raw_did = tr_jv_str(tr_jv_get(it, "deviceId"), "");
+        if (tr_settings_is_valid_device_id(raw_did)) {
+            snprintf(entry.device_id, sizeof(entry.device_id), "%s", raw_did);
+        }
         snprintf(entry.dns, sizeof(entry.dns), "%s", tr_jv_str(tr_jv_get(it, "dns"), ""));
         snprintf(entry.name, sizeof(entry.name), "%s", tr_jv_str(tr_jv_get(it, "name"), ""));
         snprintf(entry.host_name, sizeof(entry.host_name), "%s", tr_jv_str(tr_jv_get(it, "hostName"), ""));
@@ -154,6 +158,9 @@ static bool wol_cache_save_unlocked(const char *path,
         if (entries[i].lan_count == 0) continue;
         tr_jb_obj_begin(&jb);
         tr_jb_kv_str(&jb, "id", entries[i].id);
+        if (entries[i].device_id[0]) {
+            tr_jb_kv_str(&jb, "deviceId", entries[i].device_id);
+        }
         tr_jb_kv_str(&jb, "dns", entries[i].dns);
         tr_jb_kv_str(&jb, "name", entries[i].name);
         if (entries[i].host_name[0]) {
@@ -247,8 +254,13 @@ void tr_wol_cache_upsert(tr_wol_cached_peer_t *entries, size_t *count, size_t ca
         bool match = (item->id[0] && entries[i].id[0] && strcmp(entries[i].id, item->id) == 0) ||
                      (item->dns[0] && entries[i].dns[0] && strcmp(entries[i].dns, item->dns) == 0);
         if (match) {
+            char prev_did[sizeof(entries[i].device_id)];
+            snprintf(prev_did, sizeof(prev_did), "%s", entries[i].device_id);
             free(entries[i].lans);
             entries[i] = *item;
+            if (!entries[i].device_id[0] && prev_did[0]) {
+                snprintf(entries[i].device_id, sizeof(entries[i].device_id), "%s", prev_did);
+            }
             entries[i].lans = lans;
             return;
         }

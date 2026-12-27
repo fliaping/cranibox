@@ -1,6 +1,6 @@
 import { api, resolveUrl } from './api.js';
 import { createVirtualDisplay, virtualDisplayBlocker, displayModeControls, getDisplayModeVersion, resolveOfferMaxSize, windowsDisplayModes } from './display-mode.js';
-import { localizeError, onLanguageChange, t } from './i18n.js';
+import { onLanguageChange, t } from './i18n.js';
 import { el, formatNetworkPath, renderStreamPanel, segmentedField } from './panel-stream.js';
 
 export { formatNetworkPath };
@@ -51,6 +51,9 @@ export function installPanels({
   getSelectionGeneration,
   isSelectionCurrent,
   connect,
+  scheduleVirtualResize,
+  hdrChanged,
+  onHdrChange,
   load,
   refreshBadges,
   refreshHud,
@@ -58,7 +61,6 @@ export function installPanels({
   getLatestRtcStats,
   scheduleHide,
   clearHideTimer,
-  onHostUpdate,
   showToast,
   restoreStageFocus,
 }) {
@@ -70,66 +72,6 @@ export function installPanels({
   let syncDataSaverUi = null;
   let syncOpenDisplayPanel = null;
   let creatingVirtualDisplay = false;
-
-  let update = null;
-  const updateButton = $('updateButton');
-  const busyUpdate = () => ['downloading', 'verifying', 'installing'].includes(update?.state);
-
-  function refreshUpdate(next) {
-    update = next;
-    const state = update?.state || 'available';
-    updateButton.hidden = !update || !(update.available || ['available', 'downloading', 'verifying', 'installing', 'error'].includes(state));
-    updateButton.dataset.state = state;
-    const pct = Math.round(Math.min(1, Math.max(0, Number(update?.progress) || 0)) * 100);
-    updateButton.style.setProperty('--update-progress', state === 'downloading' ? pct : 30);
-    updateButton.title = t('update.buttonTitle', { version: update?.available || '' });
-    if (panel.open && activeTrigger === updateButton) {
-      if (update) renderUpdate();
-      else closePanel();
-    }
-  }
-
-  function renderUpdate() {
-    if (!update) return;
-    content.replaceChildren();
-    const card = el('div', null, 'updateCard');
-    const header = el('div', null, 'updateHeader');
-    header.append(el('span', t('update.panelTitle'), 'updateTitle'),
-      el('span', update.available ? `v${update.available}` : '', 'updateVersion'));
-    card.append(header);
-    if (update.notes) card.append(el('div', update.notes, 'updateNotes'));
-    if (busyUpdate()) {
-      const wrap = el('div', null, 'updateProgressWrap');
-      const track = el('div', null, 'updateProgressTrack');
-      const fill = el('div', null, 'updateProgressFill');
-      const pct = Math.round(Math.min(1, Math.max(0, Number(update.progress) || 0)) * 100);
-      if (update.state === 'downloading') fill.style.transform = `scaleX(${pct / 100})`;
-      else fill.classList.add('indeterminate');
-      track.append(fill);
-      wrap.append(track, el('div', t('update.' + update.state, { version: update.available, pct }), 'updateStatus'));
-      card.append(wrap);
-    }
-    if (update.state === 'error') card.append(el('div', update.error ? localizeError(update.error) : t('update.failed'), 'updateError'));
-    if (!busyUpdate()) {
-      const button = el('button', t('update.action'), 'updatePrimary');
-      button.onclick = async () => {
-        button.disabled = true;
-        try {
-          const result = await api('/api/update/install', 'POST');
-          onHostUpdate(result.update);
-          if (result?.ok && result.update?.state === 'available') closePanel();
-        } catch (error) {
-          onHostUpdate({ ...update, state: 'error', error: error.detail || error.message });
-        }
-      };
-      card.append(button);
-    }
-    content.append(card);
-  }
-
-  updateButton.onclick = () => {
-    if (update && openPanel(t('update.panelTitle'), updateButton)) renderUpdate();
-  };
 
   function closePanel() {
     if (!panel.open) return;
@@ -181,6 +123,7 @@ export function installPanels({
   document.addEventListener('pointerdown', (e) => {
     if (!panel.open) return;
     if (panel.contains(e.target) || toolbar.contains(e.target)) return;
+    if (panel.querySelector('details[open]')) return;
     closePanel();
   });
   document.addEventListener('keydown', (e) => {
@@ -315,18 +258,20 @@ export function installPanels({
       !a || !b || a.width !== b.width || a.height !== b.height || a.pixelWidth !== b.pixelWidth || a.pixelHeight !== b.pixelHeight;
     const renderModeControls = (hostData) => {
       if (!modeHost || !showModes) return;
+      if (modeHost.hidden) { disposeModes(); modeHost.replaceChildren(); return; }
       disposeModes();
       modeHost.replaceChildren();
       const generation = getSelectionGeneration();
       const modeChanged = (updated, applied) => {
         const prevDisplay = getDisplay();
-        if (!isSelectionCurrent(generation) || prevDisplay?.id !== updated.id) return;
+        if (!isSelectionCurrent(generation) || !prevDisplay) return;
+        if (prevDisplay.id !== updated.id && !(applied && prevDisplay.isVirtual && updated.isVirtual)) return;
         const resized = geometryChanged(prevDisplay, updated);
         const currentHost = getHost();
         if (currentHost?.displays) {
           setHost({
             ...currentHost,
-            displays: currentHost.displays.map((d) => (d.id === updated.id ? updated : d)),
+            displays: currentHost.displays.map((d) => (d.id === prevDisplay.id ? updated : d)),
           });
         }
         setDisplay(updated);
@@ -338,8 +283,9 @@ export function installPanels({
         } else if (applied) {
           syncOpenDisplayPanel?.(updated);
         }
+        if (!applied) return onHdrChange();
         const connState = getCurrent()?.pc?.connectionState;
-        if (applied && (updated.reconnectRequired || !getCurrent()?.id || connState === 'failed' || connState === 'disconnected' || connState === 'closed')) return connect();
+        if (hdrChanged() || updated.reconnectRequired || !getCurrent()?.id || connState === 'failed' || connState === 'disconnected' || connState === 'closed') return connect();
       };
       if (hostData.platform === 'windows') {
         disposeModes = windowsDisplayModes(modeHost, getDisplay(), modeChanged, () => getCurrent()?.id);
@@ -358,8 +304,14 @@ export function installPanels({
 
       const controlsBox = el('div', null, 'controlsSection');
       content.append(controlsBox);
+      let selectScale, selectResolution;
+      const syncResolution = (follow) => {
+        selectResolution(follow ? 'follow' : 'fixed');
+        modeHost.hidden = follow;
+        renderModeControls(getHost());
+      };
       if (!touchViewer) {
-        segmentedField(
+        selectScale = segmentedField(
           controlsBox,
           t('panel.scale'),
           [
@@ -371,13 +323,37 @@ export function installPanels({
             const prefs = getPrefs();
             if (!prefs || (prefs.view === mode && zoom.viewMode === mode)) return;
             prefs.view = mode;
+            if (selectResolution && mode === 'actual') {
+              prefs.followWindow = false;
+              syncResolution(false);
+            }
             save();
             zoom.setViewMode(mode);
+            if (mode === 'fit') scheduleVirtualResize();
           },
         );
       }
       if (showModes) {
         modeHost = el('div', null, 'modeHost');
+        if (!touchViewer && getDisplay().isVirtual && ['macos', 'windows'].includes(hostSnapshot.platform)) {
+          const follow = getPrefs().followWindow && getPrefs().view !== 'actual';
+          modeHost.hidden = follow;
+          selectResolution = segmentedField(controlsBox, t('mode.resolution'),
+            [['follow', t('mode.followWindow')], ['fixed', t('mode.fixed')]],
+            follow ? 'follow' : 'fixed', mode => {
+              const prefs = getPrefs();
+              if (!prefs) return;
+              prefs.followWindow = mode === 'follow';
+              if (prefs.followWindow && prefs.view === 'actual') {
+                prefs.view = 'fit';
+                selectScale('fit');
+                zoom.setViewMode('fit');
+              }
+              save();
+              syncResolution(prefs.followWindow);
+              scheduleVirtualResize();
+            });
+        }
         controlsBox.append(modeHost);
         renderModeControls(hostSnapshot);
       }
@@ -408,10 +384,12 @@ export function installPanels({
     const displayChanged =
       resized ||
       (latestDisplay &&
-        (Boolean(latestDisplay.canRestore) !== Boolean(prevDisplay.canRestore) ||
+        (Boolean(latestDisplay.hdr) !== Boolean(prevDisplay.hdr) ||
+          Boolean(latestDisplay.canRestore) !== Boolean(prevDisplay.canRestore) ||
           Boolean(latestDisplay.isVirtual) !== Boolean(prevDisplay.isVirtual)));
     if (displayChanged) {
       setDisplay(latestDisplay);
+      onHdrChange();
       refreshBadges();
       if (!touchViewer && resized && getPrefs()) zoom.setViewMode(getPrefs().view);
     }
@@ -423,15 +401,6 @@ export function installPanels({
     }
   }
   $('displayButton').onclick = () => openDisplayPanel($('displayButton'));
-
-  function preference(key, value) {
-    const prefs = getPrefs();
-    if (prefs[key] === value) return;
-    prefs[key] = value;
-    save();
-    refreshBadges();
-    connect();
-  }
 
   function updateLiveStream(payload, onSuccess) {
     const session = getCurrent();
@@ -469,6 +438,7 @@ export function installPanels({
     save();
     refreshBadges();
     syncDataSaverUi?.(currentPrefs.dataSaver);
+    if (hdrChanged()) return connect();
     const nextMaxSize = resolveOfferMaxSize(touchViewer, getDisplay(), currentPrefs.dataSaver);
     updateLiveStream({
       fps: mode.fps,
@@ -491,25 +461,22 @@ export function installPanels({
       touchViewer,
       input,
       getHost,
-      getDisplay,
       getPrefs,
       getSwapCtrlCmd,
       setSwapCtrlCmd,
       getCurrent,
       save,
-      preference,
       setDataSaver,
       refreshHud,
       subscribeRtcStats,
       getLatestRtcStats,
       closePanel,
-      showToast,
     });
     syncDataSaverUi = streamPanel.syncDataSaverUi;
     disposeStream = streamPanel.dispose;
   };
 
-  return { closePanel, openDisplayPanel, refreshUpdate, setDataSaver };
+  return { closePanel, openDisplayPanel, setDataSaver, syncDisplay: d => syncOpenDisplayPanel?.(d) };
 }
 
 export function initConnectionAuth({ showConnection, getHost, load }) {

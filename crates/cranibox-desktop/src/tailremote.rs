@@ -205,6 +205,21 @@ mod tests {
         resp
     }
 
+    fn http_post(addr: SocketAddr, path: &str) -> String {
+        let mut post = TcpStream::connect_timeout(&addr, Duration::from_secs(3)).unwrap();
+        post.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let payload = "{}";
+        let req = format!(
+            "POST {path} HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            payload.len(),
+            payload
+        );
+        post.write_all(req.as_bytes()).unwrap();
+        let mut offer_resp = String::new();
+        post.read_to_string(&mut offer_resp).unwrap();
+        offer_resp
+    }
+
     #[test]
     fn embedded_host_never_flags_loopback_proxy_as_same_device_and_serves_i18n() {
         let dir =
@@ -233,6 +248,14 @@ mod tests {
         assert!(index_resp.contains("src=\"app.js\""));
         assert!(index_resp.contains("\"sameDevice\":false"));
 
+        assert_eq!(status["version"], "2.5.1");
+        assert!(status.get("update").is_none());
+        assert!(!index_resp.contains("updateButton"));
+        for route in ["/api/update/check", "/api/update/install"] {
+            let response = http_post(addr, route);
+            assert!(response.starts_with("HTTP/1.1 404"), "{route}: {response}");
+        }
+
         // 3. /i18n/zh-Hans.json must be served locally without external CDN access
         let i18n_resp = http_get(addr, "/i18n/zh-Hans.json");
         assert!(
@@ -250,17 +273,7 @@ mod tests {
         assert!(!app_js.contains("const path = '/display/"));
 
         // 5. POST /api/offer with Host: localhost + Origin: http://localhost must never return 403
-        let mut post = TcpStream::connect_timeout(&addr, Duration::from_secs(3)).unwrap();
-        post.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-        let payload = "{}";
-        let req = format!(
-            "POST /api/offer HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            payload.len(),
-            payload
-        );
-        post.write_all(req.as_bytes()).unwrap();
-        let mut offer_resp = String::new();
-        post.read_to_string(&mut offer_resp).unwrap();
+        let offer_resp = http_post(addr, "/api/offer");
         assert!(
             offer_resp.starts_with("HTTP/1.1 400"),
             "expected 400 Invalid offer payload (not 403), got: {offer_resp}"

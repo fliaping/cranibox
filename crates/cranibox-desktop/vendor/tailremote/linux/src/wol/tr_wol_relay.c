@@ -1,4 +1,5 @@
 #include "tr_wol_internal.h"
+#include "tr_settings.h"
 #include "util/tr_curl.h"
 
 #include <ctype.h>
@@ -192,6 +193,11 @@ size_t tr_wol_probe_online_peers_deadline(const char *const *peer_ids,
             continue;
         }
         const char *name = tr_jv_str(tr_jv_get(root, "name"), "");
+        const char *raw_did = tr_jv_str(tr_jv_get(root, "deviceId"), "");
+        char dev_id_buf[64] = {0};
+        if (tr_settings_is_valid_device_id(raw_did)) {
+            snprintf(dev_id_buf, sizeof(dev_id_buf), "%s", raw_did);
+        }
         char dev_type_buf[32];
         snprintf(dev_type_buf, sizeof(dev_type_buf), "%s",
                  tr_jv_str(tr_jv_get(root, "deviceType"), "desktop"));
@@ -212,6 +218,7 @@ size_t tr_wol_probe_online_peers_deadline(const char *const *peer_ids,
             tr_wol_cached_peer_t *ce = &pending_updates[pending_n++];
             memset(ce, 0, sizeof(*ce));
             snprintf(ce->id, sizeof(ce->id), "%s", op->id);
+            if (dev_id_buf[0]) snprintf(ce->device_id, sizeof(ce->device_id), "%s", dev_id_buf);
             snprintf(ce->dns, sizeof(ce->dns), "%s", op->dns);
             snprintf(ce->name, sizeof(ce->name), "%s", op->name);
             snprintf(ce->device_type, sizeof(ce->device_type), "%s", dev_type_buf);

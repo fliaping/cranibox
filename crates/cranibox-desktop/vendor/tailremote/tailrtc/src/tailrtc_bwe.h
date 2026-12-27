@@ -117,6 +117,7 @@ typedef struct tailrtc_bwe_s {
     size_t ack_count;
     double acked_bps;
     double fast_acked_bps;
+    double burst_delivery_bps;
 
     /* Relative one-way queuing delay tracker (2-bucket windowed min-OWD) */
     int has_owd;

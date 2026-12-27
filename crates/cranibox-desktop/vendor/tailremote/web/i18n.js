@@ -1,4 +1,4 @@
-export const I18N_VERSION = '84054103a875';
+export const I18N_VERSION = 'cranibox-2.5.1-1';
 
 export const SUPPORTED_LOCALES = [
   'en',
@@ -72,6 +72,8 @@ const EN_DICT = {
   "conn.driverDisabled": "Enable Virtual Display Driver in Windows Device Manager, then reconnect.",
   "conn.waylandRequired": "No output available. This Wayland session does not support virtual displays.",
   "conn.noDisplay": "No display connected on this device.",
+  "conn.desktopUnavailable": "Sign in to your Linux desktop to start streaming.",
+  "conn.desktopRoot": "Sign in to your Linux desktop and run TailRemote as your regular user instead of root.",
   "conn.activeOtherTab": "This display is active in another tab.",
   "conn.noWebRTC": "This browser cannot show the remote desktop. Try another browser.",
   "conn.directionSwitched": "Control switched to the other desktop.",
@@ -127,20 +129,13 @@ const EN_DICT = {
   "panel.sendCad": "Send Ctrl+Alt+Del",
   "sas.requiresUnlock": "Enable Remote Unlock in the Windows TailRemote app to send Ctrl+Alt+Del.",
   "panel.advanced": "Advanced & diagnostics",
-  "panel.hdr": "HDR",
   "panel.swapCtrlCmd": "Swap Ctrl / Cmd",
   "panel.relayFixAction": "Copy AI fix prompt",
   "panel.relayFixCopied": "Copied",
-  "wol.section": "Offline devices on this LAN",
-  "wol.offline": "Offline",
-  "wol.wake": "Wake",
-  "time.justNow": "just now",
-  "time.minAgo": "{n}m ago",
-  "time.hourAgo": "{n}h ago",
-  "time.dayAgo": "{n}d ago",
-  "wol.sentVia": "Wake packet sent via {host}",
-  "wol.failed": "Could not wake device",
   "panel.relayFixPrompt": "Read https://tailremote.com/SKILL.md and diagnose why TailRemote on {host} is relayed via {path}{detail}, then help me switch to a direct P2P connection.",
+  "mode.resolution": "Resolution",
+  "mode.followWindow": "Follow window",
+  "mode.fixed": "Fixed",
   "mode.retina": "Retina",
   "mode.retinaAria": "Retina scaling",
   "mode.retinaNote": "macOS uses 1× or 2× scaling.",
@@ -184,17 +179,6 @@ const EN_DICT = {
   "transfer.etaMinutes": "{m}m {s}s left",
   "transfer.folderProgress": "{name}/ ({done}/{total} files)",
   "transfer.multiProgress": "{count} items ({done}/{total} files)",
-  "update.buttonAria": "Update host",
-  "update.buttonTitle": "Update host to v{version}",
-  "update.panelTitle": "New Version",
-  "update.action": "Update Host",
-  "update.downloading": "Downloading v{version}… {pct}%",
-  "update.verifying": "Verifying update…",
-  "update.installing": "Installing & restarting…",
-  "update.reconnectingTitle": "Updating host to v{version}…",
-  "update.reconnectingSub": "Reconnecting automatically once the host restarts.",
-  "update.completedToast": "Host updated to v{version}",
-  "update.failed": "Host update failed.",
 };
 
 const packs = Object.create(null);

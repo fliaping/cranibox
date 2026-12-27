@@ -26,6 +26,7 @@ add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../tailrtc" "${CMAKE_CURRENT_BINAR
 
 add_library(rtc STATIC
   host/json/Json.cpp
+  host/input/Stylus.cpp
   host/rtc/Input.cpp
   host/rtc/RtcMedia.cpp
   host/rtc/Session.cpp
@@ -64,8 +65,6 @@ add_library(tailremote_host STATIC
   host/Firewall.cpp
   host/WakeOnLAN.cpp
   host/I18n.cpp
-  host/updater/Updater.cpp
-  host/updater/UpdaterApply.cpp
   host/VirtualDisplay.cpp
   host/VirtualDisplayPackage.cpp
 )

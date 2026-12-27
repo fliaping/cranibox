@@ -117,7 +117,7 @@ enum class Key {
     // Wake-on-LAN
     DeviceOffline,
     DeviceWakeBtn,
-    DeviceWakeSentViaFmt,
+    DeviceWaking,
     DeviceWakeNoRelay,
     DeviceWakeFailed,
 

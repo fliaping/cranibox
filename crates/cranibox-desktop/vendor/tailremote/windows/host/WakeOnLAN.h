@@ -32,6 +32,7 @@ struct CachedPeerWol {
     std::string subnet;
     std::vector<LanInterface> lan;
     int64_t updatedAt = 0;
+    std::string deviceId;
 };
 
 struct WakeResult {

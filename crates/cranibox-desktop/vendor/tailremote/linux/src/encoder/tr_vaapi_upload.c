@@ -478,6 +478,8 @@ static bool init_vpp(tr_vaapi_ctx_t *enc) {
         return false;
     }
 
+    enc->dmabuf_prime2_unsupported =
+        !tr_vaapi_config_supports_drm_prime2(&enc->libs, enc->dpy, enc->vpp_cfg_id);
     enc->vpp_ready = true;
     return true;
 }
@@ -725,6 +727,13 @@ cleanup:
 int tr_vaapi_import_dmabuf_via_vpp(tr_vaapi_ctx_t *enc, const tr_frame_t *frame) {
     if (!init_vpp(enc)) {
         fprintf(stderr, "[vaapi] VA-VPP not available for DMA-BUF conversion\n");
+        return -1;
+    }
+    if (enc->dmabuf_prime2_unsupported) {
+        if (!enc->dmabuf_prime2_logged) {
+            enc->dmabuf_prime2_logged = true;
+            fprintf(stderr, "[vaapi] DRM_PRIME_2 import unsupported by VA-API driver\n");
+        }
         return -1;
     }
 

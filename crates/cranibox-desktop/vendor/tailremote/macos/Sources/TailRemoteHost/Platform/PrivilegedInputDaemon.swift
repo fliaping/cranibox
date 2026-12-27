@@ -60,11 +60,16 @@ final class PrivilegedInputClient: @unchecked Sendable {
         ])
     }
 
-    func forward(sessionID: String, display: CGDirectDisplayID, data: Data) -> Bool {
+    func forward(
+        sessionID: String,
+        display: CGDirectDisplayID,
+        data: Data,
+        willSend: (() -> Void)? = nil
+    ) -> Bool {
         guard let line = Self.buildForwardLine(sessionID: sessionID, display: display, data: data) else {
             return false
         }
-        return sendLine(line)
+        return sendLine(line, willSend: willSend)
     }
 
     func release(sessionID: String) {
@@ -91,11 +96,30 @@ final class PrivilegedInputClient: @unchecked Sendable {
         }
     }
 
-    private func sendLine(_ line: String, connectIfNeeded: Bool = true) -> Bool {
+    private func isSocketDisconnectedLocked() -> Bool {
+        guard fd >= 0 else { return true }
+        var byte: UInt8 = 0
+        let r = Darwin.recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT)
+        if r == 0 { return true }
+        if r < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR {
+            return true
+        }
+        return false
+    }
+
+    private func sendLine(
+        _ line: String,
+        connectIfNeeded: Bool = true,
+        willSend: (() -> Void)? = nil
+    ) -> Bool {
         return lock.withLock {
+            if fd >= 0 && isSocketDisconnectedLocked() {
+                closeConnectionLocked()
+            }
             if fd < 0 {
                 guard connectIfNeeded, connectLocked() else { return false }
             }
+            willSend?()
             if sendBytesLocked(line) { return true }
             closeConnectionLocked()
             guard connectIfNeeded, connectLocked() else { return false }
@@ -508,12 +532,12 @@ enum PrivilegedInputDaemon {
             onDispatch: { sessionKey, displayID, payloadData in
                 DispatchQueue.main.sync {
                     PlatformPower.wakeDisplay(minInterval: 1.0)
-                    let session = sessions[sessionKey] ?? {
-                        let created = PlatformInputSession(display: displayID)
-                        sessions[sessionKey] = created
-                        return created
-                    }()
-                    session.handleDirect(payloadData)
+                    dispatchSessionFrame(
+                        sessions: &sessions,
+                        sessionKey: sessionKey,
+                        displayID: displayID,
+                        payloadData: payloadData
+                    )
                 }
             },
             onReleaseAll: {
@@ -523,6 +547,25 @@ enum PrivilegedInputDaemon {
                 }
             }
         )
+    }
+
+    static func dispatchSessionFrame(
+        sessions: inout [String: PlatformInputSession],
+        sessionKey: String,
+        displayID: CGDirectDisplayID,
+        payloadData: Data,
+        makeSession: (CGDirectDisplayID) -> PlatformInputSession = { PlatformInputSession(display: $0) }
+    ) {
+        let session: PlatformInputSession
+        if let existing = sessions[sessionKey] {
+            existing.setDisplay(displayID)
+            session = existing
+        } else {
+            let created = makeSession(displayID)
+            sessions[sessionKey] = created
+            session = created
+        }
+        session.handleDirect(payloadData)
     }
 
     static func processClientStream(

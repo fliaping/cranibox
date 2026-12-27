@@ -246,7 +246,7 @@ inline std::string resolvePeerDisplayName(
 bool isTailscaleInstalled();
 bool tailscale(std::wstring args, std::string& out, std::string& err, TailnetErrKind* kindOut = nullptr);
 struct TailnetPeer {
-    std::string id, name, hostName, dns, os, curAddr, peerRelay, relay, url, deviceType, lastSeen;
+    std::string id, deviceId, name, hostName, dns, os, curAddr, peerRelay, relay, url, deviceType, lastSeen;
     bool online = true;
     bool active = false;
     bool available = true;
@@ -342,7 +342,6 @@ std::string deviceType();
 bool launchAtLogin();
 void ensureDefaultLaunchAtLogin();
 std::string resolvedLanguage();
-std::string skippedUpdateVersion();
 bool saveSettings(JsonVal, std::string* err = nullptr);
 bool configureServe(const Tailnet&, std::string& err, TailnetErrKind* kindOut = nullptr);
 

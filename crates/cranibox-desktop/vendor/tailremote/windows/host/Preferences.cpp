@@ -110,12 +110,6 @@ std::string deviceType() {
 std::string resolvedLanguage() {
     return i18n::detectSystemLanguage();
 }
-std::string skippedUpdateVersion() {
-    auto doc = settings::read();
-    if (auto v = doc["skippedUpdateVersion"]; v.isString())
-        return v.str();
-    return {};
-}
 bool saveSettings(JsonVal settings, std::string* err) {
     if (auto login = settings["launchAtLogin"]; login.isBool()) {
         if (login.boolean()) {
@@ -130,16 +124,6 @@ bool saveSettings(JsonVal settings, std::string* err) {
             return false;
         }
         markLoginItemConfigured();
-    }
-    auto skippedVal = settings["skippedUpdateVersion"];
-    if (skippedVal.isString()) {
-        if (!settings::update([&](MutJsonVal root) {
-            auto v = skippedVal.str();
-            if (v.empty()) root.erase("skippedUpdateVersion");
-            else root.set("skippedUpdateVersion", v);
-        }, err)) {
-            return false;
-        }
     }
     return true;
 }

@@ -9,6 +9,10 @@
 
 #ifdef TAILREMOTE_HAS_SDBUS
 #include <systemd/sd-bus.h>
+
+#define TR_MUTTER_REMOTE_DESKTOP "org.gnome.Mutter.RemoteDesktop"
+bool tr_portal_name_has_owner(sd_bus *bus, const char *name, uint64_t timeout_us);
+bool tr_portal_wake_gnome(sd_bus *bus, const atomic_bool *cancel);
 #endif
 
 #define TR_PORTAL_DEST       "org.freedesktop.portal.Desktop"

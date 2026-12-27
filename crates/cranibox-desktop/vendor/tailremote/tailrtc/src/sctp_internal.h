@@ -45,8 +45,8 @@
 #define SCTP_MAX_CHUNK_PAYLOAD 1024u
 #define SCTP_TX_WINDOW         512u
 #define SCTP_TX_MASK           (SCTP_TX_WINDOW - 1u)
-#define SCTP_RX_OOO_SLOTS      128u
-#define SCTP_RX_OOO_MASK       (SCTP_RX_OOO_SLOTS - 1u)
+#define SCTP_RX_RWND           8192u
+#define SCTP_RX_BITMAP_BYTES   8192u /* 16-bit SACK offsets */
 #define SCTP_TX_MSG_RING_CAP   32u
 #define SCTP_TX_MSG_BUF_CAP    524288u /* 512 KiB zero-alloc message queue */
 #define SCTP_MAX_STREAMS       64u
@@ -75,15 +75,13 @@ typedef struct sctp_tx_chunk_s {
 } sctp_tx_chunk_t;
 
 typedef struct sctp_rx_ooo_s {
-    uint8_t valid;
-    uint8_t delivered;
-    uint8_t flags;
+    uint32_t tsn;
+    uint32_t ppid;
     uint16_t stream_id;
     uint16_t stream_seq;
     uint16_t len;
-    uint32_t tsn;
-    uint32_t ppid;
-    uint8_t data[1200];
+    uint8_t flags;
+    uint8_t reserved;
 } sctp_rx_ooo_t;
 
 typedef struct sctp_tx_msg_desc_s {
@@ -121,7 +119,10 @@ struct tailrtc_sctp_s {
     uint64_t rto_ms;
     uint64_t sack_expire_ms;
     int sack_pending;
+    int in_feed;
+    int sack_now;
     uint32_t rx_unacked_pkts;
+    uint32_t rx_ooo_count;
     uint32_t dup_tsns[8];
     size_t dup_tsn_count;
 
@@ -133,7 +134,7 @@ struct tailrtc_sctp_s {
     _Atomic int established_atomic;
     _Atomic int dc_open_atomic;
     _Atomic uint16_t dc_stream_id_atomic;
-    uint64_t interactive_streams;
+    uint64_t bulk_streams;
 
     /* Outbound in-flight chunk ring (I/O-thread-only) */
     sctp_tx_chunk_t tx_chunks[SCTP_TX_WINDOW];
@@ -151,7 +152,11 @@ struct tailrtc_sctp_s {
     uint8_t tx_msg_buf[SCTP_TX_MSG_BUF_CAP];
 
     /* Inbound out-of-order chunk buffer & ordered message reassembly */
-    sctp_rx_ooo_t rx_ooo[SCTP_RX_OOO_SLOTS];
+    uint8_t rx_received[SCTP_RX_BITMAP_BYTES];
+    uint32_t rx_high_tsn;
+    uint32_t rx_used;
+    uint32_t rx_buffered;
+    uint8_t rx_ooo[SCTP_RX_RWND * (sizeof(sctp_rx_ooo_t) + 1u)];
     int rx_msg_in_progress;
     uint16_t rx_msg_stream_id;
     uint16_t rx_msg_stream_seq;
@@ -206,6 +211,7 @@ int sctp_send_raw_packet(tailrtc_sctp_t *sctp,
 
 /* DATA / SACK / FORWARD-TSN / DCEP / TX queue (sctp_data.c) */
 void sctp_send_sack(tailrtc_sctp_t *sctp);
+void sctp_request_sack(tailrtc_sctp_t *sctp);
 int sctp_send_data_chunk(tailrtc_sctp_t *sctp, const sctp_tx_chunk_t *c);
 void sctp_flush_tx(tailrtc_sctp_t *sctp, uint64_t now_ms);
 int sctp_enqueue_chunks(tailrtc_sctp_t *sctp,

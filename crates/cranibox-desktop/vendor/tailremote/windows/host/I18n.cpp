@@ -134,7 +134,7 @@ constexpr char kEnBlob[] =
     "Copied · Paste to AI\0"
     "Offline\0"
     "Wake\0"
-    "Wake packet sent via {host}\0"
+    "Waking up…\0"
     "No LAN relay\0"
     "Wake failed\0"
     "just now\0"

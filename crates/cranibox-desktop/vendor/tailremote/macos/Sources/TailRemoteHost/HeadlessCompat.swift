@@ -124,23 +124,3 @@ enum PeerDiscovery {
         completion(nil)
     }
 }
-
-@HostActor
-final class AppUpdater {
-    static let shared = AppUpdater()
-    var onStateChanged: (([String: Any]) -> Void)?
-
-    func checkIfStale() {}
-
-    func remoteStatusPayload() -> [String: Any] {
-        ["state": "idle", "available": false, "managedBy": "cranibox"]
-    }
-
-    func checkForUpdates(manual: Bool, showAlerts: Bool, completion: @escaping @Sendable (String?) -> Void) {
-        completion(nil)
-    }
-
-    func installAvailableForRemote() -> Bool {
-        false
-    }
-}

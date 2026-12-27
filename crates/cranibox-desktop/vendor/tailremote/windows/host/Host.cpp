@@ -44,8 +44,9 @@ void registerPeersRoute(http::Server& server, HostState& state, std::function<vo
             auto outDoc = MutJsonDoc::array();
             for (const auto& p : list) {
                 auto row = outDoc.root().pushObj();
-                row.set("id", p.id)
-                   .set("name", p.name)
+                row.set("id", p.id);
+                if (!p.deviceId.empty()) row.set("deviceId", p.deviceId);
+                row.set("name", p.name)
                    .set("dns", p.dns)
                    .set("os", p.os)
                    .set("url", p.url.empty() ? (p.dns.empty() ? std::string() : ("https://" + p.dns + ":7443")) : p.url)
@@ -135,7 +136,6 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     auto& authFailures = state.authFailures;
     auto& rtc = state.rtc;
     auto& transfer = state.transfer;
-    auto& updaterMgr = state.updaterMgr;
     auto& sessions = state.sessions;
     auto& restorePending = state.restorePending;
     auto& idleSince = state.idleSince;
@@ -152,19 +152,28 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
             authority = net.authority;
             directOn = directCfg.enabled;
         }
+        const bool hasDirect = directOn && directServer && boundDirectPort > 0;
+        std::string hostIP;
+        if (hasDirect) {
+            auto ifaces = listDirectInterfaces();
+            if (!ifaces.empty()) hostIP = ifaces.front().address;
+        }
+        const std::string devId = settings::loadOrCreateDeviceId();
+        if (!authority.empty() && hasDirect && !hostIP.empty()) {
+            directMdns.start(deviceName(), hostIP, boundDirectPort, "http", "https://" + authority, devId);
+            return;
+        }
         if (!authority.empty()) {
             uint16_t servePort = 7443;
             if (auto colon = authority.rfind(':'); colon != std::string::npos) {
                 unsigned long parsed = std::strtoul(authority.c_str() + colon + 1, nullptr, 10);
                 if (parsed > 0 && parsed <= 65535) servePort = static_cast<uint16_t>(parsed);
             }
-            directMdns.start(deviceName(), {}, servePort, {}, "https://" + authority);
+            directMdns.start(deviceName(), {}, servePort, {}, "https://" + authority, devId);
             return;
         }
-        if (directOn && directServer && boundDirectPort > 0) {
-            auto ifaces = listDirectInterfaces();
-            std::string hostIP = ifaces.empty() ? std::string{} : ifaces.front().address;
-            directMdns.start(deviceName(), hostIP, boundDirectPort, "http");
+        if (hasDirect) {
+            directMdns.start(deviceName(), hostIP, boundDirectPort, "http", {}, devId);
             return;
         }
         directMdns.stop();
@@ -251,51 +260,6 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                constantTimeEqual(r.get_header_value(settings::kLocalKeyHeader), state.localKey);
     };
     registerTailnetAuth(server, state);
-    updaterMgr.setOnStateChanged([&](const updater::RemoteSnapshot& snap) {
-        if (quitting) return;
-        uint8_t stateCode = 0;
-        switch (snap.phase) {
-        case updater::RemotePhase::Idle:        stateCode = 0; break;
-        case updater::RemotePhase::Available:   stateCode = 2; break;
-        case updater::RemotePhase::Downloading: stateCode = 3; break;
-        case updater::RemotePhase::Verifying:   stateCode = 4; break;
-        case updater::RemotePhase::Installing:  stateCode = 5; break;
-        case updater::RemotePhase::Error:       stateCode = 6; break;
-        }
-        uint8_t progressPct = 255u;
-        if (std::isfinite(snap.progress)) {
-            const double clamped = std::max(0.0, std::min(1.0, snap.progress));
-            progressPct = static_cast<uint8_t>(std::lround(clamped * 100.0));
-        }
-        const std::string_view avail = (snap.phase != updater::RemotePhase::Idle) ? std::string_view(snap.available) : std::string_view{};
-        const std::string_view err = (snap.phase == updater::RemotePhase::Error) ? std::string_view(snap.error) : std::string_view{};
-        const std::string_view notes = (snap.phase != updater::RemotePhase::Idle) ? std::string_view(snap.notes) : std::string_view{};
-        const uint16_t availLen = static_cast<uint16_t>(std::min<size_t>(avail.size(), 0xFFFFu));
-        const uint16_t errLen = static_cast<uint16_t>(std::min<size_t>(err.size(), 0xFFFFu));
-        const uint16_t notesLen = static_cast<uint16_t>(std::min<size_t>(notes.size(), 0xFFFFu));
-        std::vector<uint8_t> frame;
-        frame.reserve(9u + availLen + errLen + notesLen);
-        frame.push_back(0x16u);
-        frame.push_back(stateCode);
-        frame.push_back(progressPct);
-        frame.push_back(static_cast<uint8_t>(availLen & 0xFFu));
-        frame.push_back(static_cast<uint8_t>((availLen >> 8) & 0xFFu));
-        frame.insert(frame.end(), avail.data(), avail.data() + availLen);
-        frame.push_back(static_cast<uint8_t>(errLen & 0xFFu));
-        frame.push_back(static_cast<uint8_t>((errLen >> 8) & 0xFFu));
-        frame.insert(frame.end(), err.data(), err.data() + errLen);
-        frame.push_back(static_cast<uint8_t>(notesLen & 0xFFu));
-        frame.push_back(static_cast<uint8_t>((notesLen >> 8) & 0xFFu));
-        frame.insert(frame.end(), notes.data(), notes.data() + notesLen);
-        std::vector<std::shared_ptr<Session>> targets;
-        {
-            std::lock_guard lock(mutex);
-            targets.reserve(sessions.size());
-            for (const auto& [k, active] : sessions) targets.push_back(active.session);
-        }
-        for (const auto& s : targets) s->sendBinary(frame);
-    });
-
     auto stopDirectServer = [&] {
         std::lock_guard dlock(directServerMutex);
         directMdns.stop();
@@ -415,7 +379,6 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
 
     registerCommonRoutes(server, false, state);
     registerPeersRoute(server, state, [&] {
-        if (!test) updaterMgr.checkIfStale(resolvedLanguage(), skippedUpdateVersion());
     });
     server.Post("/api/settings", [&](const Req& r,Res& res){
         if (!state.local(r) || test) return replyError(res, "Local settings required", 403);
@@ -548,7 +511,6 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                 powerActive = hasSessions;
                 if (powerActive) {
                     transfer.syncSequence();
-                    if (!test) updaterMgr.checkIfStale(resolvedLanguage(), skippedUpdateVersion());
                 }
                 SetThreadExecutionState(powerActive
                     ? (ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED)
@@ -576,9 +538,6 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                 HRESULT hrCom = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
                 rtc.ensureHevcSupported();
                 if (SUCCEEDED(hrCom)) CoUninitialize();
-            }
-            if (!test && (ticks == 50 || ticks % 108000 == 0)) {
-                updaterMgr.checkAsync(resolvedLanguage(), skippedUpdateVersion());
             }
             if (hasSessions && ticks % 2 == 0) {
                 if (auto event = transfer.pollClipboard()) {
@@ -608,7 +567,6 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     maintenance.request_stop();
     maintenance.join();
     directMdns.stop();
-    updaterMgr.setOnStateChanged(nullptr);
     sessions.clear();
     if (state.physicalModes) restoreModes();
     return true;
