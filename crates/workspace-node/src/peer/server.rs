@@ -306,6 +306,34 @@ async fn nodes(State(app): State<App>, Extension(caller): Extension<Caller>) -> 
     }
     Json(answer)
 }
+async fn exchange(
+    State(app): State<App>,
+    Extension(caller): Extension<Caller>,
+    encrypted: Option<Extension<Encrypted>>,
+    Path(node): Path<String>,
+    Json(request): Json<crate::transfers::Request>,
+) -> Result<Json<Value>, Failure> {
+    check_target(&app, &node)?;
+    if encrypted.is_none() || !caller.grant.peer.as_ref().is_some_and(|p| p.verified) {
+        return Err(failure(
+            StatusCode::FORBIDDEN,
+            "Verified encrypted pairing required",
+        ));
+    }
+    let permit = app
+        .streams
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| failure(StatusCode::TOO_MANY_REQUESTS, "Device busy"))?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        crate::transfers::serve(&app.path, &caller.node, &caller.grant.credential, request)
+    })
+    .await
+    .map_err(|_| failure(StatusCode::SERVICE_UNAVAILABLE, "Transfer stopped"))?
+    .map(Json)
+    .map_err(|e| failure(StatusCode::CONFLICT, &e.to_string()))
+}
 /// One chunk of `cranibox push`. Writing files is part of the `exec` grant.
 async fn file_write(
     State(app): State<App>,
@@ -1012,6 +1040,10 @@ pub(crate) fn mesh_router(app: App, network_discovery: bool) -> Router {
             post(file_write).layer(DefaultBodyLimit::max(
                 agent_workspace_runtime::peers::files::MAX_WIRE,
             )),
+        )
+        .route(
+            "/nodes/{node}/exchange",
+            post(exchange).layer(DefaultBodyLimit::max(1024 * 1024)),
         )
         .route("/nodes/{node}/files/read", post(file_read))
         .route("/nodes/{node}/files/list", post(file_list))

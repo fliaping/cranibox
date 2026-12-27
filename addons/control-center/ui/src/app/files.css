@@ -1,0 +1,84 @@
+.cb-file-line,
+.cb-file-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+}
+.cb-file-line small,
+.cb-file-right small {
+  display: block;
+  color: var(--muted);
+  margin-top: 3px;
+}
+.cb-file-line progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  accent-color: var(--primary);
+  margin: 7px 0;
+}
+.cb-file-name {
+  color: var(--accent-text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.cb-file-drop {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  background: var(--accent-soft);
+  padding: 22px 12px;
+  border-radius: var(--radius-lg);
+  border: 1px dashed var(--border-strong);
+  overflow-wrap: anywhere;
+}
+.cb-file-drop > svg {
+  color: var(--accent-text);
+}
+.cb-file-right {
+  cursor: pointer;
+  align-items: start;
+  border: 1px solid var(--border);
+  padding: 12px;
+  border-radius: var(--radius);
+}
+.cb-file-right:has(:checked) {
+  background: var(--accent-soft);
+  border-color: var(--accent-text);
+}
+.cb-file-right input,
+.cb-file-drop input {
+  accent-color: var(--primary);
+  margin: 3px 6px 0 0;
+}
+.cb-file-path,
+.cx-sheet .cx-input {
+  display: block;
+  font-family: ui-monospace, monospace;
+  padding: 10px;
+  background: var(--surface-raised);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: var(--text-xs);
+}
+.cx-device[data-drop="true"] {
+  outline: 2px dashed var(--accent-text);
+  background: var(--accent-soft);
+}
+@media (max-width: 560px) {
+  .cb-file-line {
+    gap: 4px;
+  }
+  .cb-file-line .cx-card-icon {
+    display: none;
+  }
+  .cb-file-drop .cx-actions {
+    flex-wrap: wrap;
+  }
+}

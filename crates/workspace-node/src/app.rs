@@ -1120,17 +1120,17 @@ async fn route(
     if path == "/access" || path.starts_with("/access/") {
         if let Some(service) = service.as_ref() {
             let local = service.local()?;
-            return crate::access::api::route(
-                local.config_path(),
-                method,
-                path,
-                query,
-                body,
-                None,
-            )
-            .await;
+            return crate::access::api::route(local.config_path(), method, path, query, body, None)
+                .await;
         }
         return cranibox_contracts::mock::access_route(method, path, body);
+    }
+    if path == "/exchange" && method == "POST" {
+        let local = service
+            .as_ref()
+            .ok_or_else(|| unavailable("Local device required"))?
+            .local()?;
+        return crate::transfers::route(local.config_path(), body).await;
     }
     if path == "/update" || path.starts_with("/update/") {
         let local = service.as_ref().map(|s| s.local()).transpose()?;

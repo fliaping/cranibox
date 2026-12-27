@@ -15,6 +15,7 @@ import { useTerminalWindow } from "../terminal/TerminalWindowContext";
 import { useWorkspace } from "../workspace";
 import { Capabilities } from "./Capabilities";
 import { Settings } from "./Connections";
+import { Transfers } from "./Files";
 import { DeviceDetail } from "./DeviceDetail";
 import { devicePath, Devices } from "./Home";
 import { AgentAccess, IdentitySettings } from "./Identity";
@@ -40,6 +41,7 @@ function pages(waiting: number): Page[] {
     { path: "/app/agents", section: "agents", title: t => t("Agent 中心", "Agents"), element: <Agents /> },
     { path: "/app/sessions", section: "sessions", title: t => t("会话", "Sessions"), element: <Sessions /> },
     { path: "/app/devices", section: "devices", title: t => t("设备", "Devices"), element: <Devices /> },
+    { path: "/app/transfers", section: "devices", title: t => t("传输中心", "Transfers"), element: <Transfers /> },
     { path: "/app/setup", section: "devices", title: t => t("设置向导", "Setup guide"), element: <SetupGuide /> },
     // Inbox: everything that waits for a decision, and the record of what was decided.
     { path: "/app/inbox", section: "inbox", title: t => t("审批", "Approvals"), heading: true, description: t => t("核对设备配对、工具调用和屏幕控制请求。", "Review pairing, agent tool and screen control requests."), element: <Approvals /> },

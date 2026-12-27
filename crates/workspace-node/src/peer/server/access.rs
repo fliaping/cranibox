@@ -108,6 +108,8 @@ fn capabilities(path: &str) -> Option<Vec<Capability>> {
         return Some(vec![]);
     }
     Some(match segments[2] {
+        // The exchange handler requires its own per-credential grants, even for owners.
+        "exchange" if segments.len() == 3 => vec![],
         "terminal" => vec![Terminals],
         "exec" | "executions" | "files" => vec![Exec],
         "projects" => {

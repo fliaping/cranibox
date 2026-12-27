@@ -67,7 +67,7 @@ test('device detail has overview, desktop, browser and access tabs', async ({ pa
   await expect(page.locator('.vnc-toolbar')).toHaveCount(0);
   await server.locator('.cx-device-name').click();
   const tabs = page.getByRole('navigation', { name: 'Device sections' });
-  await expect(tabs.getByRole('link')).toHaveText(['Overview', 'Desktop', 'Browser', 'Access']);
+  await expect(tabs.getByRole('link')).toHaveText(['Overview', 'Desktop', 'Files', 'Browser', 'Access']);
   await tabs.getByRole('link', { name: 'Desktop', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Open in new window' })).toBeEnabled();
   await page.getByRole('button', { name: 'Show here' }).click();

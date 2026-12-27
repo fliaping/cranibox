@@ -10,6 +10,7 @@ pub mod node;
 pub mod pair_url;
 pub mod peer;
 pub mod settings;
+mod transfers;
 pub mod update;
 
 pub mod models;

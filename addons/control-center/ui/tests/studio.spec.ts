@@ -192,3 +192,39 @@ test('device list and map keep platform marks for aliases and offline devices', 
   await page.getByRole('button', { name: 'List', exact: true }).click();
   for (const os of systems) await expect(page.locator('.cx-device-list [data-device-os="' + os + '"]').first()).toBeVisible();
 });
+
+test('file sharing, resumed blocks and downloads are independent of desktop and terminal', async ({page})=>{
+ const rights={read:true,write:true,manage:true,receive:true};
+ let saved=false,failed=false;const blocks:number[]=[];
+ const data=Buffer.alloc(600000, 43);
+ const {createHash}=await import('node:crypto');const digest=createHash('sha256').update(data).digest('hex');
+ await page.route('**/api/v1/app/exchange',async route=>{
+   const b=route.request().postDataJSON();if (b.action==='history') return route.fulfill({json:{entries:[]}});expect(b.node).toBe(server);
+   const reply=(json:unknown)=>route.fulfill({json});
+   if(b.action==='policy')return reply({rights:{...rights,read:false},folder:'Downloads/CraniBox/test'});
+   if(b.action==='save'){saved=b.rights.read;return reply({rights:b.rights,folder:'Downloads/CraniBox/test'});}
+   if(b.action==='info')return reply({rights});
+   if(b.action==='list')return reply({entries:[{name:'agent.bin',size:data.length,folder:false}]});
+   if(b.action==='read'){const end=Math.min(b.offset+524288,data.length);return reply({size:data.length,data:data.subarray(b.offset,end).toString('base64'),sha256:digest,eof:end===data.length});}
+   if(b.action==='begin')return reply({received:failed?524288:0});
+   if(b.action==='chunk'){
+    blocks.push(b.offset);expect(b.sha256).toBe(digest);
+    if(b.offset&&!failed){failed=true;return route.fulfill({status:409,json:{message:'Interrupted'}});}
+    const received=b.offset+Buffer.from(b.data,'base64').length;return reply({received,done:received===data.length});
+   }
+   return reply({});
+ });
+ await visit(page,'device/'+server+'/files');
+ await page.getByRole('checkbox',{name:/Read/}).check();await page.getByText('Save sharing').click();await expect.poll(()=>saved).toBe(true);
+ await page.getByLabel('Choose files').setInputFiles({name:'local.bin',buffer:data,mimeType:'application/octet-stream'});
+ await page.getByRole('button',{name:'Resume'}).click();
+ await expect(page.getByText(/Completed/)).toBeVisible();expect(blocks).toEqual([0,524288,524288]);
+ const download=page.waitForEvent('download');await page.getByRole('button',{name:'Download agent.bin'}).click();
+ const path=await (await download).path();const {readFile}=await import('node:fs/promises');expect((await readFile(path)).equals(data)).toBe(true);
+ await page.getByRole('link',{name:'Transfers'}).first().click();await expect(page.locator('main')).toContainText('local.bin');await expect(page.locator('main')).toContainText('agent.bin');
+});
+test('drop on a device without receive permission cannot start a transfer',async({page})=>{
+ const actions:string[]=[];await page.route('**/api/v1/app/exchange',route=>{actions.push(route.request().postDataJSON().action);return route.fulfill({json:{rights:{receive:false,write:false}}});});
+ await visit(page,'devices');await page.getByRole('region',{name:'Home server',exact:true}).evaluate(el=>{const dataTransfer=new DataTransfer();dataTransfer.items.add(new File(['abc'],'file.txt'));el.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer}));});
+ await expect(page.getByText('Receiving files is disabled on that device.')).toBeVisible();expect(actions).toEqual(['info']);
+});

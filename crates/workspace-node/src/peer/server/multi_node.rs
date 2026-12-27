@@ -374,6 +374,83 @@ mod access_policy {
     }
 
     #[tokio::test]
+    async fn exchange_uses_its_own_grant_and_rechecks_every_block() {
+        use crate::transfers::route;
+        use sha2::{Digest, Sha256};
+        let f = Fixture::new().await;
+        let peers = &f.running.app.path;
+        let target = &f.running.app.node;
+        let path = format!("/api/v1/mesh/nodes/{target}/exchange");
+        Config::update(peers, |c| {
+            c.grants.get_mut(&f.caller).unwrap().permissions = Permissions {
+                desktop: true,
+                ..Default::default()
+            };
+            Ok(())
+        })
+        .unwrap();
+        let grant = |rights: Value| {
+            route(
+                peers,
+                json!({"action":"save","rights":rights,"node":f.caller}),
+            )
+        };
+        let call = |body| f.call("POST", &path, body);
+        let mut req = json!({"node":target,"action":"chunk","path":"Inbox/project/a.txt","size":4,"sha256":format!("{:x}",Sha256::digest(b"data")),"data":STANDARD.encode(b"da")});
+        assert!(!call(req.clone()).await.0.is_success());
+        grant(json!({"receive":true})).await.unwrap();
+        assert_eq!(
+            f.call_encrypted("POST", &path, req.clone(), false).await.0,
+            StatusCode::FORBIDDEN
+        );
+        let list = json!({"node":target,"action":"list"});
+        assert!(!call(list.clone()).await.0.is_success());
+        let mut outside = req.clone();
+        outside["path"] = json!("other.txt");
+        assert!(!call(outside).await.0.is_success());
+        let (_, ack) = call(req.clone()).await;
+        assert_eq!(ack["received"], 2, "{ack}");
+        req["offset"] = json!(2);
+        req["data"] = json!(STANDARD.encode(b"ta"));
+        grant(json!({})).await.unwrap();
+        assert!(!call(req.clone()).await.0.is_success());
+        grant(json!({"receive":true})).await.unwrap();
+        let mut begin = req.clone();
+        begin["action"] = json!("begin");
+        assert_eq!(call(begin).await.1["received"], 2);
+        let (_, done) = call(req.clone()).await;
+        assert_eq!(done["done"], true, "{done}");
+        assert!(!call(req.clone()).await.0.is_success());
+        let read = json!({"node":target,"action":"read","path":req["path"]});
+        assert!(!call(read.clone()).await.0.is_success());
+        grant(json!({"read":true})).await.unwrap();
+        assert_eq!(call(read).await.1["data"], STANDARD.encode(b"data"));
+        let mv = json!({"node":target,"action":"move","path":req["path"],"to":"new.txt"});
+        assert!(!call(mv.clone()).await.0.is_success());
+        grant(json!({"manage":true})).await.unwrap();
+        assert!(call(mv).await.0.is_success());
+        assert!(
+            call(json!({"node":target,"action":"remove","path":"new.txt"}))
+                .await
+                .0
+                .is_success()
+        );
+        Config::update(peers, |c| {
+            let g = c.grants.get_mut(&f.caller).unwrap();
+            let mut next = Grant::issue("new-credential", g.permissions.clone());
+            next.peer = g.peer.clone();
+            *g = next;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            call(json!({"node":target,"action":"info"})).await.1["rights"]["manage"],
+            false
+        );
+        f.running.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn default_off_and_nested_routes_are_enforced() {
         let f = Fixture::new().await;
         // The caller is one of the owner's devices, which start at "ask": turn everything
@@ -1081,4 +1158,93 @@ mod access_policy {
         assert_eq!(approved["state"], "approved");
         f.running.shutdown().await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn exchange_over_noise_with_only_a_desktop_grant() {
+    use crate::transfers::route;
+    use agent_workspace_runtime::peers::config::Permissions;
+    use sha2::{Digest, Sha256};
+    let root = tempfile::tempdir().unwrap();
+    let a = root.path().join("sender/peers.json");
+    let b = root.path().join("receiver/peers.json");
+    for path in [&a, &b] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        Config::update(path, |_| Ok(())).unwrap();
+    }
+    let mut sender = Pinned::new(Config::identity(&a).unwrap().public().clone());
+    sender.verified = true;
+    let mut dest = Pinned::new(Config::identity(&b).unwrap().public().clone());
+    dest.verified = true;
+    let from = sender.identity.node_id.clone();
+    let node = dest.identity.node_id.clone();
+    let secret = config::token();
+    Config::update(&b, |cfg| {
+        cfg.listener = Some(Listener {
+            address: "127.0.0.1:0".parse()?,
+            allow_insecure: false,
+        });
+        let mut grant = Grant::issue(
+            &secret,
+            Permissions {
+                desktop: true,
+                ..Default::default()
+            },
+        );
+        grant.peer = Some(sender);
+        cfg.grants.insert(from.clone(), grant);
+        Ok(())
+    })
+    .unwrap();
+    let target = start_node(
+        b.clone(),
+        Engine::new(root.path().join("home")),
+        Arc::new(Semaphore::new(1)),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let addr = target.listener.as_ref().unwrap().address;
+    let token_file = a.with_file_name("route.token");
+    config::write_private(&token_file, secret.as_bytes(), false).unwrap();
+    Config::update(&a, |cfg| {
+        cfg.routes.insert(
+            node.clone(),
+            Route {
+                url: format!("http://{addr}"),
+                token_file,
+                allow_insecure: false,
+                local_forward_lock: None,
+                alternatives: vec![],
+                target_identity: Some(dest),
+                config_path: None,
+            },
+        );
+        Ok(())
+    })
+    .unwrap();
+    route(
+        &b,
+        json!({"node":from,"action":"save","rights":{"receive":true,"read":true}}),
+    )
+    .await
+    .unwrap();
+    let bytes = vec![37; 524301];
+    let sha = format!("{:x}", Sha256::digest(&bytes));
+    let mut result = vec![];
+    for (n, part) in bytes.chunks(524288).enumerate() {
+        let ack=route(&a,json!({"node":node,"action":"chunk","path":"Inbox/item.bin","offset":n*524288,"data":STANDARD.encode(part),"size":bytes.len(),"sha256":sha})).await.unwrap();
+        assert_eq!(ack["done"], n == 1);
+    }
+    for offset in [0, 524288] {
+        let reply = route(
+            &a,
+            json!({"node":node,"action":"read","path":"Inbox/item.bin","offset":offset}),
+        )
+        .await
+        .unwrap();
+        result.extend(STANDARD.decode(reply["data"].as_str().unwrap()).unwrap());
+    }
+    assert_eq!(bytes, result);
+    target.shutdown().await.unwrap();
 }

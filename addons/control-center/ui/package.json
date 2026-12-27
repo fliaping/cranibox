@@ -13,8 +13,10 @@
     "test:paths": "playwright test --config playwright.paths.config.ts"
   },
   "dependencies": {
+    "@noble/hashes": "^1.8.0",
     "@xterm/addon-fit": "0.11.0",
     "@xterm/xterm": "6.0.0",
+    "fflate": "^0.8.2",
     "lucide-react": "1.55.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",

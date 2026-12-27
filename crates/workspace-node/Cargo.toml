@@ -46,6 +46,7 @@ tokio-util = "0.7"
 tower = { version = "0.5", features = ["util"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 url = "2"
+cap-std = "3.4.5"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

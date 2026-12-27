@@ -1,5 +1,7 @@
 import { useOpenDesktop } from "./useOpenDesktop";
-import { List, Workflow, Search, Bell, ChevronRight, ExternalLink, Globe, Lock, Monitor, Plus, ShieldAlert, SlidersHorizontal, SquareTerminal } from "lucide-react";
+import { TransferLink } from "./Files";
+import { dropped, exchange, reason, send, type Rights } from "./transfers";
+import { Folder, List, Workflow, Search, Bell, ChevronRight, ExternalLink, Globe, Lock, Monitor, Plus, ShieldAlert, SlidersHorizontal, SquareTerminal } from "lucide-react";
 import { useCallback, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import type { Capabilities, Capability, Device, Relation } from "../personal/api";
@@ -81,7 +83,8 @@ export function MacPermissionBanner() {
 
 /** One device per row: what it is, how it is reached, and the three things people open on it. */
 function DeviceRow({ device }: { device: Device }) {
-  const { t, deviceName } = useApp();
+  const { t, deviceName, api, setNotice } = useApp();
+  const [drag, setDrag] = useState(false);
   const openDesktop = useOpenDesktop(), navigate = useNavigate(), { openTerminal } = useTerminalWindow(), terminalNode = useTerminalNode();
   const local = isThis(device), reachable = local || device.online, relation = relationOf(device);
   const info = formatDeviceLabel(device.name, device.node_id, t);
@@ -90,7 +93,20 @@ function DeviceRow({ device }: { device: Device }) {
   const seen = since(device.last_seen, t);
   // Seen moments ago yet not reachable: another device still talks to it, this one cannot.
   const recent = !!device.last_seen && Date.now() / 1000 - device.last_seen < 120;
-  return <section className={"cx-device " + (reachable ? "" : "offline")} aria-label={device.name}>
+  const receive = async (data: DataTransfer) => {
+    try {
+      const files = await dropped(data);
+      const { rights } = await exchange<{ rights: Rights }>(api, device.node_id, "info");
+      if (!rights.receive && !rights.write) throw Error(t("对方未开启文件接收。", "Receiving files is disabled on that device."));
+      if (!files.length) throw Error(t("未找到文件。", "No files found."));
+      send(api, device.node_id, files, rights.receive ? "Inbox" : "");
+      navigate("/app/transfers");
+    } catch (error) { setNotice(reason(error)); }
+  };
+  return <section data-drop={drag} onDragOver={e=>{ if(e.dataTransfer.types.includes("Files")){e.preventDefault();setDrag(!local && reachable);} }}
+    onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))setDrag(false);}}
+    onDrop={e=>{e.preventDefault();setDrag(false);if(!local && reachable)void receive(e.dataTransfer);}}
+    className={"cx-device " + (reachable ? "" : "offline")} aria-label={device.name}>
     <span className="cx-card-icon"><DeviceIcon device={device} size={20} /></span>
     <div className="cx-grow">
       <div className="cx-device-title">
@@ -107,6 +123,7 @@ function DeviceRow({ device }: { device: Device }) {
       {terminals && <button className="cx-btn small" onClick={() => openTerminal({ node: terminalNode(device), create: true })}><SquareTerminal size={15} aria-hidden="true" />{t("终端", "Terminal")}</button>}
       {local ? <Link className="cx-btn small" to="/app/this"><SlidersHorizontal size={15} aria-hidden="true" />{t("共享与权限", "Sharing & permissions")}</Link> : <>
         {desktop && <button className="cx-btn small" onClick={() => openDesktop(device.node_id)}><Monitor size={15} aria-hidden="true" />{t("桌面", "Desktop")}</button>}
+        <Link className="cx-btn small" to={devicePath(device,"files")}><Folder size={15}/>{t("文件","Files")}</Link>
         {browser && <button className="cx-btn small" onClick={() => navigate(devicePath(device, "browser"))}><Globe size={15} aria-hidden="true" />{t("浏览器", "Browser")}</button>}
         {!terminals && !desktop && !browser && <Link className="cx-device-none" to={devicePath(device, "access")}>{t("它还没有向你开放功能", "Nothing shared with you yet")}</Link>}
       </>}
@@ -144,7 +161,7 @@ export function Devices() {
         {relayed > 0 && <span className="warn">{t(relayed + " 台经中继", relayed + " relayed")}</span>}
         {offline > 0 && <span>{t(offline + " 台离线", offline + " offline")}</span>}
       </p></div>
-      <div className="cx-actions"><button className="cx-btn primary" onClick={() => setPairing(true)}><Plus size={16} aria-hidden="true" />{t("添加设备", "Add device")}</button></div></div>
+      <div className="cx-actions"><TransferLink/><button className="cx-btn primary" onClick={() => setPairing(true)}><Plus size={16} aria-hidden="true" />{t("添加设备", "Add device")}</button></div></div>
     <MacPermissionBanner />
     {first && <Link className="cx-approval-strip" to="/app/inbox">
       <Bell size={18} aria-hidden="true" />
