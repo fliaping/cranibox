@@ -8,6 +8,11 @@
 #include "WinFs.h"
 
 namespace tv {
+#ifdef CRANIBOX_EMBEDDED
+// Startup belongs to the CraniBox installer/tray, never upstream Run keys.
+bool launchAtLogin() { return false; }
+void ensureDefaultLaunchAtLogin() {}
+#else
 namespace {
 constexpr auto run = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr auto appUserKey = L"Software\\TailRemote";
@@ -90,6 +95,7 @@ void ensureDefaultLaunchAtLogin() {
         RegSetKeyValueW(hive.key, appUserKey, configuredLoginVal, REG_DWORD, &one, sizeof(one));
     }
 }
+#endif
 std::string deviceName() {
     wchar_t buffer[256]{};
     DWORD n = ARRAYSIZE(buffer);
@@ -110,6 +116,12 @@ std::string deviceType() {
 std::string resolvedLanguage() {
     return i18n::detectSystemLanguage();
 }
+#ifdef CRANIBOX_EMBEDDED
+bool saveSettings(JsonVal, std::string* err) {
+    if (err) *err = "Managed by CraniBox";
+    return false;
+}
+#else
 bool saveSettings(JsonVal settings, std::string* err) {
     if (auto login = settings["launchAtLogin"]; login.isBool()) {
         if (login.boolean()) {
@@ -127,4 +139,5 @@ bool saveSettings(JsonVal settings, std::string* err) {
     }
     return true;
 }
+#endif
 }

@@ -128,7 +128,15 @@ impl Stream {
     /// A single controller lease is shared by local and remote viewers. The guard
     /// runs independently of socket backpressure, so revocation always detaches.
     pub fn from_tcp(
-        mut tcp: tokio::net::TcpStream,
+        tcp: tokio::net::TcpStream,
+        permit: OwnedSemaphorePermit,
+        valid: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Self {
+        Self::from_io(tcp, permit, valid)
+    }
+    /// Same bounded, revocable transport for in-process desktop providers.
+    pub fn from_io(
+        mut tcp: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
         permit: OwnedSemaphorePermit,
         valid: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Self {

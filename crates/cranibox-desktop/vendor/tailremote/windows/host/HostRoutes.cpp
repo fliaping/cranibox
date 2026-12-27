@@ -199,7 +199,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         // transition. Query Windows before touching the display provider.
         const bool disconnected = isCurrentProcessSessionDisconnected();
         const bool sessionLocked = isCurrentProcessSessionLocked();
-        if (state.embedded && (disconnected || sessionLocked)) {
+        if ((state.consoleHost && disconnected) || (state.embedded && (disconnected || sessionLocked))) {
             // The viewer needs only WTS state until the desktop returns. Do not
             // block this poll on DXGI, driver setup, LAN enumeration or a media
             // thread tearing down its session. Never report zero on contention.
@@ -220,10 +220,10 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         auto outputs = disconnected ? decltype(available()){} : available();
         const auto vddState = vdd::queryDriverState();
         // The standalone TailRemote installation does not manage CraniBox.
-        const bool loginLaunch = !state.embedded && launchAtLogin();
-        const bool hasService = !state.embedded && serviceInstalled();
+        const bool loginLaunch = !state.consoleHost && !state.embedded && launchAtLogin();
+        const bool hasService = state.consoleHost || (!state.embedded && serviceInstalled());
         const auto childExit = hasService ? lastServiceChildExit() : ServiceChildExit{};
-        const auto localLans = wol::activeLanInterfaces();
+        const auto localLans = state.consoleHost ? std::vector<LanInterface>{} : wol::activeLanInterfaces();
         const auto cachedPeers =
             (!isDirect && !localLans.empty()) ? wol::loadCachedPeers() : decltype(wol::loadCachedPeers()){};
 
@@ -278,7 +278,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
             }
         }
 
-        if (const std::string devId = settings::loadOrCreateDeviceId(); !devId.empty()) {
+        if (const std::string devId = state.consoleHost ? std::string{} : settings::loadOrCreateDeviceId(); !devId.empty()) {
             payload.set("deviceId", devId);
         }
         payload.set("name", deviceName())
@@ -310,6 +310,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
                .set("networkError", netError)
                .set("launchAtLogin", loginLaunch)
                .set("remoteUnlock", hasService)
+               .set("craniboxConsole", state.consoleHost)
                .set("displayModes", physicalModes)
                .set("virtualDisplays", physicalModes || state.embedded)
                .set("virtualDisplayModes", physicalModes || state.embedded)

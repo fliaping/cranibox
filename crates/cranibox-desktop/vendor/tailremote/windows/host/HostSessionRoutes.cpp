@@ -273,7 +273,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
         }
         const bool hdr = offer.boolean("hdr", false);
         std::string sdp, ansErr;
-        if (!session->answer(offer.str("sdp"), hostIPs, offer.boolean("audio",false), sdp, ansErr,
+        if (!session->answer(offer.str("sdp"), hostIPs, !state.consoleHost && offer.boolean("audio",false), sdp, ansErr,
                              codec, preferred, isDirect, hevcLevel, maxWidth, maxHeight, hdr)) {
             return failOffer(ansErr.empty() ? "Session offer failed" : ansErr);
         }

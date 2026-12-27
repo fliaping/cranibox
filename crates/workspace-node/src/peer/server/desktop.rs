@@ -58,6 +58,9 @@ pub(super) async fn open(app: &App, caller: Option<Caller>, direct: bool) -> Res
 /// One plain TCP connection to the shared desktop web server (TailRemote or Selkies),
 /// which serves its own web page, API and signaling/stream on that port.
 pub(super) async fn page(app: &App, caller: Option<Caller>, direct: bool) -> Result<Stream> {
+    if app.engine.is_none() {
+        return console::page(app, caller.context("console requires a verified caller")?).await;
+    }
     let (desktop, valid) = shared(app, caller, direct)?;
     let permit = app
         .desktop_pages
@@ -88,11 +91,17 @@ pub(super) async fn udp(
     direct: bool,
     port: u16,
 ) -> Result<Stream> {
-    let (desktop, valid) = shared(app, caller, direct)?;
-    anyhow::ensure!(
-        desktop.protocol == DesktopProtocol::Tailremote,
-        "UDP tunneling requires TailRemote desktop sharing"
-    );
+    let valid: Box<dyn Fn() -> bool + Send + Sync> = if app.engine.is_none() {
+        let check = console::check(app, caller.context("console requires a verified caller")?)?;
+        Box::new(move || check() && cranibox_desktop::tailremote::is_active_local_port(port))
+    } else {
+        let (desktop, valid) = shared(app, caller, direct)?;
+        anyhow::ensure!(
+            desktop.protocol == DesktopProtocol::Tailremote,
+            "UDP tunneling requires TailRemote desktop sharing"
+        );
+        Box::new(valid)
+    };
     anyhow::ensure!(
         cranibox_desktop::tailremote::is_active_local_port(port),
         "UDP port is not owned by an active TailRemote session"

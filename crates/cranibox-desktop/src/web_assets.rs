@@ -125,6 +125,14 @@ const FILES: &[(&str, &[u8])] = &[
     ("zoom.js", include_bytes!("../vendor/tailremote/web/zoom.js")),
 ];
 
+/// The console host can serve only these immutable, built-in bytes.
+pub fn bundled(name: &str) -> Option<&'static [u8]> {
+    FILES
+        .iter()
+        .find(|(path, _)| *path == name)
+        .map(|(_, bytes)| *bytes)
+}
+
 pub fn materialize(base_dir: &Path) -> Result<PathBuf> {
     let dir = base_dir.join("tailremote-web");
     std::fs::create_dir_all(&dir)

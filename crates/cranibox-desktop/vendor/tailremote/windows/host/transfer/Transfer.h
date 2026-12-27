@@ -33,7 +33,7 @@ public:
     };
 
     // A fixture directory isolates uploads and supplies a known download without clipboard writes.
-    explicit Transfer(const std::wstring& fixtureDirectory = {});
+    explicit Transfer(const std::wstring& fixtureDirectory = {}, bool enabled = true);
     void syncSequence();
     std::string clipboardText() const;
     bool setClipboardText(const std::string& text, std::string* err = nullptr);

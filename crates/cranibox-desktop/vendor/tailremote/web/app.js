@@ -359,11 +359,15 @@ async function startViewer() {
     $('addVirtualButton').hidden = status.virtualDisplays === false;
   }
 
+  function consoleReady(status) {
+    return status.platform === 'windows' && status.craniboxConsole === true && status.remoteUnlock === true;
+  }
+
   function waitForWindowsDesktop(status, generation) {
     if (status.platform !== 'windows') return false;
     const disconnected = status.sessionDisconnected ||
       (status.displays?.length === 1 && status.displays[0].id === 'WinDisc');
-    if (!disconnected && !status.sessionLocked) return false;
+    if (!disconnected && (!status.sessionLocked || consoleReady(status))) return false;
     overlay.showConnection(t(disconnected ? 'conn.sessionDisconnected' : 'conn.windowsLocked'), true);
     retryDesktop = setTimeout(() => {
       if (isSelectionCurrent(generation)) load();
@@ -396,7 +400,8 @@ async function startViewer() {
       if (!isSelectionCurrent(generation)) return;
       host = status;
       if (waitForWindowsDesktop(host, generation)) return;
-      if (host.sessionLocked) { overlay.showLocked(); return; }
+      if (host.sessionLocked && !consoleReady(host)) { overlay.showLocked(); return; }
+      $('sound').hidden = consoleReady(host);
       if (host.sameDevice) {
         overlay.showConnection(t('conn.sameDevice'), true);
         $('reconnect').hidden = true;
@@ -487,6 +492,7 @@ async function startViewer() {
     } else {
       prefs.dataSaver = Boolean(prefs.dataSaver);
     }
+    if (consoleReady(host)) prefs.audio = false;
     prefs.codec = debugCodec;
     prefs.fps = streamMode(prefs).fps;
     const hostCodecs = Array.isArray(host.codecs) ? host.codecs : [];
@@ -561,7 +567,7 @@ async function startViewer() {
         const status = await api('/api/status');
         if (getCurrent() !== activeSession || !isSelectionCurrent(gen)) return;
         host = status;
-        if (status.platform === 'windows' && (status.sessionDisconnected || status.sessionLocked)) {
+        if (status.platform === 'windows' && (status.sessionDisconnected || (status.sessionLocked && !consoleReady(status)))) {
           await load();
           return;
         }
@@ -731,7 +737,7 @@ async function startViewer() {
     getSwapCtrlCmd,
     send: (data) => getCurrent()?.sendInput(data) ?? false,
     cancelPending: () => getCurrent()?.sendInput.cancelPending?.(),
-    onBeforePaste: transfer.syncClipboardBeforePaste,
+    onBeforePaste: (...args) => consoleReady(host ?? {}) ? Promise.resolve(false) : transfer.syncClipboardBeforePaste(...args),
     onRemoteClipboardAction: transfer.noteRemoteClipboardAction,
   });
   panels = installPanels({

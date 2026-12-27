@@ -10,6 +10,7 @@ members = [
     "crates/workspace-pty",
     "apps/node-desktop/src-tauri",
     "apps/windows-session",
+    "apps/windows-console",
 ]
 resolver = "2"
 

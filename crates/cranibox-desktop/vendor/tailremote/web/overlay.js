@@ -133,7 +133,7 @@ export function resolveHostCaptureCause(status) {
   if (status?.sessionDisconnected) {
     return { code: 'session-disconnected', message: t('conn.sessionDisconnected'), rawError: '' };
   }
-  if (status?.sessionLocked || status?.lastSessionErrorCode === 'session-locked') {
+  if ((status?.sessionLocked && !(status.craniboxConsole && status.remoteUnlock)) || status?.lastSessionErrorCode === 'session-locked') {
     return {
       code: 'session-locked',
       message: t('conn.sessionLocked'),

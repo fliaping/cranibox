@@ -27,6 +27,9 @@ pub enum MeshTarget {
     /// `NetworkEndpoint`) that already serves the mesh routes, including the
     /// Noise `/e2e/*` endpoints. Used until `mesh_router()` is exported.
     Tcp(SocketAddr),
+    /// Forwarded HTTP in memory. Keep Noise/stream authentication mandatory:
+    /// the caller of a peer-fwd stream could be any user of a paired computer.
+    Sealed(axum::Router),
 }
 
 /// Path of the QUIC connection a request arrived on.
@@ -56,7 +59,7 @@ pub async fn serve_connection(
                 anyhow::bail!("EndpointId {} matches no pinned key", peer.fmt_short());
             }
         },
-        MeshTarget::Tcp(_) => None,
+        MeshTarget::Tcp(_) | MeshTarget::Sealed(_) => None,
     };
     let mut streams = tokio::task::JoinSet::new();
     loop {
@@ -77,6 +80,7 @@ pub async fn serve_connection(
             let io = tokio::io::join(recv, send);
             let result = match target {
                 MeshTarget::Tcp(address) => splice(io, address).await,
+                MeshTarget::Sealed(router) => serve_http(io, router, None, PeerPath(info)).await,
                 MeshTarget::Router { router, .. } => {
                     let authenticated = Authenticated {
                         node_id: node.unwrap_or_default(),
@@ -84,7 +88,7 @@ pub async fn serve_connection(
                         transport: TransportKind::Iroh,
                         e2e: true,
                     };
-                    serve_http(io, router, authenticated, PeerPath(info)).await
+                    serve_http(io, router, Some(authenticated), PeerPath(info)).await
                 }
             };
             if let Err(error) = result {
@@ -110,7 +114,7 @@ where
 async fn serve_http<S>(
     io: S,
     router: axum::Router,
-    authenticated: Authenticated,
+    authenticated: Option<Authenticated>,
     path: PeerPath,
 ) -> Result<()>
 where
@@ -120,7 +124,9 @@ where
     let service =
         hyper::service::service_fn(move |mut request: http::Request<hyper::body::Incoming>| {
             // Never trust a client-supplied identity header; identity is the extension.
-            request.extensions_mut().insert(authenticated.clone());
+            if let Some(identity) = authenticated.clone() {
+                request.extensions_mut().insert(identity);
+            }
             request.extensions_mut().insert(path.clone());
             let mut router = router.clone();
             async move { router.call(request.map(axum::body::Body::new)).await }

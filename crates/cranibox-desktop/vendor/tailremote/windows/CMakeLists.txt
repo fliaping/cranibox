@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.24)
 project(TailRemoteWindowsEmbedded LANGUAGES C CXX)
 
+# clang-cl toolchains can explicitly leave this cache entry empty, falling
+# back to /MT while Cargo and the packaged mbedTLS libraries use /MD.
+if(MSVC AND NOT CMAKE_MSVC_RUNTIME_LIBRARY)
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
+endif()
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -44,6 +49,7 @@ target_link_libraries(rtc PUBLIC media tailrtc ws2_32 iphlpapi avrt
 
 add_library(tailremote_host STATIC
   host/EmbeddedBridge.cpp
+  host/ConsoleBridge.cpp
   host/DisplayModes.cpp
   host/transfer/DropTargetProbe.cpp
   host/Host.cpp
@@ -68,5 +74,6 @@ add_library(tailremote_host STATIC
   host/VirtualDisplay.cpp
   host/VirtualDisplayPackage.cpp
 )
+target_compile_definitions(tailremote_host PRIVATE CRANIBOX_EMBEDDED=1)
 target_include_directories(tailremote_host PRIVATE host host/json ../tailrtc/include ../shared)
 target_link_libraries(tailremote_host PUBLIC rtc winhttp wtsapi32 wintrust version setupapi cfgmgr32 newdev windowscodecs powrprof)
