@@ -1,0 +1,9 @@
+[package]
+name = "cranibox-session"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-only"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = {version="0.61",features=["Win32_Foundation","Win32_System_Services","Win32_System_SystemInformation","Win32_UI_WindowsAndMessaging"]}
