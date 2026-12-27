@@ -189,6 +189,11 @@ impl Updater {
         }
     }
 
+    pub(crate) fn direct(mut self, source: super::direct::Source) -> Self {
+        self.registries.direct = Some(source);
+        self
+    }
+
     pub(crate) fn remote(mut self, store: crate::access::Store) -> Self {
         self.remote_access = Some(store);
         self
@@ -443,6 +448,10 @@ impl Updater {
             .versions()?
             .iter()
             .any(|v| v.to_string() == release.version);
+        ensure!(
+            !installed || self.registries.direct.is_none(),
+            "A runtime with this version already exists. Choose a fresh signed version."
+        );
         if installed {
             // Never replace an installed executable: it may still be running on Windows.
             self.phase(status, Phase::Verifying)?;

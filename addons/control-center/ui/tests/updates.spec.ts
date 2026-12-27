@@ -480,3 +480,16 @@ test('remote approval selects the matching request and retries exactly the revie
   await expect(panel).toContainText('Resolving version');
   expect(model.commands).toEqual([command]);
 });
+
+for (const full of [false, true]) test('direct signed update without a registry check, full=' + full, async ({ page }) => {
+  const model = await mock(page, remote);
+  model.data.remote_full = true;
+  model.data.shell = { version: '1.1.0', api: 1, outdated: false, can_install: true, reason: null };
+  model.data.direct_release = { version: '1.2.1-dev.9', size: 2097152, full };
+  const panel = await open(page, remote);
+  await expect(panel).toContainText('2.0 MiB');
+  await panel.getByRole('button', { name: 'Send and update to 1.2.1-dev.9' }).click();
+  await expect(panel).toContainText('Resolving version');
+  expect(model.commands).toEqual([{ action: 'apply', node: remote, spec: '1.2.1-dev.9', direct: true, ...(full ? {full: true} : {}) }]);
+  expect(model.queries.some(q => q.includes('check=1'))).toBeFalsy();
+});

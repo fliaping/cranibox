@@ -2,6 +2,7 @@
 //! an update runs new code on this machine, so a capability grant is never enough.
 use super::*;
 use crate::update::{
+    direct,
     manager::{Updater, default_entry_package},
     npm::Registries,
 };
@@ -63,6 +64,10 @@ pub(super) async fn read(
         snapshot["shell"]["can_install"] == true
             && std::env::var_os("CRANIBOX_RUNTIME_MANAGED").is_some()
     );
+    if let Some(key) = direct::key_id() {
+        snapshot["direct_key"] = json!(key);
+        snapshot["direct_platform"] = json!(direct::platform());
+    }
     Ok(Json(snapshot))
 }
 
@@ -80,6 +85,25 @@ pub(super) struct Start {
     force: bool,
     #[serde(default)]
     full: bool,
+    #[serde(default)]
+    release: Option<direct::Envelope>,
+}
+
+pub(super) async fn package(
+    State(app): State<App>,
+    Extension(caller): Extension<Caller>,
+    encrypted: Option<Extension<Encrypted>>,
+    Path((node, platform, version, kind, index)): Path<(String, String, String, String, u64)>,
+) -> Result<Json<Value>, Failure> {
+    authorize(&app, &caller, &node, encrypted.is_some())?;
+    let root = crate::update::runtime_root(app.path.parent().unwrap_or(&app.path));
+    let chunk = tokio::task::spawn_blocking(move || {
+        direct::chunk(&root, &platform, &version, &kind, index)
+    })
+    .await
+    .map_err(|_| failure(StatusCode::SERVICE_UNAVAILABLE, "Exporter unavailable"))?
+    .map_err(|_| failure(StatusCode::NOT_FOUND, "Signed release not available"))?;
+    Ok(Json(chunk))
 }
 
 pub(super) async fn start(
@@ -98,6 +122,35 @@ pub(super) async fn start(
             "spec must be a version or a dist-tag",
         ));
     }
+    let updater = if let Some(release) = body.release {
+        if body.full
+            && crate::update::desktop::shell_info()
+                .and_then(|s| s.version)
+                .and_then(|s| crate::update::version::Version::parse(&s).ok())
+                .zip(crate::update::version::Version::parse(&spec).ok())
+                .is_some_and(|(current, next)| current > next)
+        {
+            return Err(failure(StatusCode::CONFLICT, "Refusing desktop downgrade"));
+        }
+        if body.force {
+            return Err(failure(
+                StatusCode::BAD_REQUEST,
+                "Force is unavailable for peer packages",
+            ));
+        }
+        let source = direct::Source::new(
+            app.path.clone(),
+            caller.node.clone(),
+            release,
+            &spec,
+            body.full,
+            &default_entry_package(),
+        )
+        .map_err(|e| failure(StatusCode::BAD_REQUEST, &e.to_string()))?;
+        updater.direct(source)
+    } else {
+        updater
+    };
     let info = updater.info().map_err(unavailable)?;
     if !info.can_update {
         return Err(failure(

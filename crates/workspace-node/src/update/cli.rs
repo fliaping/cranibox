@@ -17,6 +17,8 @@ use std::{
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
+    /// Verify a signed local export and all archive hashes without installing anything.
+    VerifyExport { platform: String, version: String },
     /// Version, platform and update state of devices (this device when none is named).
     Status {
         /// Device ID; repeat for several.
@@ -50,6 +52,9 @@ pub enum Command {
         /// Update the remote desktop app together with its runtime. Requires a compatible peer.
         #[arg(long)]
         full: bool,
+        /// Distribute an exact, locally exported signed version from this node over the mesh.
+        #[arg(long, conflicts_with = "force")]
+        direct: bool,
         /// Return once the update started instead of waiting for the new version.
         #[arg(long)]
         no_wait: bool,
@@ -74,6 +79,9 @@ pub async fn run(peers: PathBuf, config: PathBuf, command: Command) -> Result<()
     let root = super::runtime_root(&state);
     let fleet = Fleet::new(peers);
     match command {
+        Command::VerifyExport { platform, version } => {
+            client::print(super::direct::verify_export(&root, &platform, &version)?)
+        }
         Command::Check { node } => print_status(&fleet, &root, node, false, true).await?,
         Command::ServiceUnit => println!(
             "{}",
@@ -92,18 +100,29 @@ pub async fn run(peers: PathBuf, config: PathBuf, command: Command) -> Result<()
             all,
             force,
             full,
+            direct,
             no_wait,
         } => {
             if node.is_empty() && !all {
                 ensure!(
-                    !full,
+                    !full && !direct,
                     "Use the desktop app for a full update of this device"
                 );
                 return apply_local(&root, &state, &spec, force).await;
             }
             let mut failed = Vec::new();
             for id in targets(&fleet, node, all).await? {
-                if let Err(error) = apply_remote(&fleet, &id, &spec, force, full, no_wait).await {
+                if let Err(error) = apply_remote(
+                    &fleet,
+                    &id,
+                    &spec,
+                    force,
+                    full,
+                    no_wait,
+                    direct.then_some(root.as_path()),
+                )
+                .await
+                {
                     eprintln!("{id}: {error:#}");
                     failed.push(id);
                 }
@@ -224,17 +243,23 @@ async fn apply_remote(
     force: bool,
     full: bool,
     no_wait: bool,
+    exports: Option<&Path>,
 ) -> Result<()> {
     let mut body = json!({"spec": spec, "force": force});
-    if full {
+    if full || exports.is_some() {
         let info = fleet
             .get(node, &format!("/api/v1/nodes/{node}/update"))
             .await?;
         ensure!(
-            info["remote_full"] == true,
+            !full || info["remote_full"] == true,
             "This device cannot update its desktop app remotely"
         );
-        body["full"] = true.into();
+        if full {
+            body["full"] = true.into();
+        }
+        if let Some(root) = exports {
+            super::direct::attach(root, &info, &mut body)?;
+        }
     }
     let started = fleet
         .post(node, &format!("/api/v1/nodes/{node}/update"), body)

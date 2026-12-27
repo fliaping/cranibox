@@ -36,6 +36,8 @@ struct Request {
     /// Include the desktop shell when supported by the target.
     #[serde(default)]
     full: bool,
+    #[serde(default)]
+    direct: bool,
 }
 
 fn unavailable(e: impl std::fmt::Display) -> AppError {
@@ -92,6 +94,14 @@ pub(crate) async fn route(
         return Err(missing());
     }
     if let Some(request) = &request {
+        if request.direct && (is_self || request.force || !matches!(request.action, Action::Apply))
+        {
+            return Err(error(
+                400,
+                "invalid",
+                "Peer packages require a remote apply without force",
+            ));
+        }
         if request.full && !matches!(request.action, Action::Apply) {
             return Err(error(
                 400,
@@ -119,6 +129,7 @@ pub(crate) async fn route(
     let Some(context) = context else {
         return mock(node, is_self, id, check, request);
     };
+    let root = super::runtime_root(context.peers.parent().unwrap_or(context.peers));
     if !is_self {
         let fleet = Fleet::new(context.peers.to_owned());
         if let Some(id) = id {
@@ -135,6 +146,13 @@ pub(crate) async fn route(
                     // Older peers reject unknown fields, even when false.
                     if request.full {
                         body["full"] = true.into();
+                    }
+                    if request.direct {
+                        let info = fleet
+                            .get(node, &format!("/api/v1/nodes/{node}/update"))
+                            .await
+                            .map_err(remote)?;
+                        super::direct::attach(&root, &info, &mut body).map_err(conflict)?;
                     }
                     ("", body)
                 }
@@ -154,9 +172,11 @@ pub(crate) async fn route(
             .await
             .map_err(remote)?;
         value["self"] = false.into();
+        if let Some(offer) = super::direct::offer(&root, &value) {
+            value["direct_release"] = offer;
+        }
         return Ok(value);
     }
-    let root = super::runtime_root(context.peers.parent().unwrap_or(context.peers));
     let updater = Updater::new(
         root.clone(),
         Registries::from_env().map_err(unavailable)?,

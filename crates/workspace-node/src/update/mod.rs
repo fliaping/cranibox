@@ -2,6 +2,7 @@
 pub(crate) mod app;
 pub mod cli;
 pub mod desktop;
+pub(crate) mod direct;
 pub mod duo;
 pub mod launcher;
 pub mod layout;

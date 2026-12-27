@@ -1,6 +1,6 @@
 # 节点远程更新 / Remote node update
 
-本文描述 1.2.2-dev.385 的实现。另见[平台验证](node-update-platform-trust.md)和[进程拆分评估](node-base-layer-split.md)。
+本文描述 1.2.2-dev.386 的实现。另见[平台验证](node-update-platform-trust.md)和[进程拆分评估](node-base-layer-split.md)。
 
 ## 从一台设备更新另一台
 
@@ -18,19 +18,53 @@
 | --- | --- | --- |
 | Magpie [交接监听端口](https://github.com/yetone/magpie/blob/ecd30368d01cd7da78875361f6ae367f103718f0/internal/handoff/handoff.go)、[远程分发](https://github.com/yetone/magpie/blob/ecd30368d01cd7da78875361f6ae367f103718f0/internal/gui/update_remote.go) | Unix 旧进程把监听套接字交给新进程，等对方开始服务并确认后再释放。目标可接收经过签名摘要校验的包，等空闲再重启。 | 远程请求在提交及激活前检查占用。忙时拒绝并提示重试，尚无排队和端口交接。监听端口交接也无法迁移已有的 WebRTC 编解码、ICE 或加密会话。 |
 | OpenUU [macOS](https://github.com/onekb/OpenUU/blob/e613190198568fe32060816fa4a2f69fc84d6f12/apps/macos/Sources/OpenUUApp/Shared/AppUpdater.swift)、[Windows](https://github.com/onekb/OpenUU/blob/e613190198568fe32060816fa4a2f69fc84d6f12/apps/windows/OpenUUApp/Shared/AppUpdater.cs) | 并行探测镜像，下载失败切换，校验摘要后交给安装程序。 | 使用现有的有序 npm 源，增加单源超时和下载失败切源。无需测速流量，慢源仍可能拖延更新。 |
-| Tailscale [远程触发](https://github.com/tailscale/tailscale/blob/b3c6c81757947c70eb17104a2c5403dfbf3580a5/feature/clientupdate/clientupdate.go#L251-L309)、[发布签名](https://github.com/tailscale/tailscale/blob/b3c6c81757947c70eb17104a2c5403dfbf3580a5/clientupdate/distsign/distsign.go) | 控制面读取是否启用、是否支持和启动状态。目标本机互斥安装，默认保护入站 SSH。离线根密钥为发布密钥背书。 | 己方设备经加密通道发起，目标判断能力、占用及授权并执行安装。`force` 不能跳过会话保护。仍缺独立签名的跨平台发布清单。 |
+| Tailscale [远程触发](https://github.com/tailscale/tailscale/blob/b3c6c81757947c70eb17104a2c5403dfbf3580a5/feature/clientupdate/clientupdate.go#L251-L309)、[发布签名](https://github.com/tailscale/tailscale/blob/b3c6c81757947c70eb17104a2c5403dfbf3580a5/clientupdate/distsign/distsign.go) | 控制面读取是否启用、是否支持和启动状态。目标本机互斥安装，默认保护入站 SSH。离线根密钥为发布密钥背书。 | 己方设备经加密通道发起，目标判断能力、占用及授权并执行安装。`force` 不能跳过会话保护。节点直传额外校验独立的 Ed25519 发布签名。当前固定单个公钥，尚未支持根密钥授权和在线轮换。 |
 
 ## 授权和活动会话
 
 - 目标核对节点 ID、已验证配对、端到端加密和双方的 owner 名单成员身份。访客即使拥有终端权限也无权更新。更新和回滚受目标的访问策略管控。通过其他设备签批更新时，只允许批准本次请求。界面匹配目标与审批编号，提交确切版本，避免等待确认期间通道标签移动。
 - 远程应用更新前检查终端、远程命令、Computer Use 和桌面，下载结束再检查一次。回滚前也要检查。TailRemote 的信令记录可能比视频连接更长或更短，因此优先查询配置中回环地址的 `/api/status`，读不到有效连接数时回退到访问记录。检查与重启间仍有短暂竞态，当前不能保证会话无损。
-- 目标只接收版本或标签及选项。源、包名、安装路径和安装程序由目标决定。目标用跨进程锁防止重复执行。审批被撤销时停止受管任务，已启动的外部安装程序有独立生命周期。
+- 常规更新接收版本或标签及选项，直传还会收到一份签名清单。源、包名、安装路径和安装程序由目标决定。目标用跨进程锁防止重复执行。审批被撤销时停止受管任务，已启动的外部安装程序有独立生命周期。
 
 ## 分发与完整性
 
 默认依次使用 npmmirror 和 npmjs。目标可以配置逗号分隔的 `CRANIBOX_NPM_REGISTRY`，无需安装 Node.js。通道为 `latest`、`next` 和 `dev`。单次元数据请求超时 12 秒，远端版本检查使用更长的 RPC 等待时间。运行时和桌面包须在对应平台发布同一版本。只有本地 DMG 或 EXE 时，远程检查不会发现它。
 
 下载遇到 HTTP 或传输失败时，目标只接受同包名、同版本、同原始 `dist.integrity` 的其他来源。SHA-512 校验失败直接停止。摘要和元数据当前来自同一发布链，无法单靠摘要保证发布者身份。macOS 另检验应用签名及固定签名身份。
+
+## 已签名的节点直传
+
+两端都要运行带同一发布公钥的版本，具有双向、已验证的己方节点路由，并开启远程更新。旧版需要先通过原有受信安装方式升级一次。系统签名、发布签名和设备审批分别验证应用身份、发行内容和本次操作权限。
+
+1. 发布机在自己的 `runtime/exports/<平台>/<版本>/` 目录准备 `release.json`、`runtime.tgz` 和可选的 `desktop.tgz`。复制整套文件到其他己方设备的同一路径，也能从那里分发。不要复制发布私钥。
+2. 打开目标设备详情。若本机有匹配目标平台且版本更高的包，更新卡会显示「从本机直传」、大小及范围，无需访问 npm。发起方须运行在线节点，保持在线直到传输完成。旧版、发布公钥不匹配或没有新版本时不会显示该入口。
+3. 目标验证本次审批、精确版本、平台和清单签名，通过原有加密通道向请求设备分块读取。每块最多 512 KiB，每个包最多 512 MiB。目标只接受已签名的大小和 SHA-512，失败直接终止，不改用网络镜像。校验通过后才解压并进入现有安装流程。
+4. 直传禁止 `--force`，完整更新缺包会报错。当前仅覆盖 macOS Apple Silicon、Windows x64 和 glibc Linux x64。传输未完成时需重新发起，暂不支持续传。已落盘的同版本运行时不会被覆盖，需改用新的发布版本。
+
+### 构建与校验
+
+仅在受信任发布机运行初始化。默认私钥文件为 `~/.config/cranibox-release/release.pem`，可用 `CRANIBOX_RELEASE_KEY_FILE` 指定受保护的密钥文件。首次生成后应安全备份。公钥在编译时固定，未指定公钥的构建关闭直传。使用同一条构建命令前先设置以下变量，确保运行时与桌面应用都继承它们。
+
+~~~sh
+node scripts/release/direct.mjs init
+export CRANIBOX_RELEASE_PUBLIC_KEY="$(node scripts/release/direct.mjs public)"
+export CRANIBOX_BUILD_VERSION=1.2.2-dev.386
+~~~
+
+打包前检查目标平台、版本和文件来源。签名脚本接受已构建的原生运行时二进制和桌面应用，macOS 使用 .app，Windows 使用 NSIS 安装包，Linux 使用 AppImage。仅运行时用 `-` 代替桌面应用。以下命令在 Mac 发布机执行。
+
+~~~sh
+exports="$HOME/Library/Application Support/cranibox/runtime/exports"
+node scripts/release/direct.mjs pack darwin-arm64 "$CRANIBOX_BUILD_VERSION" "$runtime" "$app" "$exports"
+cranibox update verify-export darwin-arm64 "$CRANIBOX_BUILD_VERSION"
+cranibox update apply "$CRANIBOX_BUILD_VERSION" --node "$target" --direct --full
+~~~
+
+两台设备均已通过 `verify-export` 时，可在开发机运行以下只读检查，按字节对比两套完整包，不调用安装器。
+
+~~~sh
+cargo run --locked -p cranibox-node --example export_roundtrip -- "$source" darwin-arm64 "$CRANIBOX_BUILD_VERSION"
+~~~
 
 ## 现有架构
 
@@ -194,5 +228,5 @@ CRANIBOX_APP_MOCK=1 提供相同路由的本机、受管远端与未受管远端
 - `peer/server/multi_node_update.rs` 在真实 TCP 和 Noise 通道测试更新、互斥、回滚和非 owner 拒绝。macOS 完整更新测试使用临时 registry、签名测试应用和记录安装请求的本地外壳。测试覆盖目标端暂存及安装请求，实际桌面安装与重启需另行验证。
 - `access/tests.rs` 覆盖视频仍在传输、过期信令、状态缺失。`update/npm.rs` 覆盖镜像摘要不一致。`updates.spec.ts` 覆盖旧节点、繁忙、并发审批请求匹配、重连、版本不一致及超时。
 - 运行时可按本地版本指针自动回滚。桌面外壳和运行时尚不能成对自动回滚。远程界面需分别核对设备返回的两个版本与健康状态。
-- 优先为版本、平台架构、运行时包和外壳包摘要加入独立发布签名，再允许配对设备代传缓存包。无法访问 registry 的节点可从对端收包，仍由目标核验发布者和版本策略。
+- 直传的双节点测试将 registry 设为不可达，验证非成员拒绝、清单版本不匹配、多块传输、篡改后拒绝激活和重新传输。后续需支持发布密钥轮换、传输续传和经发布签名验证后的自动缓存。
 - 后续把安装前等待空闲设计成可取消、会过期的任务，切换时重新检查授权，暂时阻止新会话进入。长期让稳定进程持有传输连接和视频会话，用新进程就绪应答和超时回退完成交接。

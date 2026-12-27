@@ -23,6 +23,7 @@ pub struct Release {
 }
 
 pub struct Registries {
+    pub(super) direct: Option<super::direct::Source>,
     bases: Vec<Url>,
     client: Client,
 }
@@ -64,7 +65,11 @@ impl Registries {
             .no_deflate()
             .no_zstd()
             .build()?;
-        Ok(Self { bases, client })
+        Ok(Self {
+            bases,
+            client,
+            direct: None,
+        })
     }
 
     /// Use comma-separated `CRANIBOX_NPM_REGISTRY`, or npmmirror then npmjs.
@@ -83,6 +88,9 @@ impl Registries {
     /// Resolve an exact semver or dist-tag, trying every registry in order.
     /// Releases must have a plain semver and a valid SHA-512 SRI digest.
     pub async fn resolve(&self, package: &str, spec: &str) -> Result<Release> {
+        if let Some(source) = &self.direct {
+            return source.resolve(package, spec);
+        }
         validate_package(package)?;
         ensure!(
             plain_semver(spec)
@@ -232,6 +240,9 @@ impl Registries {
         max_bytes: u64,
         mut progress: impl FnMut(u64, Option<u64>),
     ) -> Result<()> {
+        if let Some(source) = &self.direct {
+            return source.download(release, dest, max_bytes, progress).await;
+        }
         let first = match self
             .download_once(release, dest, max_bytes, &mut progress)
             .await

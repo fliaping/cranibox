@@ -307,11 +307,61 @@ async fn exercise_nodes(root: &FsPath, full: bool) {
         StatusCode::FORBIDDEN,
         "owner roster membership required",
     );
-    let body = if full {
+    let mut body = if full {
         json!({"spec":"1.0.1", "full":true})
     } else {
         json!({"spec":"dev"})
     };
+    let exports = paths[0].with_file_name("runtime");
+    if exports.join("exports").exists() {
+        use crate::update::direct;
+        let offer = direct::offer(&exports, &info).unwrap();
+        assert_eq!(offer["version"], "1.0.1");
+        assert_eq!(offer["full"], true);
+        direct::attach(&exports, &info, &mut body).unwrap();
+        let sender = &identities[0].public().node_id;
+        let platform = direct::platform().unwrap();
+        let url = format!("/api/v1/nodes/{sender}/update/packages/{platform}/1.0.1/runtime/0");
+        assert_api_error(
+            c.get(sender, &url).await,
+            StatusCode::FORBIDDEN,
+            "owner roster membership required",
+        );
+        let mut invalid = body.clone();
+        invalid["spec"] = json!("1.0.2");
+        assert_api_error(
+            a.post(b, &path, invalid).await,
+            StatusCode::BAD_REQUEST,
+            "does not match",
+        );
+        let dir = exports.join("exports").join(platform).join("1.0.1");
+        let file = dir.join("desktop.tgz");
+        let original = fs::read(&file).unwrap();
+        fs::write(&file, vec![0; original.len()]).unwrap();
+        let rejected = a.post(b, &path, body.clone()).await.unwrap();
+        let progress = format!("{path}/{}", rejected["id"].as_str().unwrap());
+        tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                let failed = a.get(b, &progress).await.unwrap();
+                if failed["phase"] == "failed" {
+                    assert!(
+                        failed["error"]
+                            .as_str()
+                            .unwrap()
+                            .contains("SHA-512 mismatch"),
+                        "{failed}"
+                    );
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(40)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(layout.pointer().unwrap().unwrap().current, "1.0.0");
+        assert!(!root.join("install-requested").exists());
+        fs::write(file, original).unwrap();
+    }
     let started = a.post(b, &path, body).await.unwrap();
     let id = started["id"].as_str().unwrap();
     uuid::Uuid::parse_str(id).unwrap();
@@ -449,6 +499,13 @@ async fn remote_full_stages_both_packages_and_calls_only_the_target_shell() {
         exercise_nodes(FsPath::new(&root), true).await;
         return;
     }
+    for direct in [false, true] {
+        full_fixture(TEST_FULL, direct).await;
+    }
+}
+
+#[cfg(target_os = "macos")]
+async fn full_fixture(test: &str, direct: bool) {
     let root = tempfile::tempdir().unwrap();
     let bundle = root.path().join("Cranibox.app");
     let exe = bundle.join("Contents/MacOS/cranibox");
@@ -471,6 +528,21 @@ async fn remote_full_stages_both_packages_and_calls_only_the_target_shell() {
             .unwrap()
             .success()
     );
+    if direct {
+        use rand::RngCore;
+        let mut bytes = vec![0; 600 * 1024];
+        rand::rng().fill_bytes(&mut bytes);
+        fs::create_dir_all(bundle.join("Contents/Resources")).unwrap();
+        fs::write(bundle.join("Contents/Resources/sample"), bytes).unwrap();
+        assert!(
+            std::process::Command::new("/usr/bin/codesign")
+                .args(["-f", "-s", "-"])
+                .arg(&bundle)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
     let mut archive = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::default()));
     archive
         .append_dir_all("package/app/Cranibox.app", &bundle)
@@ -498,6 +570,13 @@ async fn remote_full_stages_both_packages_and_calls_only_the_target_shell() {
         );
         files.insert(format!("/{name}.tgz"), bytes);
     }
+    if direct {
+        crate::update::direct::test_export(
+            &root.path().join("node-0/runtime"),
+            &files["/runtime.tgz"],
+            Some(&files["/desktop.tgz"]),
+        );
+    }
     let dir = root.path().to_owned();
     let record_install = move |headers: HeaderMap, Json(body): Json<Value>| async move {
         assert_eq!(headers["authorization"], "Bearer fixture-shell");
@@ -520,13 +599,12 @@ async fn remote_full_stages_both_packages_and_calls_only_the_target_shell() {
     let output = tokio::time::timeout(
         Duration::from_secs(90),
         tokio::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                TEST_FULL.split_once("::").unwrap().1,
-                "--nocapture",
-            ])
+            .args(["--exact", test.split_once("::").unwrap().1, "--nocapture"])
             .env(CHILD_ROOT, root.path())
-            .env("CRANIBOX_NPM_REGISTRY", &base)
+            .env(
+                "CRANIBOX_NPM_REGISTRY",
+                if direct { "http://127.0.0.1:1" } else { &base },
+            )
             .env("CRANIBOX_SHELL_URL", &base)
             .env("CRANIBOX_SHELL_TOKEN", "fixture-shell")
             .env("CRANIBOX_SHELL_EXE", exe)

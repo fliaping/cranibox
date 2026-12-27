@@ -1001,6 +1001,10 @@ pub(crate) fn mesh_router(app: App, network_discovery: bool) -> Router {
                 .post(update::start)
                 .layer(DefaultBodyLimit::max(4 * 1024)),
         )
+        .route(
+            "/nodes/{node}/update/packages/{platform}/{version}/{kind}/{index}",
+            get(update::package),
+        )
         .route("/nodes/{node}/update/rollback", post(update::rollback))
         .route("/nodes/{node}/update/{id}", get(update::progress))
         .route(

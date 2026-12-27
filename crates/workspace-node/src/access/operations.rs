@@ -125,7 +125,15 @@ pub fn describe(
             (
                 "update.install".to_owned(),
                 Danger,
-                join(&[text("spec"), scope.to_owned()]),
+                join(&[
+                    text("spec"),
+                    scope.to_owned(),
+                    if body["release"].is_object() {
+                        "signed peer package".into()
+                    } else {
+                        String::new()
+                    },
+                ]),
             )
         }
         ["nodes", _, "activity", ..] => ("activity.read".to_owned(), Read, String::new()),
@@ -296,7 +304,7 @@ pub fn detail(kind: &str, query: &BTreeMap<String, String>, body: &Value) -> Ope
             detail.target = text("project").or_else(|| text("name"));
             detail.paths = text("path").into_iter().collect();
         }
-        "update.install" => detail.target = text("version"),
+        "update.install" => detail.target = text("spec"),
         _ => {}
     }
     detail.findings = findings(kind, body)

@@ -31382,18 +31382,19 @@ function Ly({ node: e }) {
 		j,
 		d
 	]);
-	async function ee(n, r, i = !1) {
+	async function ee(n, r, i = !1, o = !1) {
 		m(!0), g(""), T(!1), C(!1);
 		try {
 			if (n === "apply") {
-				let o = {
+				let s = o ? i : i || L, u = {
 					node: e,
 					action: n,
 					spec: r || (e === "self" ? l : F || l),
-					...i || L ? { full: !0 } : {}
-				}, s = await t.call("POST", "/update", o);
+					...s ? { full: !0 } : {},
+					...o ? { direct: !0 } : {}
+				}, d = await t.call("POST", "/update", u);
 				if (!A.current) return;
-				c(null), M(s.id, r || a?.available?.[l] || null, "resolving", i || L);
+				c(null), M(d.id, r || a?.available?.[l] || null, "resolving", s);
 			} else if (n === "rollback") {
 				let r = await t.call("POST", "/update", {
 					node: e,
@@ -31424,7 +31425,7 @@ function Ly({ node: e }) {
 		done: n("已完成", "Done"),
 		failed: n("更新失败", "Update failed"),
 		rolled_back: n("已回滚", "Rolled back")
-	}, P = p || !!d || O, F = a?.available?.[l], I = a?.shell, L = !!I?.can_install && (a?.self ? Gn() : !!a?.remote_full), ne = !!F && Py(F, a?.runtime.version || a?.version || "0.0.0"), R = s?.phase === "done" && !!a?.runtime.version && a.runtime.version !== s.to, re = s?.total && s.total > 0 ? Math.max(0, Math.min(100, s.downloaded / s.total * 100)) : void 0;
+	}, P = p || !!d || O, F = a?.available?.[l], I = a?.shell, L = !!I?.can_install && (a?.self ? Gn() : !!a?.remote_full), ne = !!F && Py(F, a?.runtime.version || a?.version || "0.0.0"), R = !a?.self && a?.direct_release, re = s?.phase === "done" && !!a?.runtime.version && a.runtime.version !== s.to, ie = s?.total && s.total > 0 ? Math.max(0, Math.min(100, s.downloaded / s.total * 100)) : void 0;
 	return /* @__PURE__ */ (0, U.jsxs)(dc, {
 		label: n("更新", "Updates"),
 		className: "cx-update-panel cx-stack",
@@ -31518,6 +31519,29 @@ function Ly({ node: e }) {
 						children: [n("这台设备目前无法自行更新。", "This device cannot update itself right now."), /* @__PURE__ */ (0, U.jsx)("ul", { children: e.map((e, t) => /* @__PURE__ */ (0, U.jsx)("li", { children: Ny(e, n) }, t)) })]
 					});
 				})(),
+				R && /* @__PURE__ */ (0, U.jsxs)("div", {
+					className: "cx-stack",
+					children: [/* @__PURE__ */ (0, U.jsxs)("div", {
+						className: "cx-between",
+						children: [/* @__PURE__ */ (0, U.jsxs)("div", { children: [/* @__PURE__ */ (0, U.jsx)("strong", { children: n("从本机直传", "Send from this device") }), /* @__PURE__ */ (0, U.jsxs)("p", {
+							className: "cx-small cx-muted",
+							children: [
+								R.full ? n("桌面应用和运行时", "Desktop and runtime") : n("仅运行时", "Runtime only"),
+								" · ",
+								(R.size / 1048576).toFixed(1),
+								" MiB"
+							]
+						})] }), /* @__PURE__ */ (0, U.jsx)("button", {
+							className: "cx-btn primary",
+							disabled: P || !a.runtime.can_update,
+							onClick: () => void ee("apply", R.version, R.full, !0),
+							children: n("直传并更新到 ", "Send and update to ") + R.version
+						})]
+					}), /* @__PURE__ */ (0, U.jsx)("span", {
+						className: "cx-small cx-muted",
+						children: n("目标设备会验证发布签名，安装后重启 CraniBox。传输期间请保持本机在线。", "Keep this device online. The recipient verifies the release signature and restarts CraniBox after installation.")
+					})]
+				}),
 				a.available_error && /* @__PURE__ */ (0, U.jsx)(q, {
 					tone: "info",
 					children: a.available_error
@@ -31591,7 +31615,7 @@ function Ly({ node: e }) {
 						className: "cx-muted cx-small",
 						children: [
 							" ",
-							R && n("上次更新：", "Previous update: "),
+							re && n("上次更新：", "Previous update: "),
 							s.from || "—",
 							" → ",
 							s.to || s.spec
@@ -31601,7 +31625,7 @@ function Ly({ node: e }) {
 						className: "cx-update-progress",
 						"aria-label": n("下载进度", "Download progress"),
 						max: 100,
-						value: re
+						value: ie
 					}),
 					s?.warning && /* @__PURE__ */ (0, U.jsx)(q, {
 						tone: "warn",

@@ -184,15 +184,16 @@ function DeviceUpdates({ node }: { node: string }) {
     return () => { stopped = true; clearTimeout(timer); clearTimeout(deadline); };
   }, [api, node, path, watch]);
 
-  async function act(action: UpdateRequest["action"], spec?: string, full = false) {
+  async function act(action: UpdateRequest["action"], spec?: string, full = false, direct = false) {
     setBusy(true); setError(""); setTimedOut(false); setUpdated(false);
     try {
       if (action === "apply") {
-        const body: UpdateRequest = { node, action, spec: spec || (node === "self" ? channel : version || channel), ...(full || fullHere ? { full: true } : {}) };
+        const withApp = direct ? full : full || fullHere;
+        const body: UpdateRequest = { node, action, spec: spec || (node === "self" ? channel : version || channel), ...(withApp ? { full: true } : {}), ...(direct ? { direct: true } : {}) };
         const result = await api.call<UpdateAccepted>("POST", "/update", body);
         if (!alive.current) return;
         setStatus(null);
-        begin(result.id, spec || data?.available?.[channel] || null, "resolving", full || fullHere);
+        begin(result.id, spec || data?.available?.[channel] || null, "resolving", withApp);
       } else if (action === "rollback") {
         const result = await api.call<UpdateStatus>("POST", "/update", { node, action } satisfies UpdateRequest);
         if (!alive.current) return;
@@ -220,6 +221,7 @@ function DeviceUpdates({ node }: { node: string }) {
   const shell = data?.shell;
   const fullHere = !!shell?.can_install && (data?.self ? inShell() : !!data?.remote_full);
   const newer = !!version && newerVersion(version, data?.runtime.version || data?.version || "0.0.0");
+  const direct = !data?.self && data?.direct_release;
   const previousUpdate = status?.phase === "done" && !!data?.runtime.version && data.runtime.version !== status.to;
   const progress = status?.total && status.total > 0 ? Math.max(0, Math.min(100, status.downloaded / status.total * 100)) : undefined;
   return <Card label={t("更新", "Updates")} className="cx-update-panel cx-stack">
@@ -253,6 +255,17 @@ function DeviceUpdates({ node }: { node: string }) {
           ? <Alert tone="info">{renderUpdateReason(blockers[0], t)}</Alert>
           : <Alert tone="warn">{t("这台设备目前无法自行更新。", "This device cannot update itself right now.")}<ul>{blockers.map((reason, index) => <li key={index}>{renderUpdateReason(reason, t)}</li>)}</ul></Alert>;
       })()}
+      {direct && <div className="cx-stack">
+        <div className="cx-between">
+          <div><strong>{t("从本机直传", "Send from this device")}</strong>
+            <p className="cx-small cx-muted">{direct.full ? t("桌面应用和运行时", "Desktop and runtime") : t("仅运行时", "Runtime only")} · {(direct.size / 1048576).toFixed(1)} MiB</p>
+          </div>
+          <button className="cx-btn primary" disabled={locked || !data.runtime.can_update} onClick={() => void act("apply", direct.version, direct.full, true)}>
+            {t("直传并更新到 ", "Send and update to ") + direct.version}
+          </button>
+        </div>
+        <span className="cx-small cx-muted">{t("目标设备会验证发布签名，安装后重启 CraniBox。传输期间请保持本机在线。", "Keep this device online. The recipient verifies the release signature and restarts CraniBox after installation.")}</span>
+      </div>}
       {data.available_error && <Alert tone="info">{data.available_error}</Alert>}
       {data.available && <label className="cx-field">{t("更新频道", "Update channel")}<select value={channel} disabled={locked} onChange={event => setChannel(event.target.value as UpdateChannel)}>
         {channels.map(item => <option key={item} value={item}>{item} · {data.available?.[item] || t("暂无可用版本", "No version available")}</option>)}
