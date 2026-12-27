@@ -3,10 +3,7 @@
 //! Used by the viewer's own loopback desktop gateway so bidirectional copy/paste works
 //! reliably inside Tauri WebViews and iframes, including images and Finder/Explorer files.
 use anyhow::{Result, ensure};
-#[cfg(not(any(
-    all(any(target_os = "macos", target_os = "windows"), has_tailremote_native),
-    target_os = "linux"
-)))]
+#[cfg(not(all(any(target_os = "macos", target_os = "windows"), has_tailremote_native)))]
 use anyhow::bail;
 use std::path::{Path, PathBuf};
 
