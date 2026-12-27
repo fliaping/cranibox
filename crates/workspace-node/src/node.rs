@@ -106,7 +106,10 @@ async fn execute_process(
     command.process_group(0);
     // Assign the Windows process to its Job Object before any application code runs.
     #[cfg(windows)]
-    command.creation_flags(windows_sys::Win32::System::Threading::CREATE_SUSPENDED);
+    {
+        use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
+        command.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW);
+    }
     let mut child = command.spawn().context("start command")?;
     let tree = ProcessTree::new(&child)?;
     let budget = Arc::new(AtomicUsize::new(MAX_OUTPUT + 1)); // Extra byte tells the server output was truncated.

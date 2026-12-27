@@ -1143,6 +1143,10 @@ impl Store {
     }
     /// A remote restart must not cut off interactive work or the operator's only console.
     pub(crate) async fn update_busy(&self) -> Result<bool> {
+        self.update_busy_for_host(cranibox_desktop::windows_service_mode()).await
+    }
+
+    async fn update_busy_for_host(&self, console_service: bool) -> Result<bool> {
         use agent_workspace_runtime::peers::config::DesktopProtocol;
         let (work, desktop) = self.transaction(now(), |state| {
             let active = |cap| state.sessions.values().any(|s| s.capability == cap);
@@ -1165,13 +1169,25 @@ impl Store {
             return Ok(desktop);
         };
         host.validate()?;
+        // The console host gets a new port on session changes. Never query a stale
+        // port that may now belong to an unrelated process. While the record is
+        // being replaced, keep the existing signaling-session fallback.
+        let address = if console_service {
+            let state_dir = self.peers.parent().unwrap_or(Path::new("."));
+            let Some(address) = cranibox_desktop::console_host_addr(state_dir) else {
+                return Ok(desktop);
+            };
+            address
+        } else {
+            host.address
+        };
         let status = async {
             let mut response = reqwest::Client::builder()
                 .no_proxy()
                 .redirect(reqwest::redirect::Policy::none())
                 .timeout(std::time::Duration::from_secs(2))
                 .build()?
-                .get(format!("http://{}/api/status", host.address))
+                .get(format!("http://{address}/api/status"))
                 .header("Host", "localhost")
                 .send()
                 .await?

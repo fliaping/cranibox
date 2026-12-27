@@ -53,15 +53,20 @@ pub fn read_console_host(state_dir: &Path) -> Option<ConsoleHostRecord> {
     (record.port > 0 && !record.internal_key.is_empty()).then_some(record)
 }
 
+/// A session switch can replace the console host without restarting the node.
+pub fn console_host_addr(state_dir: &Path) -> Option<SocketAddr> {
+    read_console_host(state_dir)
+        .map(|record| SocketAddr::from((Ipv4Addr::LOCALHOST, record.port)))
+}
+
 /// Resolve the live loopback HTTP address of the Windows console desktop host child,
 /// retrying briefly if a session switch is in progress.
 pub async fn resolve_service_tailremote_addr(state_dir: &Path) -> Option<SocketAddr> {
     for attempt in 0..15 {
-        if let Some(record) = read_console_host(state_dir) {
-            let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, record.port));
-            if check_tailremote(addr).await.is_ok() {
-                return Some(addr);
-            }
+        if let Some(addr) = console_host_addr(state_dir)
+            && check_tailremote(addr).await.is_ok()
+        {
+            return Some(addr);
         }
         if attempt + 1 < 15 {
             tokio::time::sleep(Duration::from_millis(200)).await;
@@ -303,8 +308,7 @@ impl Manager {
         let provider = Provider::current();
         let configured = Config::read(&self.peers).ok().and_then(|c| c.desktop);
         let running_addr = if windows_service_mode() {
-            read_console_host(&self.state_dir())
-                .map(|record| SocketAddr::from((Ipv4Addr::LOCALHOST, record.port)))
+            console_host_addr(&self.state_dir())
         } else {
             self.active.addr()
         };

@@ -55,10 +55,10 @@ for (const platform of ['macos', 'windows', 'linux']) {
 }
 
 for (const [reason, status, message] of [
-  ['driver missing', { platform: 'windows', virtualDisplayDriverInstalled: false }, /MttVDD/],
-  ['driver disabled', { platform: 'windows', virtualDisplayDriverDisabled: true }, /Device Manager/],
-  ['disconnected RDP', { platform: 'windows', sessionDisconnected: true }, /RDP/],
-  ['legacy WinDisc', { platform: 'windows', displays: [{ id: 'WinDisc' }] }, /RDP/],
+  ['driver missing', { platform: 'windows', virtualDisplayDriverInstalled: false }, /virtual display is unavailable/],
+  ['driver disabled', { platform: 'windows', virtualDisplayDriverDisabled: true }, /disabled the virtual display/],
+  ['disconnected RDP', { platform: 'windows', sessionDisconnected: true }, /reconnect automatically/],
+  ['legacy WinDisc', { platform: 'windows', displays: [{ id: 'WinDisc' }] }, /reconnect automatically/],
   ['locked', { platform: 'windows', sessionLocked: true }, /locked/],
   ['unsupported compositor', { platform: 'linux', virtualDisplays: false }, /Wayland/],
   ['capture denied', { screenRecording: false }, /Screen Recording/i],
@@ -70,6 +70,17 @@ for (const [reason, status, message] of [
     expect(errors).toEqual([]);
   });
 }
+
+test('Windows waits for service setup and creates one screen when ready', async ({ page }) => {
+  const status = { platform: 'windows', virtualDisplayDriverInstalled: false, remoteUnlock: true };
+  const { changes, errors } = await viewer(page, status);
+  await expect(page.locator('#connectionTitle')).toHaveText(/Creating a virtual display/);
+  expect(changes).toEqual([]);
+  status.virtualDisplayDriverInstalled = true;
+  await expect(page).toHaveURL(base + 'display/virtual');
+  expect(changes).toHaveLength(1);
+  expect(errors).toEqual([]);
+});
 
 for (const race of [false, true]) {
   test('respects another viewer’s display' + (race ? ' after concurrent creation' : ''), async ({ page }) => {
@@ -187,7 +198,7 @@ test('a status timeout followed by a disconnected Windows session recovers witho
   const status = { platform: 'windows', timeoutOnce: true, sessionDisconnected: true, displays: [virtual], connections: 1 };
   const { changes, errors } = await viewer(page, status);
   await expect(page.locator('#connectionTitle')).toHaveText(/Retrying desktop status/);
-  await expect(page.locator('#connectionTitle')).toHaveText(/session disconnected/);
+  await expect(page.locator('#connectionTitle')).toHaveText(/Waiting for the Windows desktop/);
   status.sessionDisconnected = false;
   await expect(page).toHaveURL(base + 'display/virtual', {timeout: 6000});
   expect(changes).toEqual([]);
@@ -222,7 +233,7 @@ for (const state of ['locked', 'disconnected']) {
       input.onmessage({ data: 'session-' + state });
     }, state);
     release();
-    await expect(page.locator('#connectionTitle')).toHaveText(state === 'locked' ? /Windows is locked/ : /session disconnected/);
+    await expect(page.locator('#connectionTitle')).toHaveText(state === 'locked' ? /Windows is locked/ : /Waiting for the Windows desktop/);
     await expect(page.locator('#unlockForm')).toBeHidden();
     await page.waitForFunction(() => (window as any).retiredInput !== (window as any).testInput, undefined, { timeout: 6500 });
     expect(changes).toEqual([]);

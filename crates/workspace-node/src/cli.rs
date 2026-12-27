@@ -32,6 +32,12 @@ pub async fn run_program(mut args: Vec<String>, version: &str) -> anyhow::Result
 }
 
 pub async fn run_from(args: Vec<String>) -> anyhow::Result<()> {
+    #[cfg(windows)]
+    if let [_, command, ticket, parent] = args.as_slice()
+        && command == "--windows-exec-worker"
+    {
+        return crate::windows_session::run_exec_worker(ticket.parse()?, parent.parse()?).await;
+    }
     #[cfg(target_os = "macos")]
     if args.len() == 2 && args[1] == "--probe-macos-permissions" {
         let grants = agent_workspace_runtime::peers::computer::cua::embedded::current_permissions();

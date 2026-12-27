@@ -112,6 +112,19 @@ impl Stored {
     }
 }
 
+/// cmd.exe mistakes canonical drive paths for UNC shares. Keep real network
+/// shares and non-Unicode paths intact.
+fn normalize_canonical_cwd(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    if let Some(std::path::Component::Prefix(prefix)) = path.components().next()
+        && matches!(prefix.kind(), std::path::Prefix::VerbatimDisk(_))
+        && let Some(drive_path) = path.to_str().and_then(|s| s.strip_prefix(r"\\?\"))
+    {
+        return PathBuf::from(drive_path);
+    }
+    path
+}
+
 impl Engine {
     pub fn new(home: PathBuf) -> Self {
         Self {
@@ -140,7 +153,7 @@ impl Engine {
                     }
                 });
                 ensure!(cwd.is_dir(), "working directory does not exist");
-                let cwd = std::fs::canonicalize(cwd)?;
+                let cwd = normalize_canonical_cwd(std::fs::canonicalize(cwd)?);
                 let directory = cwd.to_string_lossy().into_owned();
                 let home = self.home.clone();
                 let pty = tokio::task::spawn_blocking(move || {

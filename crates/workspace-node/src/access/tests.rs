@@ -62,6 +62,45 @@ async fn remote_restart_uses_live_video_and_falls_back_to_signaling() {
     server.abort();
 }
 
+#[tokio::test]
+async fn remote_restart_tracks_the_replacement_windows_console_host() {
+    use agent_workspace_runtime::peers::config::{Desktop, DesktopProtocol};
+    use axum::{Json, Router, routing::get};
+    let (root, store) = fixture();
+    let stale = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    Config::update(&store.peers, |config| {
+        config.desktop = Some(Desktop {
+            address: stale.local_addr()?,
+            protocol: DesktopProtocol::Tailremote,
+        });
+        Ok(())
+    })
+    .unwrap();
+    let record = cranibox_desktop::console_host_record_path(root.path());
+    std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+    let replacement = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = cranibox_desktop::ConsoleHostRecord {
+        port: replacement.local_addr().unwrap().port(),
+        pid: 123,
+        session_id: 2,
+        internal_key: "test".into(),
+    };
+    std::fs::write(&record, serde_json::to_vec(&host).unwrap()).unwrap();
+    let app = Router::new().route(
+        "/api/status",
+        get(|| async { Json(serde_json::json!({"connections":1})) }),
+    );
+    let server = tokio::spawn(async move { axum::serve(replacement, app).await.unwrap() });
+    assert!(store.update_busy_for_host(true).await.unwrap());
+    store
+        .change(NODE, [(Capability::Desktop, Mode::Allow)].into())
+        .unwrap();
+    let _desktop = store.start(NODE, Capability::Desktop, "display").unwrap();
+    std::fs::remove_file(&record).unwrap();
+    assert!(store.update_busy_for_host(true).await.unwrap());
+    server.abort();
+}
+
 fn pending(store: &Store, key: &str, at: u64) -> String {
     match store
         .authorize_at(NODE, Capability::Terminals, key, at)

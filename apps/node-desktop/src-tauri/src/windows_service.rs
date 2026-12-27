@@ -38,11 +38,19 @@ pub fn is_valid_user_sid(sid: &str) -> bool {
 
 /// SDDL for `C:\ProgramData\CraniBox`: full control to `SYSTEM`, `Administrators`,
 /// and (when known) the owner user SID so non-elevated tray GUI and CLI work smoothly.
-/// Executable/secret subdirectories (`runtime`, `service-private`) always override this
-/// with `SYSTEM_ONLY_SDDL`.
+/// The service protects its private data and managed runtime separately.
 pub fn build_state_dir_sddl(owner_sid: Option<&str>) -> String {
     match owner_sid.filter(|sid| is_valid_user_sid(sid)) {
         Some(sid) => format!("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{sid})"),
+        None => SYSTEM_ONLY_SDDL.to_owned(),
+    }
+}
+
+/// User-session helpers need to load the same executable as the service.
+/// Only published binaries need read/execute access, not update or service data.
+pub fn build_versions_dir_sddl(owner_sid: Option<&str>) -> String {
+    match owner_sid.filter(|sid| is_valid_user_sid(sid)) {
+        Some(sid) => format!("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FRFX;;;{sid})"),
         None => SYSTEM_ONLY_SDDL.to_owned(),
     }
 }
@@ -55,6 +63,10 @@ pub fn migrate_legacy_state_dir(src: &Path, dst: &Path) -> std::io::Result<bool>
     }
     std::fs::create_dir_all(dst)?;
     copy_state_tree(src, dst)?;
+    // Publish the migration marker only after the identity and route files exist.
+    let peers = std::fs::read(src.join("peers.json"))?;
+    agent_workspace_runtime::config::write_private(&dst.join("peers.json"), &peers, false)
+        .map_err(std::io::Error::other)?;
     Ok(true)
 }
 
@@ -66,7 +78,8 @@ fn copy_state_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
         let lower = name_str.to_ascii_lowercase();
         if matches!(
             lower.as_str(),
-            "runtime"
+            "peers.json"
+                | "runtime"
                 | "service-private"
                 | "ui.endpoint.json"
                 | "ui.address"
@@ -80,7 +93,7 @@ fn copy_state_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
         {
             continue;
         }
-        let meta = entry.metadata()?;
+        let meta = entry.file_type()?;
         let target = dst.join(&name);
         if meta.is_dir() {
             std::fs::create_dir_all(&target)?;
@@ -88,6 +101,68 @@ fn copy_state_tree(src: &Path, dst: &Path) -> std::io::Result<()> {
         } else if meta.is_file() && !target.exists() {
             std::fs::copy(entry.path(), &target)?;
         }
+    }
+    Ok(())
+}
+
+/// Earlier machine installs copied peers.json verbatim. The managed forward can
+/// reclaim its old TCP port, but its live lease is now under ProgramData.
+#[cfg(any(windows, test))]
+fn repair_migrated_routes(src: &Path, dst: &Path) -> anyhow::Result<()> {
+    use agent_workspace_runtime::peers::config::Config;
+    let peers = dst.join("peers.json");
+    if !peers.is_file() {
+        return Ok(());
+    }
+    let canonical_src = std::fs::canonicalize(src).ok();
+    let machine = std::fs::canonicalize(dst)?;
+    let moved_path = |old: &Path| {
+        let parent = old.parent()?;
+        // The source may have been deleted after the original upgrade.
+        let plain = parent.to_str().and_then(|s| s.strip_prefix(r"\\?\"));
+        if !parent.as_os_str().eq_ignore_ascii_case(src.as_os_str())
+            && Some(parent) != canonical_src.as_deref()
+            && !plain.is_some_and(|s| {
+                Path::new(s)
+                    .as_os_str()
+                    .eq_ignore_ascii_case(src.as_os_str())
+            })
+        {
+            return None;
+        }
+        Some(machine.join(old.file_name()?))
+    };
+    let relocate = |config: &mut Config| {
+        let mut changed = false;
+        for route in config.routes.values_mut() {
+            if let Some(new) = moved_path(&route.token_file)
+                && new.is_file()
+            {
+                route.token_file = new;
+                changed = true;
+            }
+            // Lock files are transient. The network service creates and holds
+            // them only after successfully binding the matching loopback port.
+            let leases = std::iter::once(&mut route.local_forward_lock).chain(
+                route
+                    .alternatives
+                    .iter_mut()
+                    .map(|e| &mut e.local_forward_lock),
+            );
+            for lease in leases.flatten() {
+                if let Some(new) = moved_path(lease) {
+                    *lease = new;
+                    changed = true;
+                }
+            }
+        }
+        changed
+    };
+    if relocate(&mut Config::read(&peers)?) {
+        Config::update(&peers, |current| {
+            relocate(current);
+            Ok(())
+        })?;
     }
     Ok(())
 }
@@ -121,8 +196,8 @@ pub use native::{
 mod native {
     use super::{
         EVENT_SYSTEM_ONLY_SDDL, SAS_EVENT_NAME, SERVICE_DESCRIPTION, SERVICE_DISPLAY_NAME,
-        SERVICE_NAME, STOP_EVENT_NAME, SYSTEM_ONLY_SDDL, ServiceState, build_state_dir_sddl,
-        is_valid_user_sid, service_bin_path,
+        SERVICE_NAME, STOP_EVENT_NAME, SYSTEM_ONLY_SDDL, ServiceState, build_versions_dir_sddl,
+        build_state_dir_sddl, is_valid_user_sid, service_bin_path,
     };
     use anyhow::{Context, Result, bail, ensure};
     use cranibox_node::{
@@ -411,12 +486,24 @@ mod native {
     fn ensure_machine_directories(state_dir: &Path) {
         let owner_sid = read_reg_sz(CRANIBOX_REG_KEY, "OwnerSid").or_else(active_console_user_sid);
         let state_sddl = build_state_dir_sddl(owner_sid.as_deref());
-        let _ = apply_dir_sddl(state_dir, &state_sddl);
-        let _ = apply_dir_sddl(&state_dir.join("runtime"), SYSTEM_ONLY_SDDL);
-        let _ = apply_dir_sddl(
-            &state_dir.join(desktop_service::SERVICE_PRIVATE_DIR),
-            SYSTEM_ONLY_SDDL,
-        );
+        let versions_sddl = build_versions_dir_sddl(owner_sid.as_deref());
+        let runtime = state_dir.join("runtime");
+        for (path, sddl) in [
+            (state_dir.to_owned(), state_sddl.as_str()),
+            (
+                state_dir.join(desktop_service::SERVICE_PRIVATE_DIR),
+                SYSTEM_ONLY_SDDL,
+            ),
+            (runtime.clone(), SYSTEM_ONLY_SDDL),
+            (runtime.join("versions"), versions_sddl.as_str()),
+        ] {
+            if let Err(error) = apply_dir_sddl(&path, sddl) {
+                log_line(
+                    state_dir,
+                    &format!("configure {}: {error:#}", path.display()),
+                );
+            }
+        }
     }
 
     fn create_system_only_event(name: &str, manual_reset: bool) -> Option<WinHandle> {
@@ -708,13 +795,18 @@ mod native {
         );
         if let Some(ref profile) = owner_profile {
             let legacy_dir = profile.join(r"AppData\Roaming\cranibox");
-            if let Ok(true) = super::migrate_legacy_state_dir(&legacy_dir, &state_dir) {
+            if super::migrate_legacy_state_dir(&legacy_dir, &state_dir)
+                .context("migrate legacy CraniBox state")?
+            {
                 log_line(
                     &state_dir,
                     &format!("migrated legacy state from {}", legacy_dir.display()),
                 );
                 // Re-apply directory ACLs so migrated files inherit the protected DACL.
                 ensure_machine_directories(&state_dir);
+            }
+            if let Err(error) = super::repair_migrated_routes(&legacy_dir, &state_dir) {
+                log_line(&state_dir, &format!("migrate Windows peer route paths: {error:#}"));
             }
         }
         let _ = cranibox_node::desktop_service::tailremote::ensure_sas_policy();
@@ -1652,6 +1744,58 @@ mod tests {
     }
 
     #[test]
+    fn repairs_existing_machine_routes_even_when_the_forward_keeps_its_port() {
+        use agent_workspace_runtime::peers::config::{Config, Endpoint, Route};
+        let root = std::env::temp_dir().join(format!("cranibox-routes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let src = root.join("legacy");
+        let dst = root.join("machine");
+        std::fs::create_dir_all(&src).unwrap();
+        let old = src.canonicalize().unwrap();
+        std::fs::write(src.join("iroh-remote.token"), b"test").unwrap();
+        Config::update(&src.join("peers.json"), |config| {
+            config.routes.insert(
+                "remote".into(),
+                Route {
+                    url: "http://127.0.0.1:49153".into(),
+                    token_file: old.join("iroh-remote.token"),
+                    local_forward_lock: Some(old.join(".iroh-remote.lock")),
+                    allow_insecure: false,
+                    target_identity: None,
+                    config_path: None,
+                    alternatives: vec![Endpoint {
+                        url: "http://127.0.0.1:49154".into(),
+                        allow_insecure: false,
+                        local_forward_lock: Some(root.join("external.lock")),
+                        iroh: None,
+                    }],
+                },
+            );
+            Ok(())
+        })
+        .unwrap();
+        assert!(migrate_legacy_state_dir(&src, &dst).unwrap());
+        assert!(!migrate_legacy_state_dir(&src, &dst).unwrap());
+        repair_migrated_routes(&src, &dst).unwrap();
+        repair_migrated_routes(&src, &dst).unwrap();
+        let config = Config::read(&dst.join("peers.json")).unwrap();
+        let route = &config.routes["remote"];
+        let machine = dst.canonicalize().unwrap();
+        assert_eq!(route.url, "http://127.0.0.1:49153");
+        assert_eq!(route.token_file, machine.join("iroh-remote.token"));
+        assert_eq!(
+            route.local_forward_lock,
+            Some(machine.join(".iroh-remote.lock"))
+        );
+        assert_eq!(
+            route.alternatives[0].local_forward_lock,
+            Some(root.join("external.lock"))
+        );
+        assert!(!machine.join(".iroh-remote.lock").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn validates_windows_user_sids_and_builds_sddl() {
         assert!(is_valid_user_sid("S-1-5-21-123456-789012-345678-1001"));
         assert!(!is_valid_user_sid("S-1-5-18"));
@@ -1665,6 +1809,12 @@ mod tests {
         );
         assert_eq!(build_state_dir_sddl(Some("invalid")), SYSTEM_ONLY_SDDL);
         assert_eq!(build_state_dir_sddl(None), SYSTEM_ONLY_SDDL);
+        assert_eq!(
+            build_versions_dir_sddl(Some("S-1-5-21-1-2-3-1001")),
+            "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FRFX;;;S-1-5-21-1-2-3-1001)"
+        );
+        assert_eq!(build_versions_dir_sddl(None), SYSTEM_ONLY_SDDL);
+        assert_eq!(build_versions_dir_sddl(Some("invalid")), SYSTEM_ONLY_SDDL);
         // Kernel Event SDDL must use generic access (GA) and never container inheritance (OICI/FA).
         assert!(EVENT_SYSTEM_ONLY_SDDL.contains("GA"));
         assert!(!EVENT_SYSTEM_ONLY_SDDL.contains("OICI"));

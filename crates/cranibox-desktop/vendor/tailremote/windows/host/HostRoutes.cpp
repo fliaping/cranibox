@@ -647,12 +647,12 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
             const auto driver = vdd::queryDriverState();
             if (driver == vdd::DriverState::NotInstalled || driver == vdd::DriverState::Disabled) {
                 auto doc = MutJsonDoc::object();
-                doc.root().set("error", "Install or enable Virtual Display Driver (MttVDD) on the Windows host.")
+                doc.root().set("error", "The Windows virtual display is unavailable.")
                           .set("code", driver == vdd::DriverState::Disabled ? "vdd-disabled" : "vdd-not-installed");
                 return reply(res, doc, 412);
             }
         } else if (!vdd::isDriverInstalled()) {
-            return replyError(res, "Install MttVDD from the local CraniBox tray.", 412);
+            return replyError(res, "The Windows virtual display is unavailable.", 412);
         }
         std::string err;
         if (!vdd::setVirtualDisplay(reqW, reqH, hiDPI, err)) {

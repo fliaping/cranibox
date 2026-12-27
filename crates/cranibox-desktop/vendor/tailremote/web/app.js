@@ -381,7 +381,7 @@ async function startViewer() {
     }, generation);
   }
 
-  async function load({ autoCreate = true, statusRetries = 0 } = {}) {
+  async function load({ autoCreate = true, statusRetries = 0, displayRetries = 0 } = {}) {
     const generation = beginSelection();
     panels?.closePanel();
     session.stopSession();
@@ -420,6 +420,16 @@ async function startViewer() {
       if (!next) {
         if (host.desktopSessionUnavailable) return showNoDisplay(host);
         const blocker = virtualDisplayBlocker(host);
+        // The console service may still be preparing its display at boot.
+        // Only poll status until it is ready to accept a single creation request.
+        if (blocker === 'conn.driverMissing' && host.remoteUnlock && autoCreate && displayRetries < 15) {
+          overlay.showConnection(t('conn.creatingDisplay'));
+          $('addVirtualButton').hidden = true;
+          retryDesktop = setTimeout(() => {
+            if (isSelectionCurrent(generation)) load({ displayRetries: displayRetries + 1 });
+          }, 2000);
+          return;
+        }
         if (!blocker && autoCreate) {
           await addVirtual(generation, true);
           return;
@@ -444,7 +454,7 @@ async function startViewer() {
           ([502, 503, 504].includes(error.status) || error.cause instanceof TypeError || /deadline has elapsed/i.test(error.detail || error.message))) {
         overlay.showConnection(t('conn.statusRetry'), true);
         retryDesktop = setTimeout(() => {
-          if (isSelectionCurrent(generation)) load({ autoCreate, statusRetries: statusRetries + 1 });
+          if (isSelectionCurrent(generation)) load({ autoCreate, displayRetries, statusRetries: statusRetries + 1 });
         }, 1000 * (2 ** statusRetries));
         return;
       }

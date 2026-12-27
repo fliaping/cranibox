@@ -10,6 +10,7 @@ use tokio::sync::mpsc as async_mpsc;
 pub mod engine;
 pub mod hosted;
 pub mod persistent;
+pub mod windows_session;
 
 pub enum Event {
     Output(Vec<u8>),
