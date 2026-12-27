@@ -174,6 +174,8 @@ fn update_autostart(app: &tauri::AppHandle, enabled: bool) -> anyhow::Result<()>
     if enabled {
         app.autolaunch().enable()?;
     } else {
+        #[cfg(windows)]
+        if console_handoff::recovery("status")? { console_handoff::recovery("remove")?; }
         app.autolaunch().disable()?;
     }
     Ok(())
@@ -204,6 +206,8 @@ fn autostart_enabled(app: &tauri::AppHandle) -> anyhow::Result<bool> {
         let _ = app;
         cranibox_node_desktop::launch::Autostart::current()?.is_enabled()
     }
+    #[cfg(windows)]
+    if console_handoff::recovery("status").unwrap_or(false) { return Ok(true); }
     #[cfg(not(target_os = "linux"))]
     Ok(app.autolaunch().is_enabled()?)
 }
@@ -444,6 +448,19 @@ async fn quit(app: tauri::AppHandle, state: State<'_, Arc<AppState>>) -> Result<
 
 fn main() -> anyhow::Result<()> {
     #[cfg(windows)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--cranibox-recovery-status")) {
+        cranibox_node_desktop::console::attach();
+        println!("Session recovery: {}", console_handoff::recovery("status")?);
+        return Ok(());
+    }
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--cranibox-check-vdd")) {
+        cranibox_node_desktop::console::attach();
+        cranibox_node::desktop_service::tailremote::setup_display_driver(true)?;
+        println!("Bundled MttVDD: SHA-256, extraction, DLL and CAT signatures verified");
+        return Ok(());
+    }
+    #[cfg(windows)]
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--cranibox-install-vdd")) {
         let package = std::env::args_os().nth(2).ok_or_else(|| anyhow::anyhow!("Missing driver package"))?;
         std::process::exit(cranibox_node::desktop_service::tailremote::install_display_driver(&package));
@@ -481,7 +498,13 @@ fn main() -> anyhow::Result<()> {
     let setup_state = state.clone();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)));
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            #[cfg(windows)]
+            if args.iter().any(|arg| arg == "--background") { return; }
+            #[cfg(not(windows))]
+            let _ = args;
+            show(app);
+        }));
     #[cfg(not(target_os = "linux"))]
     let app = app.plugin(
         tauri_plugin_autostart::Builder::new()
@@ -519,6 +542,8 @@ fn main() -> anyhow::Result<()> {
             #[cfg(windows)]
             menu.insert(&console_item, 5)?;
             #[cfg(windows)]
+            menu.insert(&MenuItem::with_id(app, "session-recovery", "登录后自动恢复… / Session recovery…", true, None::<&str>)?, 5)?;
+            #[cfg(windows)]
             menu.insert(&MenuItem::with_id(app, "virtual-driver", "安装虚拟显示驱动… / Virtual display driver…", true, None::<&str>)?, 5)?;
             // macOS menu bars take a monochrome template that follows light and dark
             // mode; other trays show the colored app icon.
@@ -536,6 +561,17 @@ fn main() -> anyhow::Result<()> {
                     "open" => show(app),
                     #[cfg(windows)]
                     "console-handoff" => console_handoff::confirm(),
+                    #[cfg(windows)]
+                    "session-recovery" => {
+                        let handle = app.clone();
+                        tauri::async_runtime::spawn_blocking(move || {
+                            console_handoff::configure_recovery(|enabled| {
+                                if enabled { handle.autolaunch().disable()?; }
+                                else { handle.autolaunch().enable()?; }
+                                Ok(())
+                            });
+                        });
+                    }
                     #[cfg(windows)]
                     "virtual-driver" => { tauri::async_runtime::spawn_blocking(console_handoff::setup_driver); }
                     "held" => approvals::inbox(app),

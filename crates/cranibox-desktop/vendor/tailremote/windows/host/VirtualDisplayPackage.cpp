@@ -1,5 +1,4 @@
 #include "VirtualDisplay.h"
-#include "HttpClient.h"
 #include "I18n.h"
 #include "ProtectedFs.h"
 #include <bcrypt.h>
@@ -126,10 +125,6 @@ long verifyAuthenticodeSignature(const std::wstring& filePath) {
     return status;
 }
 
-bool httpDownloadFile(const std::wstring& url, const std::wstring& dest, std::string& error) {
-    return tv::http::downloadFile(url, dest, error, L"TailRemote-VDD/1.0", 64ULL * 1024ULL * 1024ULL, 10000, 15000);
-}
-
 std::wstring findFileRecursive(const std::wstring& root, const wchar_t* filename) {
     std::wstring found;
     fs::forEachRecursive(root, [&](const fs::DirEntry& entry) {
@@ -144,16 +139,6 @@ std::wstring findFileRecursive(const std::wstring& root, const wchar_t* filename
 
 } // namespace
 
-DriverSpec pinnedDriverSpec() {
-    return {
-        "26.12.3",
-        {
-            "https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/download/26.12.3/VirtualDisplayDriver-x64.Driver.Only.zip",
-        },
-        "9238068c6288e05445381e7bfb111d71e1a554d44f5f9293d5156d181c83c066"
-    };
-}
-
 namespace detail {
 bool extractAndVerifyDriverZip(const std::wstring& zipPath,
                                const std::wstring& extractDir,
@@ -166,7 +151,7 @@ bool extractAndVerifyDriverZip(const std::wstring& zipPath,
         return false;
     }
 
-    const std::string expectedSha = toLowerAscii(pinnedDriverSpec().sha256);
+    const std::string expectedSha = "9238068c6288e05445381e7bfb111d71e1a554d44f5f9293d5156d181c83c066";
     const std::string actualSha = computeFileSha256(zipPath);
     if (actualSha.empty() || toLowerAscii(actualSha) != expectedSha) {
         errorOut = "Driver SHA-256 verification failed.";
@@ -237,36 +222,19 @@ struct PreparedDriver {
     bool ok = false;
 };
 
-PreparedDriver prepareVerifiedDriverPackage(const std::wstring& stagePrefix,
-                                            const std::function<void(const std::string&)>& onStage) {
+PreparedDriver prepareVerifiedDriverPackage(const uint8_t* archive, size_t length) {
     PreparedDriver out;
-    if (onStage) onStage("downloading");
-    const auto spec = pinnedDriverSpec();
-
-    out.workDir = fs::createProtectedStagingDir(L"TailRemoteVDD-" + stagePrefix, isProcessElevated());
+    out.workDir = fs::createProtectedStagingDir(L"CraniboxVDD", isProcessElevated());
     if (out.workDir.empty()) {
-        out.error = "Could not prepare Virtual Display Driver staging folder.";
+        out.error = "Could not create the driver staging directory.";
         return out;
     }
-    out.zipPath = fs::join(out.workDir, L"VirtualDisplayDriver-" + i18n::toWide(spec.version) + L".zip");
-
-    bool downloaded = false;
-    std::string lastErr;
-    for (const auto& u : spec.urls) {
-        std::string err;
-        if (httpDownloadFile(i18n::toWide(u), out.zipPath, err)) {
-            downloaded = true;
-            break;
-        }
-        lastErr = err;
-    }
-    if (!downloaded) {
+    out.zipPath = fs::join(out.workDir, L"MttVDD.zip");
+    if (!archive || !length || !fs::writeFileAtomicExclusive(out.zipPath, L"MttVDD", archive, length)) {
+        out.error = "Could not stage the bundled driver archive.";
         fs::removeAll(out.workDir);
-        out.error = lastErr.empty() ? "Could not download Virtual Display Driver." : lastErr;
         return out;
     }
-
-    if (onStage) onStage("verifying");
     const auto verifyDir = fs::join(out.workDir, L"verify");
     std::wstring driverDir;
     if (!detail::extractAndVerifyDriverZip(out.zipPath, verifyDir, driverDir, out.error, out.detail)) {
@@ -280,69 +248,33 @@ PreparedDriver prepareVerifiedDriverPackage(const std::wstring& stagePrefix,
 }
 } // namespace
 
-InstallResult downloadAndInstallDriverSilent(int initialWidth, int initialHeight, bool createDisplay) {
+InstallResult installBundledDriver(const uint8_t* archive, size_t length, bool checkOnly) {
     InstallResult res;
-    if (!isProcessElevated()) {
-        res.error = "Administrator privileges required.";
-        return res;
-    }
-    auto prep = prepareVerifiedDriverPackage(L"silent", nullptr);
+    auto prep = prepareVerifiedDriverPackage(archive, length);
     if (!prep.ok) {
         res.error = prep.error;
         res.detail = prep.detail;
         return res;
     }
-    int code = detail::runInstallVddDetailed({
-        L"--install-vdd",
-        prep.zipPath,
-        createDisplay ? L"1" : L"0",
-        std::to_wstring(policy::virtualPixelSide(initialWidth, false, 640)),
-        std::to_wstring(policy::virtualPixelSide(initialHeight, false, 480))
-    }, &res.detail);
-    fs::removeAll(prep.workDir);
-    if (code != 0) {
-        const uint32_t ucode = static_cast<uint32_t>(code);
-        res.error = policy::formatInstallExitError(ucode);
-        if (res.detail.empty()) res.detail = policy::formatInstallExitDetail(ucode);
-        OutputDebugStringA((res.detail + "\n").c_str());
+    if (checkOnly) {
+        fs::removeAll(prep.workDir);
+        res.ok = true;
         return res;
     }
-    res.ok = isDriverInstalled();
-    if (!res.ok) res.error = "Driver installed, but virtual display adapter was not detected.";
-    return res;
-}
-
-InstallResult downloadAndInstallDriver(HWND parentHwnd,
-                                       int initialWidth,
-                                       int initialHeight,
-                                       bool createDisplay,
-                                       const std::function<void(const std::string&)>& onStage) {
-    InstallResult res;
-    auto prep = prepareVerifiedDriverPackage(L"uac", onStage);
-    if (!prep.ok) {
-        res.error = prep.error;
-        res.detail = prep.detail;
-        return res;
-    }
-
-    if (onStage) onStage("installing");
     wchar_t selfPath[MAX_PATH]{};
-    const DWORD length = GetModuleFileNameW(nullptr, selfPath, MAX_PATH);
-    if (!length || length >= MAX_PATH) {
+    const DWORD pathLength = GetModuleFileNameW(nullptr, selfPath, MAX_PATH);
+    if (!pathLength || pathLength >= MAX_PATH) {
         fs::removeAll(prep.workDir);
         res.error = "Cannot locate the CraniBox application.";
         return res;
     }
-    const std::wstring hostExe(selfPath, length);
+    const std::wstring hostExe(selfPath, pathLength);
 
-    std::wstring params = L"--cranibox-install-vdd \"" + prep.zipPath + L"\" " +
-                          (createDisplay ? L"1 " : L"0 ") +
-                          std::to_wstring(policy::virtualPixelSide(initialWidth, false, 640)) + L" " +
-                          std::to_wstring(policy::virtualPixelSide(initialHeight, false, 480));
+    std::wstring params = L"--cranibox-install-vdd \"" + prep.zipPath + L"\"";
 
     SHELLEXECUTEINFOW sei{sizeof(sei)};
     sei.fMask = SEE_MASK_NOCLOSEPROCESS;
-    sei.hwnd = parentHwnd;
+    sei.hwnd = nullptr;
     sei.lpVerb = L"runas";
     sei.lpFile = hostExe.c_str();
     sei.lpParameters = params.c_str();
@@ -372,7 +304,12 @@ InstallResult downloadAndInstallDriver(HWND parentHwnd,
         CloseHandle(sei.hProcess);
         fs::removeAll(prep.workDir);
         if (code != 0) {
-            res.error = policy::formatInstallExitError(static_cast<uint32_t>(code));
+            switch (code) {
+            case 2: res.error = "Administrator approval is required."; break;
+            case 3: res.error = "Elevated driver extraction or verification failed."; break;
+            case 4: res.error = "Cannot create or write the driver configuration directory."; break;
+            default: res.error = policy::formatInstallExitError(code); break;
+            }
             res.detail = policy::formatInstallExitDetail(static_cast<uint32_t>(code));
             OutputDebugStringA((res.detail + "\n").c_str());
             return res;

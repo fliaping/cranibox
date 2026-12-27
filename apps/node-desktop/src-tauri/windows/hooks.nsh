@@ -18,6 +18,11 @@
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
+  ; Leave the user's task in place during an in-place update.
+  ${If} $UpdateMode != 1
+    nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$s = New-Object -ComObject Schedule.Service; $$s.Connect(); $$root = $$s.GetFolder('\'); $$name = 'CraniBox session recovery ' + [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; try { if ($$root.GetTask($$name).Definition.RegistrationInfo.Source -eq 'com.cranibox.node') { $$root.DeleteTask($$name, 0) } } catch {}"`
+    Pop $0
+  ${EndIf}
   !insertmacro CRANIBOX_PATH remove
   Delete "$INSTDIR\bin\cranibox.cmd"
   RMDir "$INSTDIR\bin"

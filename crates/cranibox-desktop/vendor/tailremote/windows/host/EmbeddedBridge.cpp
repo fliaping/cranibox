@@ -41,10 +41,11 @@ std::wstring utf8ToWide(const char* s) {
 extern "C" {
 
 // Only the local tray invokes setup. The viewer must never trigger UAC.
-int tr_embedded_setup_display_driver() {
+int tr_embedded_setup_display_driver(const uint8_t* archive, size_t length, int checkOnly, char* error, size_t cap) {
     using namespace tv::vdd;
-    if (isDriverInstalled()) return queryDriverState() == DriverState::Disabled ? 2 : 0;
-    auto result = downloadAndInstallDriver(nullptr, 1920, 1080, false, nullptr);
+    if (!checkOnly && isDriverInstalled()) return queryDriverState() == DriverState::Disabled ? 2 : 0;
+    auto result = installBundledDriver(archive, length, checkOnly != 0);
+    if (!result.ok) writeErr(result.error + (result.detail.empty() ? "" : "\n" + result.detail), error, cap);
     return result.ok ? 0 : result.cancelled ? 1 : 3;
 }
 

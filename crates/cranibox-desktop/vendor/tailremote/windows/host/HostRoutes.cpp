@@ -609,37 +609,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
                 return reply(res, doc, 412);
             }
         } else if (!vdd::isDriverInstalled()) {
-            if (vdd::isProcessElevated()) {
-                int pxW = vdd::policy::virtualPixelSide(reqW, hiDPI, 640);
-                int pxH = vdd::policy::virtualPixelSide(reqH, hiDPI, 480);
-                auto inst = vdd::downloadAndInstallDriverSilent(pxW, pxH, true);
-                if (!inst.ok) {
-                    {
-                        std::lock_guard lock(mutex);
-                        state.lastVddInstallError = inst.detail.empty() ? inst.error : inst.detail;
-                    }
-                    return replyError(res, inst.error.empty() ? "Could not install Virtual Display Driver." : inst.error, 500);
-                }
-                {
-                    std::lock_guard lock(mutex);
-                    state.lastVddInstallError.clear();
-                }
-                auto list = available();
-                auto d = std::find_if(list.begin(), list.end(), [](const auto& item){ return vdd::isVirtualOutput(item.name); });
-                if (d != list.end() &&
-                    (d->bounds.right - d->bounds.left) == pxW &&
-                    (d->bounds.bottom - d->bounds.top) == pxH) {
-                    auto outDoc = MutJsonDoc::object();
-                    modes::writeRow(outDoc.root(), *d);
-                    modeLock.unlock();
-                    return reply(res, outDoc);
-                }
-            } else {
-                auto outDoc = MutJsonDoc::object();
-                outDoc.root().set("error", "Virtual Display Driver is not installed. Click Add Virtual Display in the TailRemote panel on Windows to install it in one click.")
-                             .set("code", "vdd-not-installed");
-                return reply(res, outDoc, 412);
-            }
+            return replyError(res, "Install MttVDD from the local CraniBox tray.", 412);
         }
         std::string err;
         if (!vdd::setVirtualDisplay(reqW, reqH, hiDPI, err)) {

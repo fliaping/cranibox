@@ -19,7 +19,7 @@ impl Desktop {
 }
 
 #[cfg(windows)]
-pub use native::{available, confirm, setup_driver};
+pub use native::{available, configure_recovery, confirm, recovery, setup_driver};
 
 #[cfg(windows)]
 mod native {
@@ -114,6 +114,70 @@ mod native {
         }
     }
 
+    // Task Scheduler owns the lifetime of the user process. No service account
+    // executes a user-writable desktop binary or handles its network traffic.
+    pub fn recovery(action: &str) -> anyhow::Result<bool> {
+        let mut buf = [0u16; 32768];
+        // SAFETY: the buffer is writable for the declared length.
+        let n = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+        anyhow::ensure!(n > 0 && n < buf.len(), "Cannot locate System32");
+        let dir = PathBuf::from(OsString::from_wide(&buf[..n]));
+        let output = Command::new(dir.join(r"WindowsPowerShell\v1.0\powershell.exe"))
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                include_str!("../windows/recovery.ps1"),
+            ])
+            .env("CRANIBOX_APP_EXE", std::env::current_exe()?)
+            .env("CRANIBOX_RECOVERY", action)
+            .creation_flags(0x08000000)
+            .output()?;
+        anyhow::ensure!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+                .chars()
+                .take(400)
+                .collect::<String>()
+        );
+        Ok(String::from_utf8_lossy(&output.stdout).trim() == "enabled")
+    }
+
+    pub fn configure_recovery(set_startup: impl FnOnce(bool) -> anyhow::Result<()>) {
+        let run = || -> anyhow::Result<()> {
+            let enabled = recovery("status")?;
+            let message = if enabled {
+                "关闭登录后自动恢复？这将删除当前用户的 CraniBox 计划任务，切回普通登录启动。\n\nReturn to normal start at login and remove this user’s CraniBox recovery task?"
+            } else {
+                "启用登录后自动恢复？Windows 任务计划程序将在登录、解锁或返回控制台后启动 CraniBox，异常退出后最多重试三次。需要先登录 Windows。\n\nEnable recovery at sign-in, unlock and console connection? Windows Task Scheduler will retry up to three times after a crash. Windows sign-in is required."
+            };
+            if dialog(message, MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES {
+                recovery(if enabled { "remove" } else { "enable" })?;
+                anyhow::ensure!(
+                    recovery("status")? != enabled,
+                    "Windows did not apply the change"
+                );
+                set_startup(!enabled)?;
+                dialog(
+                    if enabled {
+                        "自动恢复已关闭。 / Recovery disabled."
+                    } else {
+                        "自动恢复已开启，下次登录生效。 / Recovery enabled at next sign-in."
+                    },
+                    MB_ICONINFORMATION,
+                );
+            }
+            Ok(())
+        };
+        if let Err(error) = run() {
+            dialog(
+                &format!("Windows 任务计划程序 / Task Scheduler\n\n{error}"),
+                MB_ICONERROR,
+            );
+        }
+    }
+
     fn handoff(id: u32) -> bool {
         let mut buf = [0u16; 32768];
         // SAFETY: the buffer is writable and its capacity is given in WCHARs.
@@ -136,29 +200,33 @@ mod native {
             return;
         };
         if dialog(
-            "安装虚拟显示驱动 MttVDD？Windows 将请求管理员确认。安装后可在远程桌面的显示器菜单中添加虚拟屏。\n\nInstall the verified MttVDD driver? Windows may ask for administrator approval.",
+            "安装内置虚拟显示驱动 MttVDD 26.12.3？Windows 将请求管理员确认。安装后可在远程桌面的显示器菜单中添加虚拟屏。\n\nInstall the verified MttVDD driver? Windows may ask for administrator approval.",
             MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
         ) != IDYES
         {
             return;
         }
-        match cranibox_node::desktop_service::tailremote::setup_display_driver() {
-            0 => {
+        match cranibox_node::desktop_service::tailremote::setup_display_driver(false) {
+            Ok(0) => {
                 dialog(
                     "虚拟显示驱动已就绪。请重新打开显示器菜单。\n\nDriver ready. Reopen the display menu.",
                     MB_ICONINFORMATION,
                 );
             }
-            1 => {}
-            2 => {
+            Ok(1) => {}
+            Ok(2) => {
                 dialog(
                     "请在设备管理器中启用 MttVDD。\n\nEnable MttVDD in Device Manager.",
                     MB_ICONWARNING,
                 );
             }
-            _ => {
+            result => {
+                let reason = match result {
+                    Err(err) => err.to_string(),
+                    Ok(code) => format!("Installer exit code {code}"),
+                };
                 dialog(
-                    "安装失败，请检查网络、驱动签名和管理员权限。\n\nInstallation failed. Check connectivity, driver signature and administrator permissions.",
+                    &format!("虚拟显示驱动安装失败 / MttVDD installation failed\n\n{reason}"),
                     MB_ICONERROR,
                 );
             }

@@ -10,21 +10,12 @@ namespace tv::vdd {
 
 using policy::DriverState;
 
-struct DriverSpec {
-    std::string version;
-    std::vector<std::string> urls;
-    std::string sha256;
-};
-
 struct InstallResult {
     bool ok = false;
     bool cancelled = false;
     std::string error;
     std::string detail;
 };
-
-// Returns the compiled-in pinned driver specification.
-DriverSpec pinnedDriverSpec();
 
 // Queries the Virtual Display Driver (Root\MttVDD) device state.
 DriverState queryDriverState();
@@ -51,19 +42,9 @@ bool removeVirtualDisplay(std::string& error);
 // Returns true if the current process is elevated (Administrator or LocalSystem).
 bool isProcessElevated();
 
-// Silently downloads, verifies, and installs the driver in-process without UAC.
-// Requires isProcessElevated() == true (e.g. when Remote unlock service is running).
-InstallResult downloadAndInstallDriverSilent(int initialWidth, int initialHeight, bool createDisplay);
+// Offline package supplied by the local tray. The elevated process verifies it again.
+InstallResult installBundledDriver(const uint8_t* archive, size_t length, bool checkOnly);
 
-// Downloads driver zip (GitHub -> CF R2 fallback), verifies SHA-256 & Authenticode,
-// and launches elevated `TailRemote.exe --install-vdd` via UAC.
-InstallResult downloadAndInstallDriver(HWND parentHwnd,
-                                       int initialWidth,
-                                       int initialHeight,
-                                       bool createDisplay,
-                                       const std::function<void(const std::string&)>& onStage = nullptr);
-
-// Elevated entry point for `TailRemote.exe --install-vdd <stageDir> <initialCount> <width> <height>`.
 int runInstallVdd(const std::vector<std::wstring>& args);
 
 } // namespace tv::vdd

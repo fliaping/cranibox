@@ -51,19 +51,39 @@ pub async fn with_display_events(
 }
 
 #[cfg(windows)]
-pub fn setup_display_driver() -> i32 {
-    #[cfg(has_tailremote_native)]
+pub fn setup_display_driver(check_only: bool) -> Result<i32> {
+    #[cfg(all(has_tailremote_native, target_arch = "x86_64"))]
     {
         unsafe extern "C" {
-            fn tr_embedded_setup_display_driver() -> i32;
+            fn tr_embedded_setup_display_driver(
+                zip: *const u8,
+                len: usize,
+                check_only: c_int,
+                err: *mut c_char,
+                cap: usize,
+            ) -> i32;
         }
-        // SAFETY: local setup has no arguments and runs synchronously.
-        unsafe { tr_embedded_setup_display_driver() }
+        const DRIVER: &[u8] =
+            include_bytes!("../vendor/tailremote/windows/driver/MttVDD-26.12.3-x64.zip");
+        let mut error = [0 as c_char; 1024];
+        // SAFETY: the archive and the bounded, NUL-terminated output live through the call.
+        let code = unsafe {
+            tr_embedded_setup_display_driver(
+                DRIVER.as_ptr(),
+                DRIVER.len(),
+                check_only.into(),
+                error.as_mut_ptr(),
+                error.len(),
+            )
+        };
+        if code == 3 {
+            let detail = unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy();
+            bail!("{detail}");
+        }
+        Ok(code)
     }
-    #[cfg(not(has_tailremote_native))]
-    {
-        3
-    }
+    #[cfg(not(all(has_tailremote_native, target_arch = "x86_64")))]
+    bail!("Bundled MttVDD requires the Windows x64 desktop build.")
 }
 
 #[cfg(windows)]
