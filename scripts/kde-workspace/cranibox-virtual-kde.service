@@ -1,0 +1,10 @@
+[Unit]
+Description=Isolated KWin virtual desktop for CraniBox
+
+[Service]
+ExecStart=/config/opt/cranibox-tailremote/virtual-kde start
+Restart=always
+RestartSec=4
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,56 @@
+#!/bin/bash
+set -eu
+umask 077
+base=$HOME/opt/webtop-kde/6.8.4
+export PATH="$base/bin:/usr/local/bin:/usr/bin:/bin:$HOME/bin"
+export XDG_RUNTIME_DIR=$HOME/.local/run/cranibox-virtual
+export XDG_CONFIG_HOME=$HOME/.config/cranibox-virtual
+export XDG_CACHE_HOME=$HOME/.cache/cranibox-virtual
+export XDG_STATE_HOME=$HOME/.local/state/cranibox-virtual
+export XDG_CURRENT_DESKTOP=KDE XDG_SESSION_TYPE=wayland XDG_MENU_PREFIX=plasma- KDE_FULL_SESSION=true KDE_SESSION_VERSION=6
+export QT_QPA_PLATFORM=wayland KWIN_COMPOSE=O2 WAYLAND_DISPLAY=wayland-cranibox DISPLAY=:82
+unset LD_PRELOAD LIBVA_DRIVER_NAME KWIN_WAYLAND_NO_PERMISSION_CHECKS
+if [[ ${1:-} == start ]]; then
+    install -d -m700 "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"
+    unset DBUS_SESSION_BUS_ADDRESS
+    # Inherit Webtop's existing idle policy only on containers without logind.
+    if [[ ! -e $XDG_CONFIG_HOME/kscreenlockerrc && ! -d /run/systemd/system ]] &&
+       grep -qx 'Autolock=false' "$HOME/.config/kscreenlockerrc"; then
+        printf '[Daemon]\nAutolock=false\n' >"$XDG_CONFIG_HOME/kscreenlockerrc"
+    fi
+    exec 9>"$XDG_RUNTIME_DIR/session.lock"
+    flock -n 9 || exit 1
+    log="$XDG_STATE_HOME/session.log"
+    if [[ -f $log && $(stat -c %s "$log") -gt 5242880 ]]; then mv -f "$log" "$log.old"; fi
+    exec >>"$log" 2>&1
+    setsid dbus-run-session -- "$0" session 9>&- & group=$!
+    trap 'kill -TERM -- -"$group" 2>/dev/null || true; wait "$group" || true; rm -f "$XDG_RUNTIME_DIR/bus-address"' EXIT
+    trap 'exit 0' TERM INT HUP
+    wait "$group"
+    exit 1
+fi
+if [[ $1 == session ]]; then
+    rm -f "$XDG_RUNTIME_DIR/bus-address"
+    pipewire & pw=$!
+    wireplumber & wp=$!
+    "$HOME/opt/cranibox-tailremote/virtual-xwayland" & kw=$!
+    trap 'kill "$kw" "$pw" "$wp" 2>/dev/null || true' EXIT
+    for n in $(seq 1 150); do
+        kill -0 "$kw" || exit 1
+        if [[ -S $XDG_RUNTIME_DIR/pipewire-0 ]] &&
+           qdbus6 org.kde.KWin /KWin org.kde.KWin.supportInformation 2>/dev/null | grep -q 'KWin::VirtualBackend'; then
+            break
+        fi
+        sleep .1
+    done
+    xrandr --listmonitors | grep -q 'Virtual-0'
+    plasmashell & plasma=$!
+    busctl --user --timeout=12s get-property org.freedesktop.portal.Desktop \
+        /org/freedesktop/portal/desktop org.freedesktop.portal.ScreenCast AvailableSourceTypes
+    echo "$DBUS_SESSION_BUS_ADDRESS" >"$XDG_RUNTIME_DIR/bus-address"
+    wait -n "$kw" "$pw" "$wp" "$plasma"
+else
+    read -r DBUS_SESSION_BUS_ADDRESS <"$XDG_RUNTIME_DIR/bus-address"
+    export DBUS_SESSION_BUS_ADDRESS
+    exec "$@"
+fi

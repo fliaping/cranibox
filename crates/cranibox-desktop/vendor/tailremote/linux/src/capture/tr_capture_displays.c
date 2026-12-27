@@ -399,7 +399,9 @@ int tr_capture_list_displays_cached(tr_display_t *out, int max_out) {
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
     uint64_t ms = (uint64_t)now.tv_sec * 1000 + (uint64_t)now.tv_nsec / 1000000;
-    if (display_cache_count <= 0 || ms - display_cache_ms >= 2500) {
+    // The first post-drag status check is debounced by 650 ms in the viewer.
+    uint64_t ttl = tr_capture_kwin_virtual() ? 300 : 2500;
+    if (display_cache_count <= 0 || ms - display_cache_ms >= ttl) {
         display_cache_count = tr_capture_list_displays(display_cache, TR_MAX_OUTPUTS);
         display_cache_ms = ms;
     }

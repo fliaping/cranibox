@@ -187,6 +187,7 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     /* Check capacity and reserve pending offer before reverse-control probe and display enumeration */
     tr_host_reap_stale_sessions(host);
 
+    bool exclusive = false;
     bool has_slot = false;
     bool is_stopping = false;
     bool direct_revoked = false;
@@ -202,8 +203,10 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     if (!is_stopping && !direct_revoked) {
         int sess_slot = -1;
         int pend_slot = -1;
+        exclusive = host->pending_offers == 0;
         bool replaceable = false;
         for (int i = 0; i < TR_MAX_SESSIONS; ++i) {
+            if (host->sessions[i]) exclusive = false;
             if (!host->sessions[i] && sess_slot < 0) sess_slot = i;
             if (client_id[0] && host->sessions[i] && strcmp(host->sessions[i]->client_id, client_id) != 0) {
                 replaceable = true;
@@ -326,6 +329,14 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
         tr_json_free(body);
         tailhttp_send_error(conn, 500, "Out of memory", NULL, false);
         return;
+    }
+    if (exclusive && tr_capture_kwin_virtual() && !strcmp(display_id, "Virtual-0")) {
+        int64_t w = tr_jv_i64(tr_jv_get(body, "desktopWidth"), 0);
+        int64_t h = tr_jv_i64(tr_jv_get(body, "desktopHeight"), 0);
+        if (w >= 640 && w <= 8192 && h >= 480 && h <= 8192 && !(w & 1) && !(h & 1)) {
+            s->kwin_width = (uint32_t)w;
+            s->kwin_height = (uint32_t)h;
+        }
     }
     s->in_use = true;
     if (!tr_host_generate_random_hex(s->id, 16)) {

@@ -97,6 +97,9 @@ bool tr_capture_is_active(const tr_capture_t *cap);
 int tr_capture_start(tr_capture_t *cap);
 int tr_capture_start_cancellable(tr_capture_t *cap, const atomic_bool *cancel);
 void tr_capture_stop(tr_capture_t *cap);
+// Opt in only on the dedicated VirtualBackend desktop.
+bool tr_capture_kwin_virtual(void);
+void tr_capture_set_kwin_size(tr_capture_t *cap, uint32_t width, uint32_t height);
 void tr_capture_set_show_cursor(tr_capture_t *cap, bool show);
 void tr_capture_set_hdr(tr_capture_t *cap, bool hdr);
 void tr_capture_set_fps(tr_capture_t *cap, int fps);

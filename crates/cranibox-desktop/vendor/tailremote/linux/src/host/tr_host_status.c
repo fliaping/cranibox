@@ -91,6 +91,11 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     tr_jb_kv_bool(&jb, "canUnlock", host->can_unlock);
     tr_jb_kv_bool(&jb, "sessionLocked", host->session_locked);
     tr_jb_kv_bool(&jb, "displayModes", cap_modes);
+    // AMD HEVC can expose padded columns to WebRTC on arbitrary modes.
+    if (tr_capture_kwin_virtual()) {
+        tr_jb_kv_bool(&jb, "kwinVirtual", true);
+        tr_jb_kv_bool(&jb, "preferH264", true);
+    }
     tr_jb_kv_bool(&jb, "virtualDisplays", cap_vdisp);
     tr_jb_kv_bool(&jb, "virtualDisplayDriverInstalled", cap_vdisp);
 

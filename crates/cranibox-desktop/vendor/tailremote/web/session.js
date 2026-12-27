@@ -1,6 +1,6 @@
 import { codecName, createHevcFallbackTracker, createJitterBufferController, hasMain10HEVC, setViewerOffer, sortVideoCodecs, supportsEfficientHEVC } from './codec.js';
 import { api, getClientId, resolveUrl } from './api.js';
-import { resolveOfferMaxSize } from './display-mode.js';
+import { resolveOfferMaxSize, virtualTarget } from './display-mode.js';
 import { t } from './i18n.js';
 import { inputSender } from './input.js';
 import { decodeHostMessage } from './input-sender.js';
@@ -530,11 +530,15 @@ export function initSession({
       };
       const transceiver = pc.addTransceiver('video', { direction: 'recvonly' });
       const localCodecs = RTCRtpReceiver.getCapabilities?.('video')?.codecs || [];
+      const desktop = display.resizeOnOffer && prefs.view !== 'actual' && !document.hidden &&
+        window.innerWidth >= 240 && window.innerHeight >= 240
+        ? virtualTarget(host) : null;
+      session.desktopTarget = desktop;
       const streamGeometry = {
-        pixelWidth: Math.max(2, Math.floor(Math.round(display.pixelWidth) / 2) * 2),
-        pixelHeight: Math.max(2, Math.floor(Math.round(display.pixelHeight) / 2) * 2),
+        pixelWidth: Math.max(2, Math.floor(Math.round(desktop?.width ?? display.pixelWidth) / 2) * 2),
+        pixelHeight: Math.max(2, Math.floor(Math.round(desktop?.height ?? display.pixelHeight) / 2) * 2),
       };
-      const effectiveCodec = hevcAutoFallback && prefs.codec === 'auto' ? 'H264' : prefs.codec;
+      const effectiveCodec = (hevcAutoFallback || host.preferH264) && prefs.codec === 'auto' ? 'H264' : prefs.codec;
       const wantHdr = Boolean(prefs.hdr && display.hdr && (host.codecs || []).includes('H265') && effectiveCodec !== 'H264');
       const preferHdr = wantHdr && hasMain10HEVC(localCodecs);
       const requestFps = prefs.fps;
@@ -557,6 +561,10 @@ export function initSession({
         showCursor: false,
         clientId: getClientId(),
       };
+      if (desktop) {
+        request.desktopWidth = desktop.width;
+        request.desktopHeight = desktop.height;
+      }
       if (prefs.dataSaver) request.maxBitrateMbps = 3;
       if (prefs.codec !== 'auto') request.codec = prefs.codec;
       if (preferHdr) {

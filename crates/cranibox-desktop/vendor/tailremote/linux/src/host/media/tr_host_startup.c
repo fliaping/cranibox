@@ -6,6 +6,7 @@ void *tr_host_start_media(void *userdata) {
     tr_session_t *s = userdata;
     pthread_mutex_lock(&s->media_mu);
     tr_capture_t *cap = atomic_load(&s->tearing_down) ? NULL : tr_host_create_capture(s);
+    if (cap && s->kwin_width) tr_capture_set_kwin_size(cap, s->kwin_width, s->kwin_height);
     pthread_mutex_unlock(&s->media_mu);
     int rc = cap && !atomic_load(&s->tearing_down)
         ? tr_capture_start_cancellable(cap, &s->tearing_down) : -1;

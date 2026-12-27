@@ -1,6 +1,6 @@
 import { api, BASE_PATH, readStorage, resolveUrl, writeStorage } from './api.js';
 import { setAudioOffer } from './codec.js';
-import { virtualResizeController, createVirtualDisplay, virtualDisplayBlocker, resolveOfferMaxSize, sameOfferMaxSize, viewerMatchTarget } from './display-mode.js';
+import { virtualResizeController, createVirtualDisplay, virtualDisplayBlocker, resolveOfferMaxSize, sameOfferMaxSize, viewerMatchTarget, virtualTarget } from './display-mode.js';
 import { installDisplaySwitcher } from './display-switcher.js';
 import { initLanguage, onLanguageChange, t } from './i18n.js';
 import { createZoom, createDesktopView } from './zoom.js';
@@ -149,7 +149,8 @@ async function startViewer() {
   function refreshBadges() {
     if (!display || !prefs) return;
     const isWin = host?.platform === 'windows';
-    const target = viewerMatchTarget(host?.platform, { virtual: isWin && Boolean(display.isVirtual) });
+    const target = display.resizeOnOffer || (display.isVirtual && (isWin || host?.kwinVirtual))
+      ? virtualTarget(host) : viewerMatchTarget(host?.platform);
     const curW = isWin ? (display.pixelWidth || display.width) : display.width;
     const curH = isWin ? (display.pixelHeight || display.height) : display.height;
     const mismatch = !phoneViewer && (curW !== target.width || curH !== target.height);
@@ -233,7 +234,7 @@ async function startViewer() {
   const scheduleVirtualResize = virtualResizeController({
     current() {
       const active = getCurrent();
-      if (!display?.isVirtual || !active?.id || active.pc?.connectionState !== 'connected' ||
+      if (!(display?.isVirtual || display?.resizeOnOffer) || !active?.id || active.pc?.connectionState !== 'connected' ||
           document.hidden || overlay?.hostUpdating || window.innerWidth < 240 || window.innerHeight < 240 ||
           document.activeElement === $('softKeyboard') || prefs?.view === 'actual') return null;
       return { id: display.id, sessionID: active.id, generation: selectionGeneration };
@@ -409,7 +410,7 @@ async function startViewer() {
     if (next.isVirtual && matchViewer && !phoneViewer && !host.connections &&
         (host.virtualDisplayModes ?? host.displayModes) !== false) {
       const isWin = host.platform === 'windows';
-      const target = viewerMatchTarget(host.platform, { virtual: true });
+      const target = virtualTarget(host);
       const curW = isWin ? (next.pixelWidth || next.width) : next.width;
       const curH = isWin ? (next.pixelHeight || next.height) : next.height;
       const curHiDPI = !isWin && (next.pixelWidth || next.width) > next.width;
@@ -494,6 +495,7 @@ async function startViewer() {
         }
         if (!isSelectionCurrent(generation) || getCurrent() !== prevSession) return;
         session.claimTab(display.id);
+        if (display.resizeOnOffer) scheduleVirtualResize();
         prevSession.applyAudio?.();
         prevSession.sendRaw?.('request-keyframe');
         return;
@@ -548,6 +550,12 @@ async function startViewer() {
     refreshSound,
     scheduleHide,
     onFirstFrame: () => {
+      // A second drag may have finished while the new peer connection was opening.
+      const sent = getCurrent()?.desktopTarget;
+      if (display?.resizeOnOffer && sent) {
+        const target = virtualTarget(host);
+        if (target.width !== sent.width || target.height !== sent.height) scheduleVirtualResize();
+      }
       if (!hasPlayedFirstFrame) {
         hasPlayedFirstFrame = true;
         initialHideUntil = performance.now() + 2800;

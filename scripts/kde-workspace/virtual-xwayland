@@ -1,0 +1,43 @@
+#!/usr/bin/python3
+"""Give the virtual KWin explicit Xwayland sockets, including its init listener.
+
+Webtop binds :1 without an X lock. Letting KWin allocate either socket may
+unlink that live listener on startup or shutdown.
+"""
+import os
+import socket
+import stat
+
+
+def listener(number):
+    path = f'/tmp/.X11-unix/X{number}'
+    sock = socket.socket(socket.AF_UNIX)
+    try:
+        old = os.lstat(path)
+    except FileNotFoundError:
+        pass
+    else:
+        if old.st_uid != os.getuid() or not stat.S_ISSOCK(old.st_mode):
+            raise RuntimeError(f'Unexpected entry at {path}')
+        with socket.socket(socket.AF_UNIX) as probe:
+            probe.settimeout(1)
+            try:
+                probe.connect(path)
+            except ConnectionRefusedError:
+                if os.path.samestat(old, os.lstat(path)):
+                    os.unlink(path)
+            else:
+                raise RuntimeError(f'Display :{number} already in use')
+    sock.bind(path)
+    sock.listen(128)
+    sock.set_inheritable(True)
+    return sock
+
+
+os.umask(0o077)
+display = listener(82)
+init = listener(83)
+os.execlp('kwin_wayland', 'kwin_wayland', '--virtual', '--width', '1440',
+          '--height', '900', '--scale', '1', '--socket', os.environ['WAYLAND_DISPLAY'],
+          '--xwayland', '--xwayland-display=:82', f'--xwayland-fd={display.fileno()}',
+          '--xwayland-init-display=:83', f'--xwayland-initfd={init.fileno()}')

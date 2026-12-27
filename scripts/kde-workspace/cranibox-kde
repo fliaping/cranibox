@@ -4,6 +4,9 @@ set -eu
 umask 077
 export CRANIBOX_NO_MANAGED=1
 base="$HOME/opt/cranibox-tailremote"
+if [[ -x $HOME/opt/webtop-kde/6.8.4/bin/kwin_wayland ]]; then
+    export PATH="$HOME/opt/webtop-kde/6.8.4/bin:$PATH"
+fi
 config="$HOME/.config/cranibox-tailremote/settings.json"
 if [[ ${1:-} == open ]]; then
     url=$("$base/cranibox" --config "$config" ui-url)
@@ -29,7 +32,20 @@ plasma_ready() {
         /org/freedesktop/portal/desktop org.freedesktop.portal.ScreenCast AvailableSourceTypes >/dev/null
 }
 
-until plasma_ready; do sleep 3; done
+if [[ -f $base/use-virtual-kde ]]; then
+    if [[ ${1:-} != virtual ]]; then
+        until "$base/virtual-kde" busctl --user --timeout=3s status org.kde.KWin >/dev/null 2>&1; do sleep 2; done
+        exec "$base/virtual-kde" "$base/cranibox-kde" virtual
+    fi
+    # Keep the paired node's settings and Portal restore grants in their usual location.
+    unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_STATE_HOME
+    export CRANIBOX_KWIN_VIRTUAL=1
+    plasma=$(busctl --user call org.freedesktop.DBus /org/freedesktop/DBus \
+        org.freedesktop.DBus GetConnectionUnixProcessID s org.kde.KWin | awk '{print $2}')
+    [[ $plasma =~ ^[1-9][0-9]*$ ]] || exit 1
+else
+    until plasma_ready; do sleep 3; done
+fi
 # Some workspace images force Intel i965 even on an AMD render node.
 # Leave the desktop and Selkies untouched. Let libva select the GPU here.
 if [[ ${LIBVA_DRIVER_NAME:-} == i965 && -L /sys/class/drm/renderD128/device/driver &&

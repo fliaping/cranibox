@@ -84,6 +84,7 @@ typedef struct {
 
 struct tr_capture {
     char         display_id[64];
+    uint32_t     kwin_width, kwin_height;
     atomic_int   target_fps;
     tr_frame_cb  on_frame;
     void        *userdata;

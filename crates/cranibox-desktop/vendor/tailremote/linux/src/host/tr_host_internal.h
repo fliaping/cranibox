@@ -62,6 +62,7 @@ typedef struct tr_session {
     bool hdr_requested;
     bool hdr;
     tr_capture_limits_t capture_limits;
+    uint32_t kwin_width, kwin_height;
     uint32_t max_capture_width;
     uint32_t max_capture_height;
     int enc_fps;

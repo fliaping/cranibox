@@ -488,6 +488,15 @@ int tr_capture_start_cancellable(tr_capture_t *cap, const atomic_bool *cancel) {
         }
         cap->portal_node_id = want_virtual ? tr_portal_session_stream_node_id(ps)
             : tr_portal_session_display_node(ps, cap->display_id, sizeof(cap->display_id));
+        // Pin the current mode for shared sessions instead of negotiating 1080p.
+        if (tr_capture_kwin_virtual() && !strcmp(cap->display_id, "Virtual-0")) {
+            for (int i = 0; i < output_count; ++i) {
+                if (strcmp(outputs[i].id, cap->display_id)) continue;
+                req_w = cap->kwin_width ? cap->kwin_width : (uint32_t)outputs[i].width;
+                req_h = cap->kwin_height ? cap->kwin_height : (uint32_t)outputs[i].height;
+                break;
+            }
+        }
         tr_capture_pw_t *pw = tr_capture_pw_create_ex(
             ps, cap->portal_node_id, req_w, req_h, atomic_load(&cap->target_fps), atomic_load(&cap->dmabuf_disabled),
             atomic_load(&cap->show_cursor), on_portal_frame, cap);
@@ -544,6 +553,18 @@ void tr_capture_stop(tr_capture_t *cap) {
     pthread_join(cap->thread, NULL);
     cap->started = false;
     tr_capture_release_cursor_hide(cap);
+}
+
+bool tr_capture_kwin_virtual(void) {
+    const char *enabled = getenv("CRANIBOX_KWIN_VIRTUAL");
+    return enabled && strcmp(enabled, "1") == 0 &&
+           tr_capture_detect_backend() == TR_CAPTURE_BACKEND_PORTAL;
+}
+
+void tr_capture_set_kwin_size(tr_capture_t *cap, uint32_t width, uint32_t height) {
+    if (!cap || cap->started || strcmp(cap->display_id, "Virtual-0") != 0) return;
+    cap->kwin_width = width;
+    cap->kwin_height = height;
 }
 
 void tr_capture_set_show_cursor(tr_capture_t *cap, bool show) {

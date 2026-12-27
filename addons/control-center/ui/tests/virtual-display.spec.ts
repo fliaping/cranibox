@@ -103,3 +103,36 @@ for (const platform of ['windows', 'macos', 'linux']) {
     expect(result.changes).toEqual(Array(2).fill({path:'/api/displays/virtual/mode',method:'POST',body:{...size,sessionID:'test',autoResize:true}}));
   });
 }
+
+test('KWin uses the viewport in even pixels on Retina for an added output', async ({ page }) => {
+  await page.setViewportSize({width: 1367, height: 769});
+  const { changes } = await viewer(page, { platform: 'linux', kwinVirtual: true });
+  await expect(page).toHaveURL(base + 'display/virtual');
+  expect(changes).toEqual([{width: 1366, height: 768, hiDPI: false, ifEmpty: true}]);
+});
+
+test('KWin primary renegotiates once without creating or deleting a Portal display', async ({ page }) => {
+  const primary = { ...virtual, id: 'Virtual-0', isVirtual: false, resizeOnOffer: true };
+  const { changes } = await viewer(page, { platform: 'linux', kwinVirtual: true, displays: [primary] });
+  await expect(page).toHaveURL(base + 'display/Virtual-0');
+  expect(changes).toEqual([]);
+  const events = await page.evaluate(async ({base, primary}) => {
+    const { virtualResizeController } = await import(base + 'display-mode.js');
+    const events: string[] = [];
+    const state = {platform:'linux', kwinVirtual:true, connections:1, sessions:[{id:'one'}], displays:[primary]};
+    const schedule = virtualResizeController({
+      current: () => ({id: primary.id, sessionID:'one', generation:1}), delay:10,
+      request: async (path: string) => { if (path !== '/api/status') events.push(path); return state; },
+      changed: (output: {reconnectRequired: boolean}) => events.push(output.reconnectRequired ? 'connect' : 'unexpected'),
+      failed: () => events.push('failed'),
+    });
+    const tick = () => new Promise(resolve => setTimeout(resolve, 70));
+    schedule(); schedule(); await tick();
+    state.connections = 2; schedule(); await tick();
+    state.connections = 1;
+    Object.assign(primary, {width:1200,height:750,pixelWidth:1200,pixelHeight:750});
+    schedule(); await tick();
+    return events;
+  }, {base, primary});
+  expect(events).toEqual(['connect']);
+});

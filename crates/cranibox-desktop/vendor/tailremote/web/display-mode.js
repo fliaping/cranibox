@@ -80,7 +80,7 @@ export function normalizeMacVirtualTarget({ width, height, hiDPI }) {
   return { width: scaledW, height: scaledH, hiDPI };
 }
 
-export function normalizeWindowsVirtualTarget({ width, height, hiDPI }) {
+function normalizePixelTarget({ width, height }) {
   if (!(Number.isFinite(width) && Number.isFinite(height) && width >= 1 && height >= 1 && width <= 32768 && height <= 32768)) {
     return { width, height, hiDPI: false };
   }
@@ -102,12 +102,21 @@ export function viewerMatchTarget(platform, { hiDPI, virtual = false } = {}) {
   const dpr = Math.max(1, (typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1);
   if (platform === 'windows') {
     const target = { width: Math.round(width * dpr), height: Math.round(height * dpr), hiDPI: false };
-    return virtual ? normalizeWindowsVirtualTarget(target) : target;
+    return virtual ? normalizePixelTarget(target) : target;
   }
   const target = { width, height, hiDPI: hiDPI ?? dpr >= 1.5 };
   if (!virtual) return target;
   const factor = Math.min(1, (target.hiDPI ? 4096 : 8192) / Math.max(width, height));
   return normalizeMacVirtualTarget({ ...target, width: Math.round(width * factor), height: Math.round(height * factor) });
+}
+
+// VirtualBackend negotiates pixels only. Doubling the mode on a Retina
+// viewer would halve the apparent size of KDE controls at output scale 1.
+export function virtualTarget(host) {
+  if (host.platform === 'linux' && host.kwinVirtual) {
+    return normalizePixelTarget({ width: window.innerWidth, height: window.innerHeight });
+  }
+  return viewerMatchTarget(host.platform, { virtual: true });
 }
 
 // A virtual output belongs to the host. Only resize a live, exclusive stream.
@@ -128,13 +137,17 @@ export function virtualResizeController({ current, changed, failed, request = ap
       const state = await request('/api/status');
       if (!valid() || state.connections !== 1 || state.sessionLocked || state.sessionDisconnected ||
           (state.virtualDisplayModes ?? state.displayModes) === false) return;
-      const row = state.displays.find(d => d.id === id && d.isVirtual);
+      const row = state.displays.find(d => d.id === id && (d.isVirtual || d.resizeOnOffer));
       if (!row || (state.sessions?.length && !state.sessions.some(s => s.id === sessionID))) return;
-      const target = viewerMatchTarget(state.platform, { virtual: true });
+      const target = virtualTarget(state);
       const win = state.platform === 'windows';
       const w = win ? row.pixelWidth || row.width : row.width;
       const h = win ? row.pixelHeight || row.height : row.height;
       if (w === target.width && h === target.height && (!win && row.pixelWidth > row.width) === target.hiDPI) return;
+      if (row.resizeOnOffer) {
+        changed({ ...row, reconnectRequired: true });
+        return;
+      }
       const result = await request('/api/displays/' + encodeURIComponent(id) + '/mode', 'POST',
         { ...target, sessionID, autoResize: true });
       if (valid() && result.isVirtual) changed(result);
@@ -166,7 +179,7 @@ export function virtualDisplayBlocker(host) {
 let pendingVirtual;
 export function createVirtualDisplay(host, ifEmpty = false) {
   if (pendingVirtual) return pendingVirtual;
-  const target = viewerMatchTarget(host.platform, { virtual: true });
+  const target = virtualTarget(host);
   pendingVirtual = api('/api/displays', 'POST', { ...target, ifEmpty })
     .finally(() => { pendingVirtual = null; });
   return pendingVirtual;
