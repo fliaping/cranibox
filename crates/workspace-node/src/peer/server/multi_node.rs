@@ -424,26 +424,34 @@ mod access_policy {
             active
         );
         tokio::time::timeout(Duration::from_secs(10), async {
-            let mut first = TcpStream::connect(addr).await.unwrap();
-            let (mut remote, _) = service.accept().await.unwrap();
-            let mut second = TcpStream::connect(addr).await.unwrap();
-            let (mut other, _) = service.accept().await.unwrap();
-            first.write_all(b"hello").await.unwrap();
-            first.shutdown().await.unwrap();
-            let mut buf = Vec::new();
-            remote.read_to_end(&mut buf).await.unwrap();
-            assert_eq!(buf, b"hello");
-            remote.write_all(b"world").await.unwrap();
-            remote.shutdown().await.unwrap();
-            buf.clear();
-            first.read_to_end(&mut buf).await.unwrap();
-            assert_eq!(buf, b"world");
-            other.shutdown().await.unwrap();
-            assert_eq!(second.read(&mut [0]).await.unwrap(), 0);
-            second.write_all(b"!").await.unwrap();
-            assert_eq!(other.read_u8().await.unwrap(), b'!');
+            let mut persistent = TcpStream::connect(addr).await.unwrap();
+            let (mut peer, _) = service.accept().await.unwrap();
+            // A request ending in a FIN must still get the entire reply, even
+            // when another connection shares the approval and the reply spans frames.
+            for size in [5, 1, 64 * 1024, 5, 192 * 1024 + 1, 5] {
+                let mut client = TcpStream::connect(addr).await.unwrap();
+                let (mut remote, _) = service.accept().await.unwrap();
+                client.write_all(b"hello").await.unwrap();
+                client.shutdown().await.unwrap();
+                let mut buf = Vec::new();
+                remote.read_to_end(&mut buf).await.unwrap();
+                assert_eq!(buf, b"hello");
+                let reply: Vec<_> = b"world".iter().copied().cycle().take(size).collect();
+                let send = async {
+                    remote.write_all(&reply).await.unwrap();
+                    remote.shutdown().await.unwrap();
+                };
+                buf.clear();
+                let ((), received) = tokio::join!(send, client.read_to_end(&mut buf));
+                assert_eq!(received.unwrap(), size);
+                assert_eq!(buf, reply);
+            }
+            peer.shutdown().await.unwrap();
+            assert_eq!(persistent.read(&mut [0]).await.unwrap(), 0);
+            persistent.write_all(b"!").await.unwrap();
+            assert_eq!(peer.read_u8().await.unwrap(), b'!');
             policy(Mode::Off);
-            assert_eq!(other.read(&mut [0]).await.unwrap(), 0);
+            assert_eq!(peer.read(&mut [0]).await.unwrap(), 0);
         })
         .await
         .unwrap();

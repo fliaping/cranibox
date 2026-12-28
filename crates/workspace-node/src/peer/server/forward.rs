@@ -89,5 +89,15 @@ pub(super) async fn upgrade(
                     }
                 }
             }
+            // Both TCP halves reached EOF. Let the peer read the last data and
+            // FIN frames before dropping the transport. On Windows, closing a
+            // socket with an unread ping can reset it and discard queued data.
+            if !reading && !writing {
+                let _ = timeout(Duration::from_secs(1), async {
+                    socket.send(Message::Close(None)).await?;
+                    while let Some(Ok(Message::Ping(_) | Message::Pong(_))) = socket.recv().await {}
+                    Ok::<_, axum::Error>(())
+                }).await;
+            }
         }))
 }
