@@ -48,6 +48,27 @@ async function open(page: Page, node = 'self', zh = false) {
   return panel;
 }
 
+test('an explicitly managed shared host offers online updates and leaves approval to its owner', async ({ page }) => {
+  const model = await mock(page, remote);
+  model.data.delegated = true;
+  let enabled = true;
+  await page.route('**/api/v1/app/devices', route => route.fulfill({ json: [
+    { node_id: remote, name: 'Shared host', online: true, relation: 'host', same_identity: false,
+      badges: [], kind: 'server', path: 'direct', caps: { desktop: true, update: enabled } },
+  ] }));
+  const panel = await open(page, remote);
+  await expect(panel).toContainText('Its owner approves each installation');
+  await expect(panel.getByRole('button', { name: 'Roll back' })).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Check for updates' }).click();
+  await panel.getByRole('button', { name: 'Update to 1.2.0' }).click();
+  expect(model.commands).toEqual([{ node: remote, action: 'apply', spec: '1.2.0' }]);
+  await expect(panel).toContainText('Resolving version…');
+  enabled = false;
+  await page.reload();
+  await expect(page.locator('main h1').first()).toBeVisible();
+  await expect(panel).toHaveCount(0);
+});
+
 test('self managed: channels, progress, restart failures and confirmed target version', async ({ page }) => {
   const model = await mock(page), panel = await open(page);
   await expect(panel).toContainText('1.1.0');

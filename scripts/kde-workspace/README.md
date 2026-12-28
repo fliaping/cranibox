@@ -5,7 +5,7 @@ Run a native CraniBox node alongside the legacy workspace supervisor. The target
 Build on a matching Ubuntu image with Cargo, a C compiler, CMake, pkg-config, libssl-dev, libdrm-dev, libwayland-dev, wayland-protocols, libpipewire-0.3-dev, libsystemd-dev, libei-dev and libpam0g-dev. Use a clean build directory after changing system libraries. The build can silently select the Selkies fallback when headers are missing.
 
 ```sh
-cargo build --locked --profile release-fast -p cranibox
+cargo build --locked --profile release-fast -p cranibox --features managed
 grep '^cargo:rustc-cfg=has_tailremote' target/release-fast/build/cranibox-desktop-*/output
 ```
 
@@ -24,6 +24,8 @@ python3 check.py --enable
 ```
 
 Wait for Plasma before checking. Subsequent checks use python3 check.py without --enable to respect disabled sharing. The probe checks the authenticated viewer and its status API. It does not request a screen stream. The new control panel uses loopback port 9081 and its own pairing identity. Keep both the panel and the embedded host on loopback.
+
+The service starts through the managed launcher. Check `cranibox --config ~/.config/cranibox-tailremote/settings.json update check` for a confirmed runtime. To delegate online updates, enable Remote updates for the verified controller in its individual access settings. Approve each installation on the target.
 
 Open **CraniBox (TailRemote)** in the KDE applications menu, pair the intended client and connect to the desktop. Approve the KDE sharing prompt in the original Selkies session. Verify decoded frames at the client. A successful WebRTC connection alone does not imply that KDE has granted capture access.
 

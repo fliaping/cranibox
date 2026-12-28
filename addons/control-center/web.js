@@ -16682,6 +16682,10 @@ function bd({ node: e }) {
 					tone: "warn",
 					children: e.always ? t("即使选择允许，远程更新、模型与账号操作仍需逐次批准。", "Remote updates, model and account access still require approval each time, even with Allow.") : t("允许后，对方无需询问即可使用这些功能。无本地界面的设备也一样，请谨慎选择。", "Allow lets this device use these functions without asking, including on headless devices. Choose carefully.")
 				}),
+				e.id === "update" && /* @__PURE__ */ (0, W.jsx)("p", {
+					className: "cx-muted cx-small",
+					children: t("对已验证的单向访客开启后，对方可检查版本、申请在线升级。每次安装都需要你批准。", "Enable this for a verified one-way guest to check versions and request online upgrades. You approve each installation.")
+				}),
 				e.id === "port_forward" && /* @__PURE__ */ (0, W.jsx)("p", {
 					className: "cx-muted cx-small",
 					children: t("对方的 Agent 可通过本机回环地址访问 TCP 服务。选「询问」可以逐次核对端口。", "The peer’s agent can reach TCP services on this device’s loopback address. Choose Ask to review the port each time.")
@@ -33409,7 +33413,7 @@ function Kx({ node: e }) {
 			available_error: null
 		}), F(!0, !0, e));
 	}
-	let V = !a?.self && a?.direct_release, H = s?.phase === "done" && !!a?.runtime.version && a.runtime.version !== s.to, le = s?.total && s.total > 0 ? Math.max(0, Math.min(100, s.downloaded / s.total * 100)) : void 0;
+	let V = !a?.self && !a?.delegated && a?.direct_release, H = s?.phase === "done" && !!a?.runtime.version && a.runtime.version !== s.to, le = s?.total && s.total > 0 ? Math.max(0, Math.min(100, s.downloaded / s.total * 100)) : void 0;
 	return /* @__PURE__ */ (0, W.jsxs)(Dc, {
 		label: n("更新", "Updates"),
 		className: "cx-update-panel cx-stack",
@@ -33427,7 +33431,7 @@ function Kx({ node: e }) {
 					children: /* @__PURE__ */ (0, W.jsxs)("h3", { children: [n("更新", "Updates"), i && " · " + i] })
 				})]
 			}),
-			e !== "self" && _ && /* @__PURE__ */ (0, W.jsx)(Wx, { node: e }),
+			e !== "self" && !a?.delegated && _ && /* @__PURE__ */ (0, W.jsx)(Wx, { node: e }),
 			!a && _ && /* @__PURE__ */ (0, W.jsx)("p", {
 				role: "status",
 				className: "cx-muted",
@@ -33455,6 +33459,10 @@ function Kx({ node: e }) {
 				})
 			] }),
 			a && /* @__PURE__ */ (0, W.jsxs)(W.Fragment, { children: [
+				a.delegated && /* @__PURE__ */ (0, W.jsx)("p", {
+					className: "cx-muted cx-small",
+					children: n("这台共享设备允许检查更新。每次安装都需要设备所有者批准。", "You can check this shared device for updates. Its owner approves each installation.")
+				}),
 				/* @__PURE__ */ (0, W.jsxs)("dl", {
 					className: "cx-facts",
 					children: [
@@ -33593,7 +33601,7 @@ function Kx({ node: e }) {
 							onClick: () => void I("apply"),
 							children: re ? ae ? n("更新到 " + re, "Update to " + re) : n("已是最新", "Up to date") : n("暂无可用版本", "No version available")
 						}),
-						a.runtime.managed && /* @__PURE__ */ (0, W.jsx)("button", {
+						a.runtime.managed && !a.delegated && /* @__PURE__ */ (0, W.jsx)("button", {
 							className: "cx-btn",
 							disabled: R || !a.runtime.can_update,
 							onClick: () => A(!0),
@@ -33677,7 +33685,7 @@ function Kx({ node: e }) {
 //#endregion
 //#region src/app/Connections.tsx
 function qx() {
-	let { devices: e, t } = K(), [n, r] = (0, y.useState)("self"), i = e.filter((e) => Vc(e) || e.same_identity), a = i.find((e) => n === "self" ? Vc(e) : e.node_id === n);
+	let { devices: e, t } = K(), [n, r] = (0, y.useState)("self"), i = e.filter((e) => Vc(e) || e.same_identity || e.caps.update === !0), a = i.find((e) => n === "self" ? Vc(e) : e.node_id === n);
 	return /* @__PURE__ */ (0, W.jsxs)("div", {
 		className: "cx-stack",
 		children: [i.length > 1 && /* @__PURE__ */ (0, W.jsx)("div", {
@@ -35291,7 +35299,7 @@ function AS({ device: e }) {
 				})]
 			}),
 			!n && uc(e) === "peer" && e.same_identity === !1 && /* @__PURE__ */ (0, W.jsx)(jS, {}),
-			!n && e.same_identity !== !1 && /* @__PURE__ */ (0, W.jsx)(Gx, { node: e.node_id }),
+			!n && (e.same_identity !== !1 || e.caps.update === !0) && /* @__PURE__ */ (0, W.jsx)(Gx, { node: e.node_id }),
 			!n && /* @__PURE__ */ (0, W.jsx)(MS, { device: e })
 		]
 	});

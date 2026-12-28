@@ -208,6 +208,8 @@ struct Shared {
     config_cache: Mutex<Option<(ConfigStamp, Config)>>,
     hops: Mutex<HashMap<String, (String, u32)>>,
     direct_probes: Mutex<HashMap<String, super::routing::DirectProbe>>,
+    /// Live addresses from verified owner probes supersede the pairing ticket in memory.
+    direct_addrs: Mutex<HashMap<iroh::EndpointId, (Instant, Vec<std::net::SocketAddr>)>>,
 }
 
 impl Shared {
@@ -218,7 +220,17 @@ impl Shared {
         entry: &mut LearnedPeer,
         config: &Config,
     ) -> Result<bool> {
-        let target = addr::endpoint_addr(&entry.addr)?;
+        let mut target = addr::endpoint_addr(&entry.addr)?;
+        if let Some((seen, ips)) = self.direct_addrs.lock().unwrap().get(&target.id)
+            && seen.elapsed() < Duration::from_millis(super::routing::FRESH_MS)
+        {
+            target
+                .addrs
+                .retain(|a| !matches!(a, iroh::TransportAddr::Ip(_)));
+            target
+                .addrs
+                .extend(ips.iter().copied().map(iroh::TransportAddr::Ip));
+        }
         let mut forwards = self.forwards.lock().await;
         let mut changed = false;
         if let Some((forward, _)) = forwards.get(node) {
@@ -341,7 +353,7 @@ impl Shared {
             };
             // Keep (re)trying the direct path while it is missing or a hop is in use, so
             // a hole punch or a recovered relay takes over again.
-            if due && (own.is_none() || choice.is_some()) {
+            if due {
                 let (iroh, target) = (self.node.clone(), target.clone());
                 tokio::spawn(async move {
                     let _ =
@@ -405,6 +417,7 @@ impl Shared {
             }
         }
         for removed in allow.set(ids) {
+            self.direct_addrs.lock().unwrap().remove(&removed);
             self.node.drop_peer(&removed).await;
         }
         let mut learned = Learned::read(&self.path);
@@ -625,6 +638,12 @@ type LiveTransport = (std::sync::Weak<Shared>, Allowlist);
 fn live_transports() -> &'static Mutex<HashMap<PathBuf, LiveTransport>> {
     static LIVE: OnceLock<Mutex<HashMap<PathBuf, LiveTransport>>> = OnceLock::new();
     LIVE.get_or_init(Default::default)
+}
+
+/// Sent alongside the device's own authenticated response, never gossiped.
+pub(crate) fn direct_addresses(peers: &Path) -> Option<Vec<String>> {
+    let shared = live_transports().lock().unwrap().get(peers)?.0.upgrade()?;
+    Some(shared.node.addr().direct)
 }
 
 /// Trust a fellow member of this device's owner roster: grant, route and iroh forward,
@@ -920,6 +939,7 @@ impl Service {
             migrate_tried: Default::default(),
             hops: Default::default(),
             direct_probes: Default::default(),
+            direct_addrs: Default::default(),
             config_cache: Default::default(),
         });
         live_transports()
@@ -1113,6 +1133,29 @@ impl Handle {
         self.pairing.flows()
     }
     /// Path of the live connection to a paired node, if one is open.
+    pub(crate) fn observe_direct(&self, identity: &PublicIdentity, addresses: &Value) {
+        let Some(id) = endpoint_of(identity) else {
+            return;
+        };
+        let Some(ips) = super::routing::direct_candidates(addresses) else {
+            return;
+        };
+        let mut cache = self.shared.direct_addrs.lock().unwrap();
+        let changed = cache.get(&id).is_none_or(|(_, previous)| *previous != ips);
+        cache.insert(id, (Instant::now(), ips));
+        if changed {
+            // The pairing addresses can be from another network or a previous UDP port.
+            if let Some(probe) = self
+                .shared
+                .direct_probes
+                .lock()
+                .unwrap()
+                .get_mut(&identity.node_id)
+            {
+                probe.addresses_changed();
+            }
+        }
+    }
     pub async fn peer_path(&self, node: &str) -> Option<cranibox_contracts::net::PathInfo> {
         let id = self
             .shared
@@ -1146,6 +1189,7 @@ impl Handle {
             "network": {
                 "home_relay": network.home_relay(),
                 "udp": network.udp,
+                "holepunch_attempts": self.shared.node.endpoint().metrics().socket.holepunch_attempts.get(),
                 "preferred_relay": network.preferred_relay,
                 "global_v4": network.global_v4,
                 "captive_portal": network.captive_portal,

@@ -268,7 +268,11 @@ fn check_permission(caller: &Caller, terminals: bool) -> Result<(), Failure> {
         ))
     }
 }
-async fn nodes(State(app): State<App>, Extension(caller): Extension<Caller>) -> Json<Value> {
+async fn nodes(
+    State(app): State<App>,
+    Extension(caller): Extension<Caller>,
+    encrypted: Option<Extension<Encrypted>>,
+) -> Json<Value> {
     let info = crate::device_info::local();
     // Device names chosen by the owner travel with the owner's devices only.
     let owner = agent_workspace_runtime::peers::roster::RosterStore::load(
@@ -295,6 +299,11 @@ async fn nodes(State(app): State<App>, Extension(caller): Extension<Caller>) -> 
         "messages":caller.grant.permissions.messages,
         "activity":caller.grant.permissions.activity,
         "spaces":caller.grant.permissions.spaces && access::store(&app).is_enabled(&caller.node, crate::access::Capability::Spaces),
+        "update":caller.grant.peer.as_ref().is_some_and(|p| p.verified) && if owner {
+            access::store(&app).is_enabled(&caller.node, crate::access::Capability::Update)
+        } else {
+            access::store(&app).shared_update(&caller.node, &caller.grant.credential, None)
+        },
         "tasks":caller.grant.permissions.messages,
         "executions":caller.grant.permissions.exec,
         "agent_sessions":caller.grant.permissions.messages,
@@ -302,6 +311,12 @@ async fn nodes(State(app): State<App>, Extension(caller): Extension<Caller>) -> 
         "project_copy_protocol":2,
         "copy_root":if caller.grant.permissions.projects && caller.grant.permissions.exec {Config::read(&app.path).ok().and_then(|c|c.copy_root)} else {None},"path":"direct"}]});
     if owner {
+        if encrypted.is_some()
+            && caller.grant.peer.as_ref().is_some_and(|p| p.verified)
+            && let Some(ips) = super::transport_iroh::direct_addresses(&app.path)
+        {
+            answer["direct_addrs"] = json!(ips);
+        }
         answer["paths"] =
             serde_json::to_value(crate::app::paths::load(&app.path)).unwrap_or_default();
         answer["relations"] = crate::app::relations::answer(&app.path, &app.node);
@@ -1287,7 +1302,9 @@ mod mesh_tests {
             crate::app::paths::now(),
         )
         .unwrap();
-        let guest = nodes(State(app.clone()), Extension(caller.clone())).await.0;
+        let guest = nodes(State(app.clone()), Extension(caller.clone()), None)
+            .await
+            .0;
         assert!(guest.get("paths").is_none());
 
         let path = app.path.with_file_name("models").join("roster.json");
@@ -1313,7 +1330,13 @@ mod mesh_tests {
         })
         .collect();
         roster.issue(&key, members).unwrap();
-        let owner = nodes(State(app.clone()), Extension(caller)).await.0;
+        let owner = nodes(
+            State(app.clone()),
+            Extension(caller),
+            Some(Extension(Encrypted)),
+        )
+        .await
+        .0;
         assert_eq!(owner["paths"][&app.node][&f.caller]["scope"], "lan");
         let outsider = nodes(
             State(app),
@@ -1321,10 +1344,12 @@ mod mesh_tests {
                 node: "guest".into(),
                 grant,
             }),
+            Some(Extension(Encrypted)),
         )
         .await
         .0;
         assert!(outsider.get("paths").is_none());
+        assert!(outsider.get("direct_addrs").is_none());
     }
 
     #[tokio::test]

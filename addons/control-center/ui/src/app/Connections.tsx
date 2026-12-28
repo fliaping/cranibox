@@ -11,7 +11,7 @@ import { UpdatePanel } from "./UpdatePanel";
 function DeviceUpdates() {
   const { devices, t } = useApp();
   const [node, setNode] = useState("self");
-  const targets = devices.filter(d => isThis(d) || d.same_identity);
+  const targets = devices.filter(d => isThis(d) || d.same_identity || d.caps.update === true);
   const active = targets.find(d => node === "self" ? isThis(d) : d.node_id === node);
   return <div className="cx-stack">
     {targets.length > 1 && <div className="cx-actions" role="group" aria-label={t("更新设备", "Update device")}>

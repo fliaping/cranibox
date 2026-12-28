@@ -2,7 +2,6 @@
 # Run as the Plasma user inside the KDE agent-workspace container.
 set -eu
 umask 077
-export CRANIBOX_NO_MANAGED=1
 base="$HOME/opt/cranibox-tailremote"
 if [[ -x $HOME/opt/webtop-kde/6.8.4/bin/kwin_wayland ]]; then
     export PATH="$HOME/opt/webtop-kde/6.8.4/bin:$PATH"

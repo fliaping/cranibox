@@ -548,9 +548,9 @@ impl AppApi for Service {
                     None
                 };
                 let mut path = self.models.transport.path(&member.node_id).await;
-                if !own
-                    && path.as_ref().is_none_or(|p| p.kind == PathKind::Unknown)
-                    && let Some(live) = live.clone()
+                if let Some(live) = live.clone()
+                    && (live.kind == PathKind::Direct
+                        || path.as_ref().is_none_or(|p| p.kind == PathKind::Unknown))
                 {
                     path = Some(live);
                 }
@@ -597,6 +597,7 @@ impl AppApi for Service {
                     messages: true,
                     activity: true,
                     spaces: true,
+                    update: own || remembered.offers.get("update") == Some(&true),
                     llm: true,
                     vault: true,
                 };
@@ -671,21 +672,7 @@ impl AppApi for Service {
             // Direction decides: it may use this device; with a route back, both ways.
             let relation = relations::of(&config, known.get(&node), &node, false);
             let guest = matches!(relation, Relation::Guest | Relation::Controller);
-            // Field by field: the permissions' JSON omits `llm`/`vault` when off.
-            let p = grant.permissions;
-            let caps = DeviceCaps {
-                exec: p.exec,
-                terminals: p.terminals,
-                projects: p.projects,
-                desktop: p.desktop,
-                computer: p.computer,
-                browser: p.browser,
-                messages: p.messages,
-                activity: p.activity,
-                spaces: p.spaces,
-                llm: p.llm,
-                vault: p.vault,
-            };
+            let caps = caps(&grant.permissions);
             let live = match &iroh {
                 Some(iroh) => iroh.peer_path(&node).await,
                 None => None,
@@ -772,6 +759,7 @@ impl AppApi for Service {
                     messages: offers("messages"),
                     activity: offers("activity"),
                     spaces: false,
+                    update: remembered.offers.get("update") == Some(&true),
                     ..Default::default()
                 },
                 os: remembered.os,
@@ -1029,6 +1017,7 @@ fn caps(p: &peers::config::Permissions) -> DeviceCaps {
         messages: p.messages,
         activity: p.activity,
         spaces: p.spaces,
+        update: false,
         llm: p.llm,
         vault: p.vault,
     }
@@ -1051,6 +1040,13 @@ fn write_grant(
     grant: DeviceGrant,
 ) -> Result<DeviceGrant, AppError> {
     let p = grant.permissions;
+    if p.update {
+        return Err(error(
+            400,
+            "invalid",
+            "Configure remote updates in access settings",
+        ));
+    }
     if !owner && (p.llm || p.vault) {
         return Err(error(
             403,
@@ -1550,6 +1546,25 @@ mod pairing_tests {
                 config.grants.contains_key(peer),
                 "{} has no grant for {peer}",
                 node.id
+            );
+        }
+        // Owner probes exchange fresh socket addresses in the authenticated
+        // response. A later route refresh can replace obsolete pairing addresses.
+        for (node, peer) in [(&a, &b.id), (&b, &a.id)] {
+            let answer = node
+                .manage_peers(peers::Command::Probe { node: peer.clone() })
+                .await
+                .unwrap();
+            let addresses = answer["direct_addrs"]
+                .as_array()
+                .expect("owner address hints");
+            assert!((1..=8).contains(&addresses.len()));
+            assert!(
+                addresses.iter().all(|v| v
+                    .as_str()
+                    .unwrap()
+                    .parse::<std::net::SocketAddr>()
+                    .is_ok())
             );
         }
         // A repeated confirm of a finished flow is idempotent; an unknown flow is not found.

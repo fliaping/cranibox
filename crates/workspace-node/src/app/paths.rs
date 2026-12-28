@@ -47,6 +47,16 @@ pub async fn observe(
     let owner = RosterStore::load(peers.with_file_name("models").join("roster.json"))
         .is_ok_and(|r| r.is_owner_node(&config.node_id) && r.is_owner_node(peer));
     if owner {
+        if let Some(iroh) = iroh
+            && let Some(target) = config
+                .routes
+                .get(peer)
+                .and_then(|r| r.target_identity.as_ref())
+            && target.verified
+            && target.identity.node_id == peer
+        {
+            iroh.observe_direct(&target.identity, &answer["direct_addrs"]);
+        }
         let _ = super::known::merge_labels(peers, &answer["nodes"][0]["labels"]);
         let _ = merge(peers, &answer["paths"], &config.node_id);
         let _ = super::relations::merge(peers, &answer["relations"], &config.node_id);

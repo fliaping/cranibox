@@ -108,6 +108,9 @@ pub struct DeviceCaps {
     pub messages: bool,
     pub activity: bool,
     pub spaces: bool,
+    /// An advertised capability, configured through access policy on the target.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub update: bool,
     pub llm: bool,
     pub vault: bool,
 }

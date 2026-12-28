@@ -52,6 +52,32 @@ impl Settings {
     }
 }
 
+/// Accept only the bounded IP list from the paired owner itself. The endpoint
+/// identity and relay configuration always come from the local pairing.
+pub(super) fn direct_candidates(value: &serde_json::Value) -> Option<Vec<std::net::SocketAddr>> {
+    let entries = value.as_array()?;
+    if entries.is_empty() || entries.len() > 8 {
+        return None;
+    }
+    let mut ips = Vec::new();
+    for entry in entries {
+        let addr: std::net::SocketAddr = entry.as_str()?.parse().ok()?;
+        let ip = addr.ip().to_canonical();
+        if addr.port() == 0
+            || ip.is_loopback()
+            || ip.is_unspecified()
+            || ip.is_multicast()
+            || ip == std::net::Ipv4Addr::BROADCAST
+        {
+            continue;
+        }
+        ips.push(addr);
+    }
+    ips.sort_unstable();
+    ips.dedup();
+    (!ips.is_empty()).then_some(ips)
+}
+
 /// Milliseconds a hop adds besides the two measured legs.
 const HOP_COST: u32 = 2;
 /// A hop must beat the relay by this much, and by a quarter, to be worth switching.
@@ -64,23 +90,34 @@ pub const FRESH_MS: u64 = 120_000;
 /// background check never knocks a working hop out of service.
 pub(super) struct DirectProbe {
     since: Instant,
-    next: Instant,
+    last: Option<Instant>,
+    retry_after: Duration,
 }
 
 impl DirectProbe {
     pub(super) fn new(now: Instant) -> Self {
         Self {
             since: now,
-            next: now,
+            last: None,
+            retry_after: Duration::from_secs(60),
         }
     }
 
     pub(super) fn due(&mut self, now: Instant) -> bool {
-        if now < self.next {
+        if self
+            .last
+            .is_some_and(|last| now.duration_since(last) < self.retry_after)
+        {
             return false;
         }
-        self.next = now + Duration::from_secs(60);
+        self.last = Some(now);
+        self.retry_after = Duration::from_secs(60);
         true
+    }
+
+    pub(super) fn addresses_changed(&mut self) {
+        // Avoid overlapping the previous 20s attempt even with frequent changes.
+        self.retry_after = Duration::from_secs(20);
     }
 
     pub(super) fn allow_hop(&self, now: Instant, path: Option<&PathInfo>) -> bool {
@@ -185,6 +222,31 @@ mod tests {
             to_via: path(PathKind::Direct, a),
             via_to_target: path(PathKind::Direct, b),
         }
+    }
+
+    #[test]
+    fn fresh_addresses_are_bounded_and_expedite_a_probe_without_disrupting_the_hop() {
+        use serde_json::json;
+        let input = json!([
+            "127.0.0.1:4588",
+            "[::1]:4466",
+            "0.0.0.0:55",
+            "10.0.0.1:3456",
+            "10.0.0.1:3456"
+        ]);
+        assert_eq!(
+            direct_candidates(&input).unwrap(),
+            vec!["10.0.0.1:3456".parse::<std::net::SocketAddr>().unwrap()]
+        );
+        assert!(direct_candidates(&json!(["example.com:123"])).is_none());
+        assert!(direct_candidates(&json!(vec!["10.0.0.1:3456"; 9])).is_none());
+        let start = Instant::now();
+        let mut probe = DirectProbe::new(start);
+        assert!(probe.due(start));
+        probe.addresses_changed();
+        assert!(!probe.due(start + Duration::from_secs(10)));
+        assert!(probe.due(start + Duration::from_secs(20)));
+        assert!(probe.allow_hop(start + Duration::from_secs(20), None));
     }
 
     #[test]

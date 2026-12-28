@@ -148,7 +148,9 @@ async fn owner_updates_and_rolls_back_over_noise() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+    // Owner install fetches metadata and payload. The shared manager's approved
+    // retry after rollback resolves metadata and reuses the verified payload.
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 3);
 }
 
 async fn exercise_nodes(root: &FsPath, full: bool) {
@@ -545,9 +547,142 @@ async fn exercise_nodes(root: &FsPath, full: bool) {
     assert_eq!(rolled_back["spec"], "rollback");
     assert!(rolled_back["error"].is_null());
     assert_eq!(a.get(b, &progress_path).await.unwrap(), rolled_back);
+    if !full {
+        shared_manager_updates(
+            &paths[1],
+            &c,
+            &identities[2].public().node_id,
+            b,
+            &progress_path,
+        )
+        .await;
+    }
     for node in running {
         node.shutdown().await.unwrap();
     }
+}
+
+async fn shared_manager_updates(
+    peers: &FsPath,
+    guest: &Fleet,
+    node: &str,
+    host: &str,
+    other_job: &str,
+) {
+    use crate::access::{
+        ApprovalDecision, Capability::Update, DecideRequest, DurationScope, Mode, Store,
+    };
+    use cranibox_contracts::app::Relation;
+    let path = format!("/api/v1/nodes/{host}/update");
+    let store = Store::new(peers);
+    Config::update(peers, |config| {
+        config.routes.remove(node);
+        config.grants.get_mut(node).unwrap().permissions = Permissions {
+            desktop: true,
+            ..Default::default()
+        };
+        Ok(())
+    })
+    .unwrap();
+    crate::app::known::update(peers, node, |k| k.relation = Some(Relation::Guest)).unwrap();
+    // A legacy Allow setting with no explicit delegation and a desktop-only pairing
+    // must both fail. Saving another switch must not opt an old policy in.
+    assert_api_error(
+        guest.get(host, &path).await,
+        StatusCode::FORBIDDEN,
+        "owner roster",
+    );
+    store.change(node, [(Update, Mode::Off)].into()).unwrap();
+    let offers = guest.get(host, "/api/v1/nodes").await.unwrap();
+    assert_eq!(offers["nodes"][0]["update"], false);
+    assert_api_error(
+        guest.get(host, &path).await,
+        StatusCode::FORBIDDEN,
+        "owner roster",
+    );
+    store.change(node, [(Update, Mode::Ask)].into()).unwrap();
+    let offers = guest.get(host, "/api/v1/nodes").await.unwrap();
+    assert_eq!(offers["nodes"][0]["update"], true);
+    let info = guest.get(host, &path).await.unwrap();
+    assert_eq!(info["delegated"], true);
+    assert!(info["direct_key"].is_null() && info["status"].is_null());
+    let denied = [
+        guest.get(host, other_job).await,
+        guest
+            .get(
+                host,
+                &format!("{path}/packages/linux-x64-gnu/1.0.1/runtime/0"),
+            )
+            .await,
+        guest
+            .post(host, &format!("{path}/rollback"), json!({}))
+            .await,
+        guest
+            .post(host, &path, json!({"spec":"1.0.1", "force":true}))
+            .await,
+        guest
+            .post(host, &path, json!({"spec":"1.0.1", "release":{}}))
+            .await,
+    ];
+    for result in denied {
+        assert_api_error(result, StatusCode::FORBIDDEN, "owner roster");
+    }
+    let body = json!({"spec":"1.0.1"});
+    let request = || async {
+        let error = guest.post(host, &path, body.clone()).await.unwrap_err();
+        let (_, pending) = agent_workspace_runtime::client::access_refusal(&error).unwrap();
+        assert_eq!(pending["error"], "approval_required");
+        pending["request_id"].as_str().unwrap().to_owned()
+    };
+    let old = request().await;
+    store.change(node, [(Update, Mode::Allow)].into()).unwrap();
+    let id = request().await;
+    assert_ne!(id, old);
+    store
+        .decide(
+            &id,
+            DecideRequest {
+                decision: ApprovalDecision::Approve,
+                scope: Some(DurationScope::Hours8),
+            },
+        )
+        .unwrap();
+    let started = guest.post(host, &path, body.clone()).await.unwrap();
+    let progress = format!("{path}/{}", started["id"].as_str().unwrap());
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let status = guest.get(host, &progress).await.unwrap();
+            assert_ne!(status["phase"], "failed", "{status}");
+            if status["phase"] == "activated" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    store.initialize().unwrap();
+    assert_eq!(guest.get(host, &progress).await.unwrap()["to"], "1.0.1");
+    assert_eq!(
+        guest.get(host, &path).await.unwrap()["status"]["id"],
+        started["id"]
+    );
+    store.change(node, [(Update, Mode::Off)].into()).unwrap();
+    assert_api_error(
+        guest.get(host, &progress).await,
+        StatusCode::FORBIDDEN,
+        "owner roster",
+    );
+    store.change(node, [(Update, Mode::Ask)].into()).unwrap();
+    Config::update(peers, |config| {
+        let grant = config.grants.get_mut(node).unwrap();
+        let mut new = Grant::issue("renewed-pairing", grant.permissions.clone());
+        new.peer = grant.peer.clone();
+        *grant = new;
+        Ok(())
+    })
+    .unwrap();
+    assert!(!store.is_enabled(node, Update));
 }
 
 /// A local registry, a real signed fixture bundle and a recording shell. Do not

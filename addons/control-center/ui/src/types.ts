@@ -45,6 +45,7 @@ export interface UpdateStatus {
 export interface ShellInfo { version: string | null; api: number; outdated: boolean; can_install: boolean; reason: string | null }
 export interface NodeUpdate {
   remote_full?: boolean;
+  delegated?: boolean;
   direct_release?: { version: string; size: number; full: boolean };
   node: string; self: boolean; version: string;
   runtime: { managed: boolean; state: 'pending' | 'confirmed' | null; version: string | null; os: 'linux' | 'macos' | 'windows'; arch: 'x86_64' | 'aarch64'; can_update: boolean; reasons: string[] };

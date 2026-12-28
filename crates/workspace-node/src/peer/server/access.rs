@@ -372,9 +372,24 @@ async fn guarded(
             .into_response();
         }
     }
+    let segments: Vec<_> = path.trim_start_matches('/').split('/').collect();
+    let mut delegated_install = false;
+    if caps[0] == Capability::Update {
+        let encrypted = request.extensions().get::<Encrypted>().is_some();
+        match update::scope(&app, &caller, encrypted) {
+            Err(error) => return error.into_response(),
+            Ok(update::Scope::Owner) => {}
+            Ok(update::Scope::Delegated) => match (segments.as_slice(), method.as_str()) {
+                (["nodes", _, "update"], "GET") => {}
+                (["nodes", _, "update"], "POST") => delegated_install = true,
+                (["nodes", _, "update", id], "GET") if update::own_job(&app, &caller, id) => {}
+                _ => return update::owner_required().into_response(),
+            },
+        }
+    }
     if caps
         .iter()
-        .any(|c| matches!(c, Capability::Update | Capability::Llm | Capability::Vault))
+        .any(|c| matches!(c, Capability::Llm | Capability::Vault))
     {
         use cranibox_contracts::roster::RosterView;
         let roster = agent_workspace_runtime::peers::roster::RosterStore::load(
@@ -394,7 +409,6 @@ async fn guarded(
                 .into_response();
         }
     }
-    let segments: Vec<_> = path.trim_start_matches('/').split('/').collect();
     let job = match segments.as_slice() {
         ["jobs", id] if request.method() == axum::http::Method::GET => Some(*id),
         ["jobs", id, "cancel"] => Some(*id),
@@ -429,6 +443,11 @@ async fn guarded(
         Ok(b) => b,
         Err(_) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
     };
+    if delegated_install
+        && !serde_json::from_slice::<update::Start>(&bytes).is_ok_and(|s| s.online_upgrade())
+    {
+        return update::owner_required().into_response();
+    }
     let value: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     if caps[0] == Capability::Projects && value["operation"] == "bind" {
         if let Err(error) = check_permission(&caller, true) {

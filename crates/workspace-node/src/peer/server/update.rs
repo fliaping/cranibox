@@ -1,5 +1,5 @@
-//! Remote update of this node. Owner devices only, over the verified end-to-end channel:
-//! an update runs new code on this machine, so a capability grant is never enough.
+//! Remote update over a verified channel. A delegated manager can request an
+//! online upgrade. Peer packages and rollback remain owner-only.
 use super::*;
 use crate::update::{
     direct,
@@ -10,14 +10,14 @@ use axum::extract::Json as BodyJson;
 use cranibox_contracts::roster::RosterView;
 use serde::Deserialize;
 
-fn authorize(
-    app: &App,
-    caller: &Caller,
-    node: &str,
-    encrypted: bool,
-    source: UpdateSource,
-) -> Result<Updater, Failure> {
-    check_target(app, node)?;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Scope {
+    Owner,
+    Delegated,
+}
+
+/// Called by the gateway before creating an approval and again at use.
+pub(super) fn scope(app: &App, caller: &Caller, encrypted: bool) -> Result<Scope, Failure> {
     if !encrypted || !caller.grant.peer.as_ref().is_some_and(|p| p.verified) {
         return Err(failure(
             StatusCode::FORBIDDEN,
@@ -28,12 +28,26 @@ fn authorize(
         app.path.with_file_name("models").join("roster.json"),
     )
     .map_err(|_| failure(StatusCode::FORBIDDEN, "owner roster membership required"))?;
-    if !roster.is_owner_node(&app.node) || !roster.is_owner_node(&caller.node) {
-        return Err(failure(
-            StatusCode::FORBIDDEN,
-            "owner roster membership required",
-        ));
+    if roster.is_owner_node(&app.node) {
+        if roster.is_owner_node(&caller.node) {
+            return Ok(Scope::Owner);
+        }
+        if access::store(app).shared_update(&caller.node, &caller.grant.credential, None) {
+            return Ok(Scope::Delegated);
+        }
     }
+    Err(failure(
+        StatusCode::FORBIDDEN,
+        "owner roster membership required or remote updates must be delegated on this device",
+    ))
+}
+
+pub(super) fn own_job(app: &App, caller: &Caller, id: &str) -> bool {
+    access::store(app).shared_update(&caller.node, &caller.grant.credential, Some(id))
+}
+
+fn updater(app: &App, node: &str, source: UpdateSource) -> Result<Updater, Failure> {
+    check_target(app, node)?;
     let root = crate::update::runtime_root(app.path.parent().unwrap_or(&app.path));
     let registries = Registries::for_source(source).map_err(|_| {
         failure(
@@ -57,7 +71,8 @@ pub(super) async fn read(
     Path(node): Path<String>,
     axum::extract::Query(query): axum::extract::Query<Check>,
 ) -> Result<Json<Value>, Failure> {
-    let updater = authorize(&app, &caller, &node, encrypted.is_some(), query.source)?;
+    let scope = scope(&app, &caller, encrypted.is_some())?;
+    let updater = updater(&app, &node, query.source)?;
     let mut snapshot = updater
         .snapshot(
             &app.node,
@@ -70,7 +85,15 @@ pub(super) async fn read(
         snapshot["shell"]["can_install"] == true
             && std::env::var_os("CRANIBOX_RUNTIME_MANAGED").is_some()
     );
-    if let Some(key) = direct::key_id() {
+    if scope == Scope::Delegated {
+        snapshot["delegated"] = json!(true);
+        if !snapshot["status"]["id"]
+            .as_str()
+            .is_some_and(|id| own_job(&app, &caller, id))
+        {
+            snapshot["status"] = Value::Null;
+        }
+    } else if let Some(key) = direct::key_id() {
         snapshot["direct_key"] = json!(key);
         snapshot["direct_platform"] = json!(direct::platform());
     }
@@ -99,19 +122,29 @@ pub(super) struct Start {
     source: UpdateSource,
 }
 
+impl Start {
+    pub(super) fn online_upgrade(&self) -> bool {
+        !self.force && self.release.is_none() && crate::update::valid_spec(self.spec.trim())
+    }
+}
+
+pub(super) fn owner_required() -> Failure {
+    failure(
+        StatusCode::FORBIDDEN,
+        "owner roster membership required for this update operation",
+    )
+}
+
 pub(super) async fn package(
     State(app): State<App>,
     Extension(caller): Extension<Caller>,
     encrypted: Option<Extension<Encrypted>>,
     Path((node, platform, version, kind, index)): Path<(String, String, String, String, u64)>,
 ) -> Result<Json<Value>, Failure> {
-    authorize(
-        &app,
-        &caller,
-        &node,
-        encrypted.is_some(),
-        UpdateSource::Auto,
-    )?;
+    check_target(&app, &node)?;
+    if scope(&app, &caller, encrypted.is_some())? != Scope::Owner {
+        return Err(owner_required());
+    }
     let root = crate::update::runtime_root(app.path.parent().unwrap_or(&app.path));
     let chunk = tokio::task::spawn_blocking(move || {
         direct::chunk(&root, &platform, &version, &kind, index)
@@ -130,7 +163,10 @@ pub(super) async fn start(
     Path(node): Path<String>,
     BodyJson(body): BodyJson<Start>,
 ) -> Result<(StatusCode, Json<Value>), Failure> {
-    let updater = authorize(&app, &caller, &node, encrypted.is_some(), body.source)?;
+    if scope(&app, &caller, encrypted.is_some())? == Scope::Delegated && !body.online_upgrade() {
+        return Err(owner_required());
+    }
+    let updater = updater(&app, &node, body.source)?;
     if body.release.is_some() && body.source != UpdateSource::Auto {
         return Err(failure(
             StatusCode::BAD_REQUEST,
@@ -223,13 +259,12 @@ pub(super) async fn progress(
     encrypted: Option<Extension<Encrypted>>,
     Path((node, id)): Path<(String, String)>,
 ) -> Result<Json<Value>, Failure> {
-    let updater = authorize(
-        &app,
-        &caller,
-        &node,
-        encrypted.is_some(),
-        UpdateSource::Auto,
-    )?;
+    if scope(&app, &caller, encrypted.is_some())? == Scope::Delegated
+        && !own_job(&app, &caller, &id)
+    {
+        return Err(owner_required());
+    }
+    let updater = updater(&app, &node, UpdateSource::Auto)?;
     match updater.status().map_err(unavailable)? {
         Some(status) if status.id == id => Ok(Json(json!(status))),
         _ => Err(failure(StatusCode::NOT_FOUND, "unknown update id")),
@@ -243,13 +278,10 @@ pub(super) async fn rollback(
     encrypted: Option<Extension<Encrypted>>,
     Path(node): Path<String>,
 ) -> Result<Json<Value>, Failure> {
-    let updater = authorize(
-        &app,
-        &caller,
-        &node,
-        encrypted.is_some(),
-        UpdateSource::Auto,
-    )?;
+    if scope(&app, &caller, encrypted.is_some())? != Scope::Owner {
+        return Err(owner_required());
+    }
+    let updater = updater(&app, &node, UpdateSource::Auto)?;
     updater
         .require_idle()
         .await

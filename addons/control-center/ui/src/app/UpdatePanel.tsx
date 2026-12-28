@@ -248,17 +248,18 @@ function DeviceUpdates({ node }: { node: string }) {
       void load(true, true, next);
     }
   }
-  const direct = !data?.self && data?.direct_release;
+  const direct = !data?.self && !data?.delegated && data?.direct_release;
   const previousUpdate = status?.phase === "done" && !!data?.runtime.version && data.runtime.version !== status.to;
   const progress = status?.total && status.total > 0 ? Math.max(0, Math.min(100, status.downloaded / status.total * 100)) : undefined;
   return <Card label={t("更新", "Updates")} className="cx-update-panel cx-stack">
     <div className="cx-card-head"><span className="cx-card-icon"><Download size={20} aria-hidden="true" /></span><div className="cx-grow"><h3>{t("更新", "Updates")}{targetName && " · " + targetName}</h3></div></div>
-    {node !== "self" && busy && <UpdateApproval node={node} />}
+    {node !== "self" && !data?.delegated && busy && <UpdateApproval node={node} />}
     {!data && busy && <p role="status" className="cx-muted">{t("正在读取更新状态…", "Loading update status…")}</p>}
     {error && <Alert action={!locked && <button className="cx-btn small" onClick={() => void load(false, true)}>{t("重试", "Retry")}</button>}>{error}</Alert>}
     {!error && !data && capabilityOff && <p className="cx-muted cx-small">{t("目标设备未开启远程更新权限。如需远程检查或安装更新，请先在对方设备的访问权限中开启「远程更新」。", "Remote updates are turned off on this device. Enable Remote updates in its access settings to check or install updates remotely.")}</p>}
     {timedOut && <Alert>{t("5 分钟内未能确认更新。请检查设备是否在线，然后重试读取状态。", "The update could not be confirmed within 5 minutes. Check that the device is online, then retry loading its status.")} <button className="cx-btn small" onClick={() => void load(false, true)}>{t("重试", "Retry")}</button></Alert>}
     {data && <>
+      {data.delegated && <p className="cx-muted cx-small">{t("这台共享设备允许检查更新。每次安装都需要设备所有者批准。", "You can check this shared device for updates. Its owner approves each installation.")}</p>}
       <dl className="cx-facts">
         <div><dt>{t("运行版本", "Running version")}</dt><dd>{data.version}</dd></div>
         <div><dt>{t("平台", "Platform")}</dt><dd>{data.runtime.os} / {data.runtime.arch}</dd></div>
@@ -319,7 +320,7 @@ function DeviceUpdates({ node }: { node: string }) {
       <div className="cx-actions">
         <button className="cx-btn" disabled={locked} onClick={() => void load(true, true, source)}>{t("检查更新", "Check for updates")}</button>
         {data.available && <button className="cx-btn primary" disabled={locked || !data.runtime.can_update || !newer} onClick={() => void act("apply")}>{version ? newer ? t("更新到 " + version, "Update to " + version) : t("已是最新", "Up to date") : t("暂无可用版本", "No version available")}</button>}
-        {data.runtime.managed && <button className="cx-btn" disabled={locked || !data.runtime.can_update} onClick={() => setRollback(true)}>{t("回滚到上一版本", "Roll back")}</button>}
+        {data.runtime.managed && !data.delegated && <button className="cx-btn" disabled={locked || !data.runtime.can_update} onClick={() => setRollback(true)}>{t("回滚到上一版本", "Roll back")}</button>}
         {node === "self" && !data.runtime.managed && <button className="cx-btn primary" disabled={locked} onClick={() => void act("adopt")}>{t("启用远程更新", "Enable remote updates")}</button>}
       </div>
     </>}

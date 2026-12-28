@@ -46,6 +46,10 @@ struct State {
     /// The grant credential each peer's modes were last derived from (see `reconcile`).
     #[serde(default)]
     derived: BTreeMap<String, String>,
+    /// Explicitly delegated online updates, with the last job each manager may
+    /// still inspect after restart. Old policies and desktop grants confer no delegation.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    shared_updates: BTreeMap<String, Option<String>>,
     /// Single-use challenges issued to the owner's other devices (see `remote`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     challenges: BTreeMap<String, remote::Challenge>,
@@ -190,8 +194,7 @@ pub fn granted(p: &Permissions, capability: Capability) -> bool {
         Capability::Activity => p.activity,
         Capability::Llm => p.llm,
         Capability::Vault => p.vault,
-        // Legacy update admission is verified roster membership, checked by the handler.
-        // Do not re-sign existing transport grants merely to add the target policy layer.
+        // The target admits owners and explicitly delegated, verified managers separately.
         Capability::Update => true,
         // Forwarding is a separate target-side opt-in, never implied by an older grant.
         Capability::PortForward => true,
@@ -279,6 +282,14 @@ impl Store {
         let Ok(config) = Config::read(&self.peers) else {
             return Ok(());
         };
+        state.shared_updates.retain(|node, _| {
+            config.grants.get(node).is_some_and(|grant| {
+                state.derived.get(node) == Some(&grant.credential)
+                    && grant.peer.as_ref().is_some_and(|p| p.verified)
+                    && !config.routes.contains_key(node)
+                    && state.policy.mode(node, Capability::Update) != Mode::Off
+            })
+        });
         state
             .derived
             .retain(|node, _| config.grants.contains_key(node));
@@ -554,7 +565,9 @@ impl Store {
         if mode == Mode::Off {
             return None;
         }
-        if state.policy.approvals_disabled {
+        let delegated = capability == Capability::Update && state.shared_updates.contains_key(node);
+        let once = once || delegated;
+        if state.policy.approvals_disabled && !delegated {
             return Some(Decision {
                 basis: "approvals_disabled".into(),
             });
@@ -793,6 +806,38 @@ impl Store {
         })
         .unwrap_or(false)
     }
+    /// Only a one-way, verified pairing can receive a delegation. The local
+    /// relationship is recorded at pairing, never taken from peer advertisements.
+    fn shared_manager(&self, node: &str) -> bool {
+        use cranibox_contracts::app::Relation;
+        matches!(
+            crate::app::known::load(&self.peers)
+                .get(node)
+                .and_then(|k| k.relation),
+            Some(Relation::Guest | Relation::Controller)
+        ) && Config::read(&self.peers).is_ok_and(|config| {
+            !config.routes.contains_key(node)
+                && config
+                    .grants
+                    .get(node)
+                    .and_then(|g| g.peer.as_ref())
+                    .is_some_and(|p| p.verified)
+        })
+    }
+    pub(crate) fn shared_update(&self, node: &str, credential: &str, job: Option<&str>) -> bool {
+        self.transaction(now(), |state| {
+            Ok(state.shared_updates.get(node).is_some_and(|last| {
+                job.is_none_or(|id| last.as_deref() == Some(id))
+                    && state
+                        .derived
+                        .get(node)
+                        .is_some_and(|current| current == credential)
+                    && state.policy.mode(node, Capability::Update) != Mode::Off
+                    && self.shared_manager(node)
+            }))
+        })
+        .unwrap_or(false)
+    }
     pub fn approvals_disabled(&self) -> Result<bool> {
         self.transaction(now(), |state| Ok(state.policy.approvals_disabled))
     }
@@ -856,11 +901,16 @@ impl Store {
             "invalid node ID"
         );
         ensure!(!changes.is_empty(), "empty policy change");
+        let explicit_update = changes.len() == 1 && changes.contains_key(&Capability::Update);
         self.transaction(now(), |state| {
             for (capability, mode) in changes {
                 // Saving the whole form must not withdraw approvals for unchanged modes.
                 if state.policy.peers.contains_key(node)
                     && state.policy.mode(node, capability) == mode
+                    && !(explicit_update
+                        && mode != Mode::Off
+                        && !state.shared_updates.contains_key(node)
+                        && self.shared_manager(node))
                 {
                     continue;
                 }
@@ -873,6 +923,13 @@ impl Store {
                     &serde_json::to_string(&mode)?,
                     now(),
                 )?;
+                if capability == Capability::Update {
+                    if mode != Mode::Off && self.shared_manager(node) && !self.owner_peer(node) {
+                        state.shared_updates.insert(node.into(), None);
+                    } else {
+                        state.shared_updates.remove(node);
+                    }
+                }
                 state
                     .policy
                     .peers
@@ -951,6 +1008,8 @@ impl Store {
             // A confirm-every-time operation, or one the reviewer flagged, is approved
             // for this one call only.
             if r.operation.as_ref().is_some_and(|o| o.confirm)
+                || (r.capability == Capability::Update
+                    && state.shared_updates.contains_key(&r.from))
                 || decision::escalates(r.review.as_ref())
             {
                 scope = DurationScope::Session;
@@ -1570,6 +1629,11 @@ impl Session {
                 .get(&self.session.basis)
                 .filter(|a| a.scope == ApprovalScope::Until)
                 .and_then(|a| a.expires_at);
+            if self.session.capability == Capability::Update
+                && let Some(last) = state.shared_updates.get_mut(&self.session.from)
+            {
+                *last = Some(id.to_owned());
+            }
             state.jobs.insert(
                 format!("{}:{}:{id}", self.session.from, self.session.capability),
                 JobAccess {

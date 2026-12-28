@@ -81,6 +81,8 @@ impl Known {
                 self.offers.insert(key.to_owned(), offered);
             }
         }
+        // An older host cannot delegate updates. Forget a cached offer on downgrade.
+        self.offers.insert("update".into(), node["update"] == true);
         self.last_seen = Some(now);
     }
 }
@@ -309,10 +311,11 @@ mod tests {
     fn learns_real_names_and_keeps_the_owners_alias() {
         let dir = tempfile::tempdir().unwrap();
         let peers = dir.path().join("peers.json");
-        let answer = json!({"nodes":[{"id":"node-a","name":"Studio","kind":"laptop","os":"macos","os_version":"macOS 26.6","model":"Mac16,8"}]});
+        let answer = json!({"nodes":[{"id":"node-a","name":"Studio","kind":"laptop","os":"macos","os_version":"macOS 26.6","model":"Mac16,8","update":true}]});
         update(&peers, "node-a", |k| k.learn(&answer, 10)).unwrap();
         let known = load(&peers)["node-a"].clone();
         assert_eq!(known.display("node-a"), "Studio");
+        assert!(known.offers("update"));
         assert!(matches!(known.kind(), DeviceKind::Laptop));
         update(&peers, "node-a", |k| {
             k.alias = Some("Work Mac".into());
@@ -327,6 +330,7 @@ mod tests {
         assert_eq!(known.os.as_deref(), Some("macos"));
         assert_eq!(known.os_version.as_deref(), Some("macOS 26.6"));
         assert_eq!(known.last_seen, Some(20));
+        assert!(!known.offers("update"));
     }
 
     #[test]

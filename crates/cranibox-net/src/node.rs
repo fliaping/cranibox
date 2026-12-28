@@ -3,7 +3,10 @@ use crate::{
     ALPN_PAIR, ALPN_PEER_FWD, ALPN_PEER_HOP, ALPN_PEER_HTTP, Lane, PathInfo, PathKind, addr,
 };
 use anyhow::{Context, Result, anyhow, ensure};
-use cranibox_contracts::{config::IrohConfig, net::IrohAddr};
+use cranibox_contracts::{
+    config::IrohConfig,
+    net::{IrohAddr, PathScope},
+};
 use futures_util::StreamExt;
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayConfig, RelayMap, RelayMode, RelayUrl, SecretKey,
@@ -13,7 +16,7 @@ use iroh::{
 };
 use std::{
     collections::HashMap,
-    net::{Ipv4Addr, SocketAddrV4},
+    net::{Ipv4Addr, SocketAddr, SocketAddrV4},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -67,6 +70,22 @@ fn own_relay_map(relays: &[String]) -> Result<RelayMap> {
         .map(|r| Ok(RelayConfig::new(addr::normalize_relay(r)?, None)))
         .collect::<Result<Vec<_>>>()?;
     Ok(RelayMap::from_iter(configs))
+}
+
+/// Some gateways translate the UDP port towards every QAD server, but preserve
+/// it towards nearby peers. QAD then sees a consistent mapping and iroh omits
+/// the local port, especially when the socket was bound to port zero.
+fn port_preserving_candidate(mapped: SocketAddrV4, bound: &[SocketAddr]) -> Option<SocketAddr> {
+    let ip = *mapped.ip();
+    if PathScope::for_ip(ip.into()) != PathScope::Internet
+        || !matches!(ip.octets()[0], 1..=223)
+        || ip.is_documentation()
+        || crate::diag::is_fake_ip(&ip.into())
+    {
+        return None;
+    }
+    let port = bound.iter().find(|addr| addr.is_ipv4())?.port();
+    (port != 0 && port != mapped.port()).then(|| SocketAddr::from((ip, port)))
 }
 
 pub(crate) struct Pooled {
@@ -222,8 +241,37 @@ impl IrohNode {
         if !node.own_relays().is_empty() && options.n0_fallback {
             tokio::spawn(node.clone().relay_fallback());
         }
+        if !options.relay_only {
+            tokio::spawn(node.clone().watch_ipv4_mapping());
+        }
         tokio::spawn(node.clone().sweep());
         Ok(node)
+    }
+
+    /// Register one extra candidate with QUIC itself so already relayed connections
+    /// can also attempt it. Withdraw the old address on network changes.
+    async fn watch_ipv4_mapping(self) {
+        let mut reports = self.endpoint.net_report().stream();
+        let mut current = None;
+        loop {
+            let report = tokio::select! {
+                _ = self.stop.cancelled() => break,
+                Some(report) = reports.next() => report,
+            };
+            let candidate = report
+                .and_then(|r| r.global_v4)
+                .and_then(|addr| port_preserving_candidate(addr, &self.endpoint.bound_sockets()));
+            if candidate == current {
+                continue;
+            }
+            if let Some(old) = current {
+                self.endpoint.remove_external_addr(&old).await;
+            }
+            if let Some(new) = candidate {
+                self.endpoint.add_external_addr(new).await;
+            }
+            current = candidate;
+        }
     }
 
     /// Start announcing on the local network and learning addresses of `trusted` peers.
@@ -487,17 +535,33 @@ impl IrohNode {
             return Ok(());
         }
         let probe = self.connect(addr, ALPN_PEER_FWD).await?;
-        let mut paths = current.paths_stream();
+        // Path selection is per connection. A fresh dial can already be direct
+        // while the old connection is still selecting the relay.
+        let direct = |conn: &Connection| crate::path::info(conn).kind == PathKind::Direct;
         let _ = tokio::time::timeout(Duration::from_secs(8), async {
-            while let Some(snapshot) = paths.next().await {
-                if snapshot.iter().any(|p| {
-                    p.is_selected() && matches!(p.remote_addr(), iroh::TransportAddr::Ip(_))
-                }) {
-                    break;
+            let mut prior = current.paths_stream();
+            let mut fresh = probe.paths_stream();
+            while !direct(&current) && !direct(&probe) {
+                tokio::select! {
+                    path = prior.next() => if path.is_none() { break; },
+                    path = fresh.next() => if path.is_none() { break; },
                 }
             }
         })
         .await;
+        if !direct(&current) && direct(&probe) && probe.close_reason().is_none() {
+            let mut pool = self.pool.lock().await;
+            if let Some(pooled) = pool.get_mut(&(addr.id, Lane::Forward))
+                && pooled.conn.stable_id() == current.stable_id()
+            {
+                // Existing streams retain their connection. Never reinsert a removed peer.
+                *pooled = Pooled {
+                    conn: probe,
+                    used: Instant::now(),
+                };
+                return Ok(());
+            }
+        }
         probe.close(crate::close::DONE.into(), b"path check complete");
         Ok(())
     }
@@ -538,5 +602,37 @@ impl IrohNode {
             pooled.conn.close(crate::close::DONE.into(), b"shutdown");
         }
         self.endpoint.close().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn translated_qad_port_also_tries_the_bound_ipv4_port() {
+        let bound = [
+            "[::]:41230".parse().unwrap(),
+            "0.0.0.0:42001".parse().unwrap(),
+        ];
+        let mapped = "8.8.8.8:51002".parse().unwrap();
+        assert_eq!(
+            port_preserving_candidate(mapped, &bound),
+            Some("8.8.8.8:42001".parse().unwrap())
+        );
+        assert_eq!(port_preserving_candidate(mapped, &bound[..1]), None);
+        for addr in [
+            "8.8.8.8:42001",
+            "10.0.0.1:51002",
+            "100.64.0.1:51002",
+            "198.18.1.1:51002",
+            "224.0.0.1:51002",
+        ] {
+            assert_eq!(
+                port_preserving_candidate(addr.parse().unwrap(), &bound),
+                None,
+                "{addr}"
+            );
+        }
     }
 }
