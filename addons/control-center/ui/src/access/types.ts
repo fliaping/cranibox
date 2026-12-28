@@ -1,4 +1,4 @@
-export const capabilities = ['messages', 'terminals', 'exec', 'projects', 'desktop', 'computer', 'browser', 'update', 'spaces', 'activity', 'llm', 'vault'] as const;
+export const capabilities = ['messages', 'terminals', 'exec', 'projects', 'desktop', 'computer', 'browser', 'update', 'spaces', 'activity', 'llm', 'vault', 'port_forward'] as const;
 export type Capability = typeof capabilities[number];
 export type Mode = 'off' | 'ask' | 'allow';
 export type Modes = Record<Capability, Mode>;
@@ -40,6 +40,7 @@ export const defaultModes = Object.fromEntries(capabilities.map(cap => [cap, cap
 export const groups: { id: string; zh: string; en: string; caps: Capability[]; risk?: boolean; always?: boolean }[] = [
   { id: 'terminal', zh: '终端与命令', en: 'Terminal & commands', caps: ['terminals', 'exec'], risk: true },
   { id: 'screen', zh: '屏幕', en: 'Screen', caps: ['desktop', 'computer'], risk: true },
+  { id: 'port_forward', zh: '端口转发', en: 'Port forwarding', caps: ['port_forward'], risk: true },
   { id: 'browser', zh: '浏览器', en: 'Browser', caps: ['browser'], risk: true },
   { id: 'update', zh: '远程更新', en: 'Remote updates', caps: ['update'], risk: true, always: true },
 ];
@@ -49,6 +50,8 @@ const operationNames: Record<string, [string, string]> = {
   'exec.run': ['运行命令', 'Run a command'], 'exec.finished': ['命令结束', 'Command finished'], 'exec.status': ['查看命令结果', 'Check a command'], 'exec.cancel': ['停止命令', 'Stop a command'],
   'files.write': ['写入文件', 'Write a file'], 'files.read': ['读取文件', 'Read a file'], 'files.list': ['查看文件夹内容', 'List a folder'],
   'terminal.list': ['查看终端列表', 'List terminals'], 'terminal.create': ['新建终端', 'Open a terminal'], 'terminal.rename': ['重命名终端', 'Rename a terminal'], 'terminal.end': ['结束终端', 'End a terminal'], 'terminal.remove': ['删除终端', 'Remove a terminal'], 'terminal.attach': ['连接终端', 'Connect to a terminal'],
+  'terminal.agents': ['检测 Agent', 'Detect agents'],
+  'forward.open': ['开启端口转发', 'Open port forward'], 'forward.connect': ['连接转发端口', 'Use port forward'],
   'desktop.view': ['查看并控制屏幕', 'View and control the screen'],
   'projects.list': ['查看项目', 'List projects'], 'projects.sync': ['同步项目', 'Sync projects'], 'projects.copy_status': ['查看复制进度', 'Check a copy'], 'projects.export': ['导出项目文件', 'Export project files'], 'projects.import': ['导入项目文件', 'Import project files'], 'projects.transfer': ['传输项目', 'Transfer a project'], 'projects.bind': ['在项目中打开终端', 'Open a terminal in a project'],
   'spaces.list': ['查看虚拟空间', 'List virtual spaces'], 'spaces.stop': ['停止虚拟空间', 'Stop a virtual space'], 'spaces.resume': ['启动虚拟空间', 'Start a virtual space'],

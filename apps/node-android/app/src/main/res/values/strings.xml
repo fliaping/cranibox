@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Cranibox</string>
-    <string name="tab_home">动态</string>
+    <string name="tab_studio">工作台</string>
+    <string name="tab_home">待办</string>
     <string name="tab_devices">设备</string>
     <string name="tab_phone">本机</string>
     <string name="approvals_section">待你审批</string>
@@ -9,8 +10,6 @@
     <string name="approvals_empty_hint">配对新设备、Agent 使用工具、操作屏幕等需要你决定的事，会出现在这里。</string>
     <string name="tasks_section">进行中的任务</string>
     <string name="tasks_empty">暂无进行中的任务</string>
-    <string name="scan_pair">扫码配对</string>
-    <string name="devices_empty">还没有配对设备。点右上角扫码，或粘贴配对链接。</string>
     <string name="scan_title">扫描配对二维码</string>
     <string name="scan_hint">对准另一台设备上的 Cranibox 二维码，或在下方粘贴配对链接。</string>
     <string name="scan_paste_hint">粘贴 cranibox:// 链接</string>
@@ -19,8 +18,6 @@
     <string name="camera_permission">扫描配对二维码需要相机权限。</string>
     <string name="camera_grant">允许使用相机</string>
     <string name="node_not_ready">节点尚未就绪，请先在「本机」页启动节点。</string>
-    <string name="rename_device">重命名设备</string>
-    <string name="rename_hint">最长 64 个字符，留空则恢复原名。</string>
     <string name="save">保存</string>
     <string name="cancel">取消</string>
     <string name="deny">拒绝</string>
@@ -30,12 +27,6 @@
     <string name="allow_today">今天内允许</string>
     <string name="allow_7d">允许 7 天</string>
     <string name="codes_match">两边一致</string>
-    <string name="open_terminal">打开终端</string>
-    <string name="open_desktop">连接桌面</string>
-    <string name="capability_toggles">这台设备可在本机使用的能力</string>
-    <string name="mode_off">关闭</string>
-    <string name="mode_ask">询问</string>
-    <string name="mode_allow">允许</string>
     <string name="emergency_stop">停止 Agent</string>
     <string name="emergency_resume">在本机恢复</string>
     <string name="start_node">启动节点</string>
@@ -43,16 +34,24 @@
     <string name="stop_node_confirm">节点与手机控制都会停止，远端设备将无法连接这台手机。</string>
     <string name="preview_title">Agent 虚拟屏</string>
     <string name="preview_readonly">实时预览 · 点击画面不会操作手机</string>
-    <string name="preview_waiting">等待虚拟屏画面…</string>
+    <string name="preview_waiting">虚拟屏已连接，打开应用后即可查看画面。</string>
+    <string name="preview_launch">在虚拟屏打开应用</string>
+    <string name="preview_full">查看完整画面</string>
+    <string name="preview_reconnect">重新连接虚拟屏</string>
+    <string name="preview_open">打开应用</string>
+    <string name="preview_in_use">该应用正在手机主屏使用，请先切换主屏应用。</string>
+    <string name="preview_launch_failed">应用启动失败，请检查虚拟屏连接后重试。</string>
+    <string name="preview_no_apps">未找到可启动的应用。</string>
     <string name="preview_disconnected">手机控制未连接\n请在「本机」页连接后查看</string>
     <string name="wireless_pair">无线调试配对</string>
+    <string name="wireless_connected">已配对 · 手机控制已连接</string>
+    <string name="wireless_paired">已配对 · 保持无线调试开启即可重连</string>
+    <string name="wireless_manage">管理配对和连接端口</string>
+    <string name="wireless_collapse">收起</string>
     <string name="recovery_hint">批准其他设备上的请求需要输入恢复口令，只在本机用于签名，不会发送或保存。</string>
     <string name="recovery_label">恢复口令或恢复码</string>
-    <string name="session_close">关闭</string>
-    <string name="online">在线</string>
-    <string name="offline">离线</string>
-    <string name="this_device">本机</string>
     <string name="channel_approvals">待审批</string>
+    <string name="enable_approval_notifications">开启待办通知</string>
     <string name="channel_approvals_desc">有新的配对、访问或 Agent 请求等待你处理时通知你。</string>
 
     <string name="tab_chat">对话</string>
@@ -62,7 +61,7 @@
     <string name="chat_history_empty">还没有历史对话</string>
     <string name="chat_new">新对话</string>
     <string name="chat_settings">Agent 设置</string>
-    <string name="chat_settings_intro">默认使用本机 Cranibox 模型网关（127.0.0.1:3424/v1）。若尚未订阅网关，也可填写兼容 OpenAI 的接口，即可直接对话。</string>
+    <string name="chat_settings_intro">填写兼容 OpenAI 的接口和模型 ID。手机上已有本机模型网关时，可选择优先使用它（127.0.0.1:3424/v1）。</string>
     <string name="chat_use_gateway">优先使用本机模型网关</string>
     <string name="chat_api_base">自定义 API 地址</string>
     <string name="chat_api_key">API 密钥</string>

@@ -103,6 +103,32 @@
 .cb-mini {gap:5px}
 .cb-mini .cx-icon-btn {color:var(--text-secondary);border:1px solid var(--border);width:33px;height:32px}
 .cb-mini .cx-icon-btn:hover {background:var(--accent-soft);border-color:transparent;color:var(--accent-text)}
+
+/* One outline encloses the desktop action and the opening-mode chevron. */
+.cx-desktop-split {display:inline-flex;align-items:stretch;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);transition:border-color .14s}
+.cx-desktop-split:hover {border-color:var(--border-strong)}
+.cx-desktop-split > .cx-btn,.cb-mini .cx-desktop-split > .cx-icon-btn {flex:auto;min-height:36px;padding-inline:13px 10px;border:0;background:transparent;border-radius:calc(var(--radius) - 1px) 0 0 calc(var(--radius) - 1px);box-shadow:none}
+.cx-desktop-split.small > .cx-btn {min-height:30px;padding-inline:10px 8px}
+.cb-mini .cx-desktop-split > .cx-icon-btn {width:31px;min-height:30px;height:auto;padding:0}
+.cx-desktop-split .terminal-menu {display:flex}
+.cx-desktop-split .terminal-menu > button {position:relative;width:28px;height:auto;padding:0;border-radius:0 calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0}
+.cx-desktop-split:is(.small,.icon) .terminal-menu > button {width:24px}
+.cx-desktop-split .terminal-menu > button::before {content:"";position:absolute;left:0;top:25%;height:50%;width:1px;background:var(--border-strong)}
+.cx-desktop-split .terminal-menu > button svg {width:14px;height:14px;stroke-width:2;transition:transform .14s}
+.cx-desktop-split .terminal-menu > button[aria-expanded=true] svg {transform:rotate(180deg)}
+.cx-desktop-split .terminal-menu > button:is(:hover,[aria-expanded=true]):not(:disabled),.cb-mini .cx-desktop-split > .cx-icon-btn:hover {background:var(--accent-soft);color:var(--accent-text)}
+.cx-desktop-split.window {background:var(--primary);border-color:var(--primary)}
+.cx-desktop-split.window .terminal-menu > button {color:var(--on-primary)}
+.cx-desktop-split.window .terminal-menu > button::before {background:currentColor;opacity:.3}
+.cx-desktop-split.window .terminal-menu > button:is(:hover,[aria-expanded=true]):not(:disabled) {color:var(--on-primary);background:var(--primary-hover)}
+.cx-desktop-split .terminal-menu-items {width:max-content;min-width:172px;max-width:calc(100vw - 16px);padding:5px;background:var(--surface);border-radius:11px}
+.cx-desktop-split .terminal-menu-items button {display:flex;align-items:center;gap:10px;min-height:36px;padding:7px 11px;border-radius:7px;font-weight:500}
+.cx-desktop-split .terminal-menu-items button:is(:hover,:focus-visible) {color:var(--accent-text);background:var(--accent-soft);outline-offset:-2px}
+@media(max-width:760px) {
+  .cx-device-head .cx-desktop-split,.cx-quick .cx-desktop-split {flex:1}
+  .cx-desktop-split.detail > .cx-btn {min-height:40px}
+  .cx-quick {flex-wrap:wrap}
+}
 .cb-agent-icon {
   background: #fff;
   border: 1px solid #1427241a;

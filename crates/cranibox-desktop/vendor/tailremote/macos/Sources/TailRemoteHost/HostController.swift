@@ -275,6 +275,8 @@ final class HostController {
                 response = try await handleDisplaysPost(req)
             case ("DELETE", let p) where p.hasPrefix("/api/displays/"):
                 response = try await handleDisplayDelete(req)
+            case ("POST", let p) where p.hasPrefix("/api/displays/") && p.hasSuffix("/move-window"):
+                response = try await moveFocusedWindow(req)
             case ("POST", let p) where p.hasPrefix("/api/displays/") && p.hasSuffix("/mode"):
                 response = try await handleDisplayModePost(req)
             default:

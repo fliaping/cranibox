@@ -213,6 +213,37 @@ export function installPanels({
         nodes.push(row);
       }
 
+      if (hostData.displays?.length > 1) {
+        const move = (title, callback) => {
+          const button = el('button', title, 'addVirtualRow');
+          button.type = 'button';
+          button.onclick = async () => {
+            button.disabled = true;
+            clearDisplayError();
+            try {
+              if (!getCurrent()?.id || !(await callback())) throw new Error();
+              closePanel();
+            } catch {
+              showDisplayError(t('panel.moveFailed'));
+            } finally {
+              button.disabled = false;
+            }
+          };
+          nodes.push(button);
+        };
+        if (hostData.platform === 'macos') {
+          move(t('panel.moveHere'), async () => {
+            await api('/api/displays/' + encodeURIComponent(getDisplay().id) + '/move-window', 'POST', {
+              sessionID: getCurrent().id,
+            });
+            return true;
+          });
+        } else if (hostData.platform === 'windows' || hostData.platform === 'linux') {
+          move(t('panel.movePrevious'), () => input.moveWindow('left'));
+          move(t('panel.moveNext'), () => input.moveWindow('right'));
+        }
+      }
+
       if (hostData.virtualDisplays !== false && !(hostData.displays || []).some((d) => d.isVirtual)) {
         const add = el('button', t('panel.addVirtualRow'), 'addVirtualRow');
         add.type = 'button';

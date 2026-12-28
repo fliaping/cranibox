@@ -1,6 +1,9 @@
 package com.cranibox.android.ui.home
 
 import android.app.Application
+import android.app.NotificationManager
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -22,6 +25,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -34,9 +38,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.cranibox.android.NodeApp
@@ -47,6 +55,7 @@ import com.cranibox.android.api.ApprovalCard
 import com.cranibox.android.api.Copy
 import com.cranibox.android.api.RemotePending
 import com.cranibox.android.api.TaskSummary
+import com.cranibox.android.notify.ApprovalNotifier
 import kotlinx.coroutines.launch
 
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
@@ -73,13 +82,18 @@ sealed class PendingItem {
     val key: String get() = when (this) {
         is Inbox -> "inbox:${card.id}"
         is Local -> "access:${request.id}"
-        is Remote -> "remote:${pending.request.id}"
+        is Remote -> "remote:$node:${pending.request.id}"
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(snackbar: androidx.compose.material3.SnackbarHostState, model: HomeViewModel = viewModel()) {
+    val context = LocalContext.current
+    var notificationsEnabled by remember { mutableStateOf(ApprovalNotifier.enabled(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        notificationsEnabled = ApprovalNotifier.enabled(context)
+    }
     val approvals by model.repo.approvals.collectAsState()
     val tasks by model.repo.tasks.collectAsState()
     val access by model.repo.access.collectAsState()
@@ -91,7 +105,8 @@ fun HomeScreen(snackbar: androidx.compose.material3.SnackbarHostState, model: Ho
     val inbox = approvals.filter { it.expiresAt == null || it.expiresAt > now }
     val local = access?.pending.orEmpty().filter { it.expiresAt > now }
     val remotes = remote?.devices.orEmpty().flatMap { device ->
-        device.requests.map { PendingItem.Remote(device.node, device.name.ifBlank { device.node }, it) }
+        device.requests.filter { it.request.expiresAt > now }
+            .map { PendingItem.Remote(device.node, device.name.ifBlank { device.node }, it) }
     }
     val pending = inbox.map { PendingItem.Inbox(it) } + local.map { PendingItem.Local(it) } + remotes
     val activeTasks = tasks.filter { it.state !in setOf("done", "finished", "succeeded", "failed", "error", "cancelled", "canceled") }
@@ -100,6 +115,20 @@ fun HomeScreen(snackbar: androidx.compose.material3.SnackbarHostState, model: Ho
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text(stringResource(R.string.tab_home)) },
+            actions = {
+                if (!notificationsEnabled) {
+                    TextButton(onClick = {
+                        val manager = context.getSystemService(NotificationManager::class.java)
+                        val intent = if (manager.areNotificationsEnabled()) {
+                            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_CHANNEL_ID, ApprovalNotifier.CHANNEL)
+                        } else {
+                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        }
+                        context.startActivity(intent.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                    }) { Text(stringResource(R.string.enable_approval_notifications)) }
+                }
+            },
             colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
         )
         if (!ready) {
@@ -142,7 +171,7 @@ fun HomeScreen(snackbar: androidx.compose.material3.SnackbarHostState, model: Ho
     selected?.let { item ->
         ApprovalSheet(
             item = item,
-            recoveryRequired = item is PendingItem.Remote,
+            recoveryRequired = item is PendingItem.Remote && remote?.approver?.directApprove != true,
             recoveryKind = remote?.approver?.recoveryKind,
             onDismiss = { selected = null },
             onInbox = { id, decision -> model.decideInbox(id, decision) { selected = null; it?.let { msg -> scope.launch { snackbar.showSnackbar(msg) } } } },
@@ -159,10 +188,11 @@ fun HomeScreen(snackbar: androidx.compose.material3.SnackbarHostState, model: Ho
 
 @Composable
 private fun PendingCard(item: PendingItem, onClick: () -> Unit) {
+    val english = LocalConfiguration.current.locales[0].language == "en"
     val title = when (item) {
-        is PendingItem.Inbox -> Copy.approvalTitle(item.card.kind)
-        is PendingItem.Local -> item.request.operation?.summary?.ifBlank { null } ?: Copy.capabilityName(item.request.capability)
-        is PendingItem.Remote -> item.pending.request.operation?.summary?.ifBlank { null } ?: Copy.capabilityName(item.pending.request.capability)
+        is PendingItem.Inbox -> Copy.approvalTitle(item.card.kind, english)
+        is PendingItem.Local -> item.request.operation?.summary?.ifBlank { null } ?: Copy.capabilityName(item.request.capability, english)
+        is PendingItem.Remote -> item.pending.request.operation?.summary?.ifBlank { null } ?: Copy.capabilityName(item.pending.request.capability, english)
     }
     val subtitle = when (item) {
         is PendingItem.Inbox -> item.card.fromNode ?: item.card.agent ?: item.card.onNode

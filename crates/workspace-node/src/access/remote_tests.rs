@@ -457,7 +457,10 @@ fn owner_device_can_approve_remotely_without_recovery_code() {
     )
     .unwrap();
     assert_eq!(
-        store.decide_remote_at(APPROVER, &forged, at).unwrap_err().code(),
+        store
+            .decide_remote_at(APPROVER, &forged, at)
+            .unwrap_err()
+            .code(),
         "wrong_code"
     );
 
@@ -479,7 +482,10 @@ fn owner_device_can_approve_remotely_without_recovery_code() {
 
     // Replay is still blocked.
     assert_eq!(
-        store.decide_remote_at(APPROVER, &valid, at + 1).unwrap_err().code(),
+        store
+            .decide_remote_at(APPROVER, &valid, at + 1)
+            .unwrap_err()
+            .code(),
         "replayed"
     );
 }

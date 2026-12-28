@@ -691,6 +691,17 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   return {
     releaseAll,
     sendSas,
+    moveWindow(direction) {
+      releaseAll();
+      const arrow = direction === 'left' ? 'ArrowLeft' : 'ArrowRight';
+      try {
+        return emitKey('down', 'MetaLeft') && emitKey('down', 'ShiftLeft') && emitKey('down', arrow);
+      } finally {
+        emitKey('up', arrow);
+        emitKey('up', 'ShiftLeft');
+        emitKey('up', 'MetaLeft');
+      }
+    },
     openSoftKeyboard,
     closeSoftKeyboard,
     isSoftKeyboardOpen,

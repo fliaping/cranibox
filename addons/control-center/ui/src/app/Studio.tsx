@@ -1,17 +1,16 @@
-import { useOpenDesktop } from "./useOpenDesktop";
+import { DesktopButton } from "./DesktopButton";
 import {
   ArrowRight,
   ArrowUpRight,
   ChevronRight,
   CirclePlus,
   CloudOff,
-  Globe,
+  Folder,
   LockKeyhole,
-  Monitor,
   Plus,
   PlugZap,
   RefreshCw,
-  SlidersHorizontal,
+  History,
   SquareTerminal,
   Unplug,
   Workflow,
@@ -53,8 +52,38 @@ const commands: Record<string, string> = {
   hermes: "hermes",
   pi: "pi",
   openclaw: "openclaw tui",
-  "deepseek-harness": "deepseek-harness",
+  "deepseek-harness": "dsh",
+  gemini: "gemini", opencode: "opencode", copilot: "copilot", qwen: "qwen", kimi: "kimi", "cursor-agent": "cursor-agent",
 };
+
+// Do not turn remote text into shell input. The target can only select known launchers.
+function useInventory(node: string) {
+  const { api, agents } = useApp();
+  const [revision, reload] = useState(0);
+  const [result, setResult] = useState<{ node: string; revision: number; found?: string[] }>();
+  useEffect(() => {
+    if (!node) return;
+    let current = true;
+    api.call<{ node: string; commands: string[] }>("GET", "/agents/installed?node=" + encodeURIComponent(node))
+      .then((data) => {
+        if (current) setResult({ node, revision, found: data?.node === node && Array.isArray(data.commands) ? data.commands : undefined });
+      })
+      .catch(() => { if (current) setResult({ node, revision }); });
+    return () => { current = false; };
+  }, [api, node, revision]);
+  const loading = !!node && (result?.node !== node || result.revision !== revision);
+  const found = loading ? undefined : result?.found;
+  const launch = (id: string) => id === "deepseek-harness" && !found?.includes("dsh") && found?.includes("deepseek-harness") ? "deepseek-harness" : commands[id];
+  const catalog: Agent[] = agents.map((agent) => ({ ...agent,
+    installed: found ? found.includes(launch(agent.id)?.split(" ")[0]) : node === "self" && agent.installed,
+  }));
+  for (const id of Object.keys(commands)) {
+    if (!catalog.some(a => a.id === id) && found?.includes(commands[id])) {
+      catalog.push({ id, installed: true, managed: false, model: null, recommended: false, launchOnly: true });
+    }
+  }
+  return { catalog, loading, verified: !!found, launch, rescan: () => reload(v => v + 1) };
+}
 const agentLabel = (id: string) => agentNames[id] || id;
 export function startPath(agent = "", node = "") {
   return "?" + new URLSearchParams({ start: agent, target: node });
@@ -77,14 +106,15 @@ export function NewSession() {
   );
 }
 function Launcher({ agent, target, close }: { agent: string; target: string; close: () => void }) {
-  const { t, devices, thisDevice, agents } = useApp();
+  const { t, devices, thisDevice } = useApp();
   const available = devices.filter(terminal).sort(order);
   const [node, setNode] = useState(target || thisDevice?.node_id || available[0]?.node_id || "");
   const [selection, select] = useState(agent),
     [cwd, setCwd] = useState("");
   const device = available.find((d) => d.node_id === node);
   const local = !!device && isThis(device);
-  const options = agents.filter((a) => Object.hasOwn(commands, a.id) && (!local || a.installed));
+  const { catalog, launch, verified, loading } = useInventory(local ? "self" : device?.node_id || "");
+  const options = catalog.filter((a) => Object.hasOwn(commands, a.id) && ((!local && !verified && !loading) || a.installed));
   const active = options.find((a) => a.id === selection);
   const terminalNode = useTerminalNode(),
     { openTerminal } = useTerminalWindow();
@@ -107,7 +137,7 @@ function Launcher({ agent, target, close }: { agent: string; target: string; clo
               create: true,
               fresh: true,
               cwd: cwd.trim() || undefined,
-              command: active ? commands[active.id] : undefined,
+              command: active ? launch(active.id) : undefined,
             });
             close();
           }}
@@ -159,9 +189,9 @@ function Launcher({ agent, target, close }: { agent: string; target: string; clo
           </label>
           {active && (
             <div className="cb-preview">
-              <code>$ {commands[active.id]}</code>
+              <code>$ {launch(active.id)}</code>
               <p>
-                {!local && t("远端安装状态未知。", "Remote installation is unverified. ")}
+                {!local && !verified && t("远端安装状态未知。", "Remote installation is unverified. ")}
                 {t("启动命令会填入新终端，按回车执行。", "Press Enter in the new terminal to run the prepared command.")}
               </p>
             </div>
@@ -312,7 +342,7 @@ function AgentRow({ agent, compact = false }: { agent: Agent; compact?: boolean 
               : t("本机已安装", "Installed locally")}
         </small>
       </div>
-      {!compact && (agent.installed || agent.managed) && (
+      {!compact && !agent.launchOnly && (agent.installed || agent.managed) && (
         <button className="cx-btn small" onClick={() => setConfirm(true)}>
           {agent.managed ? t("断开接入", "Disconnect") : t("接入 MCP", "Connect MCP")}
         </button>
@@ -357,12 +387,13 @@ function AgentRow({ agent, compact = false }: { agent: Agent; compact?: boolean 
   );
 }
 export function Agents() {
-  const { t, agents, devices, thisDevice } = useApp();
+  const { t, devices, thisDevice } = useApp();
   const [remote, select] = useState("");
   const peers = devices.filter((d) => !isThis(d) && terminal(d)).sort(order);
   const target = peers.find((d) => d.node_id === remote);
-  const installed = agents.filter((a) => a.installed),
-    rest = agents.filter((a) => !a.installed);
+  const { catalog, loading, launch, verified, rescan } = useInventory(target?.node_id || "self");
+  const installed = catalog.filter((a) => a.installed),
+    rest = catalog.filter((a) => !a.installed);
   return (
     <>
       <div className="cx-page-head">
@@ -377,6 +408,7 @@ export function Agents() {
               {t("手动配置 MCP", "Manual MCP setup")}
             </Link>
           )}
+          <button className="cx-btn" disabled={loading} onClick={rescan}>{loading ? t("检测中…", "Checking…") : t("重新检测", "Scan again")}</button>
           <NewLink target={target?.node_id} />
         </div>
       </div>
@@ -395,14 +427,10 @@ export function Agents() {
       )}
       {target ? (
         <div className="cb-panel">
-          <h2>{t("远程启动", "Remote launch")}</h2>
-          <p className="cb-note">
-            {t(
-              "无法检测远端安装状态。请选择该设备上已有的 Agent，在终端确认启动。",
-              "Remote installation is unverified. Choose an agent already installed on this device and confirm in the terminal.",
-            )}
-          </p>
-          {agents
+          <h2>{verified ? t("已安装", "Installed") + " · " + installed.length : t("远程启动", "Remote launch")}</h2>
+          {!loading && !verified && <p className="cb-note">{t("远端检测不可用，请核对目标端版本和终端权限。下列命令可手动尝试。", "Remote installation is unverified. Check the target version and terminal access, or try a command manually.")}</p>}
+          {verified && !installed.length && <p className="cb-note">{t("未检测到支持的 Agent 命令。", "No supported agent commands detected.")}</p>}
+          {(loading ? [] : verified ? installed : catalog)
             .filter((a) => Object.hasOwn(commands, a.id))
             .map((a) => (
               <div key={a.id} className="cb-line">
@@ -410,7 +438,7 @@ export function Agents() {
                 <div className="cx-grow">
                   <b>{agentLabel(a.id)}</b>
                   <small>
-                    <code>{commands[a.id]}</code>
+                    <code>{launch(a.id)}</code>
                   </small>
                 </div>
                 <Link className="cx-btn small" to={startPath(a.id, target.node_id)}>
@@ -454,7 +482,6 @@ export function Agents() {
 
 function QuickDevice({ d }: { d: Device }) {
   const { t, deviceName } = useApp(),
-    openDesktop = useOpenDesktop(),
     { openTerminal } = useTerminalWindow(),
     terminalNode = useTerminalNode();
   const local = isThis(d);
@@ -484,36 +511,15 @@ function QuickDevice({ d }: { d: Device }) {
           </button>
         )}
         {local ? (
-          <Link
-            className="cx-icon-btn"
-            title={t("共享与权限", "Sharing & permissions")}
-            aria-label={t("共享与权限", "Sharing & permissions")}
-            to="/app/this"
-          >
-            <SlidersHorizontal size={17} />
+          <Link className="cx-icon-btn" title={t("操作记录", "Activity")} aria-label={t("操作记录", "Activity")} to={devicePath(d,"activity")}>
+            <History size={17} />
           </Link>
         ) : (
           <>
-            {d.caps.desktop !== false && (
-              <button
-                title={t("远程桌面", "Remote desktop")}
-                aria-label={t("远程桌面", "Remote desktop")}
-                className="cx-icon-btn"
-                onClick={() => openDesktop(d.node_id)}
-              >
-                <Monitor size={17} />
-              </button>
-            )}
-            {d.caps.browser !== false && (
-              <Link
-                className="cx-icon-btn"
-                title={t("浏览器", "Browser")}
-                aria-label={t("浏览器", "Browser")}
-                to={devicePath(d, "browser")}
-              >
-                <Globe size={17} />
-              </Link>
-            )}
+            {d.caps.desktop !== false && <DesktopButton node={d.node_id} variant="icon" />}
+            <Link className="cx-icon-btn" title={t("文件", "Files")} aria-label={t("文件", "Files")} to={devicePath(d, "files")}>
+              <Folder size={17} />
+            </Link>
           </>
         )}
       </div>
@@ -522,9 +528,10 @@ function QuickDevice({ d }: { d: Device }) {
 }
 
 export function Studio({ waiting }: { waiting: number }) {
-  const { t, devices, agents, setPairing } = useApp();
+  const { t, devices, setPairing } = useApp();
+  const { catalog } = useInventory("self");
   const ready = devices.filter(online).sort(order),
-    installed = agents.filter((a) => a.installed);
+    installed = catalog.filter((a) => a.installed);
   return (
     <div className="cb-studio">
       <div className="cx-page-head">

@@ -28,12 +28,16 @@ async fn start_relay(allow: Allowlist) -> (String, Relay) {
 }
 
 async fn node(seed: u8, relay: &str) -> IrohNode {
+    bind_node(seed, relay, true).await
+}
+
+async fn bind_node(seed: u8, relay: &str, relay_only: bool) -> IrohNode {
     let node = IrohNode::bind(
         &[seed; 32],
         Options {
             relays: vec![relay.into()],
             n0_fallback: false,
-            relay_only: true,
+            relay_only,
             no_address_lookup: true,
             ..Options::default()
         },
@@ -641,6 +645,93 @@ async fn cancelled_offline_dials_are_throttled_and_unpairing_clears_backoff() {
             .is_err()
     );
     local.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn probing_a_relay_dials_again_without_replacing_the_live_forward() {
+    let allowed =
+        Allowlist::new([41, 42].map(|seed| iroh::SecretKey::from_bytes(&[seed; 32]).public()));
+    let (url, _relay) = start_relay(allowed).await;
+    let a = node(41, &url).await;
+    let b = node(42, &url).await;
+    let target = addr::endpoint_addr(&b.addr()).unwrap();
+    let accept = || async { b.endpoint().accept().await.unwrap().await.unwrap() };
+    let (out, incoming) = tokio::join!(
+        a.lane_connection(&target, cranibox_net::Lane::Forward),
+        accept()
+    );
+    let out = out.unwrap();
+    let probe = tokio::spawn({
+        let (a, target) = (a.clone(), target.clone());
+        async move { a.probe_forward(&target).await }
+    });
+    let second = tokio::time::timeout(Duration::from_secs(5), accept())
+        .await
+        .unwrap();
+    assert_eq!(second.alpn(), cranibox_net::ALPN_PEER_FWD);
+    assert_ne!(incoming.stable_id(), second.stable_id());
+    probe.await.unwrap().unwrap();
+    let reused = a
+        .lane_connection(&target, cranibox_net::Lane::Forward)
+        .await
+        .unwrap();
+    assert_eq!(reused.stable_id(), out.stable_id());
+    assert!(incoming.close_reason().is_none());
+    a.close().await;
+    b.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn new_streams_bypass_a_cached_hop_as_soon_as_the_ip_path_is_live() {
+    let allowed =
+        Allowlist::new([31, 32, 33].map(|seed| iroh::SecretKey::from_bytes(&[seed; 32]).public()));
+    let (url, _relay) = start_relay(allowed).await;
+    let a = bind_node(31, &url, false).await;
+    let b = bind_node(32, &url, false).await;
+    let c = node(33, &url).await;
+    let mut target = iroh::EndpointAddr::new(b.id());
+    let port = b
+        .endpoint()
+        .addr()
+        .ip_addrs()
+        .find(|addr| addr.is_ipv4())
+        .unwrap()
+        .port();
+    target = target.with_ip_addr(([127, 0, 0, 1], port).into());
+    let sink = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    serve(
+        &b,
+        Allowlist::new([a.id()]),
+        MeshTarget::Tcp(sink.local_addr().unwrap()),
+        None,
+    );
+    let forward = cranibox_net::forward::Forward::bind(a.clone(), 0, target.clone())
+        .await
+        .unwrap();
+    forward.set_via(Some(addr::endpoint_addr(&c.addr()).unwrap()));
+    a.probe_forward(&target).await.unwrap();
+    assert_eq!(a.pool_path(&b.id()).await.unwrap().kind, PathKind::Direct);
+    assert!(
+        forward.via().is_some(),
+        "the next route pass has not run yet"
+    );
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut tcp = tokio::net::TcpStream::connect(forward.address)
+        .await
+        .unwrap();
+    tcp.write_all(b"direct").await.unwrap();
+    tokio::select! {
+        _ = c.endpoint().accept() => panic!("forward still dialed the intermediate device"),
+        _ = tokio::time::sleep(Duration::from_secs(5)) => panic!("direct stream timed out"),
+        result = sink.accept() => {
+            let mut bytes = [0; 6];
+            result.unwrap().0.read_exact(&mut bytes).await.unwrap();
+            assert_eq!(&bytes, b"direct");
+        }
+    }
+    a.close().await;
+    b.close().await;
+    c.close().await;
 }
 
 /// A reaches B through C: the forward's streams are spliced by C, which refuses

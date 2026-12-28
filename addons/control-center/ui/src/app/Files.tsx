@@ -241,8 +241,24 @@ export function Transfers() {
     </div>
   );
 }
+export function FilePermissions({ peer }: { peer?: string }) {
+  const { t, devices, deviceName } = useApp();
+  const [selected, setSelected] = useState("");
+  const peers = devices.filter(d => !isThis(d));
+  const node = peer || peers.find(d => d.node_id === selected)?.node_id || peers[0]?.node_id;
+  return <Card className="cx-stack" label={t("文件传输权限", "File transfer permissions")}>
+    <h2>{t("文件传输权限", "File transfer permissions")}</h2>
+    {!peer && node && <label className="cx-field">{t("允许哪台设备访问本机", "Device accessing this machine")}
+      <select value={node} onChange={event => setSelected(event.target.value)}>
+        {peers.map(d => <option key={d.node_id} value={d.node_id}>{deviceName(d.node_id)}</option>)}
+      </select>
+    </label>}
+    {node ? <Sharing key={node} node={node} /> : <p className="cx-muted">{t("配对设备后可按设备授权。", "Pair a device to grant folder access.")}</p>}
+  </Card>;
+}
 function Sharing({ node }: { node: string }) {
   const { api, t, deviceName } = useApp();
+  const [saved, setSaved] = useState(false);
   const [policy, setPolicy] = useState<{ rights: Rights; folder: string }>(),
     [draft, setDraft] = useState<Rights>(),
     [busy, setBusy] = useState(false),
@@ -280,6 +296,7 @@ function Sharing({ node }: { node: string }) {
       const p = await exchange<{ rights: Rights; folder: string }>(api, node, "save", { rights: draft });
       setPolicy(p);
       setDraft(p.rights);
+      setSaved(true);
     } catch (e) {
       setError(reason(e));
     } finally {
@@ -287,7 +304,7 @@ function Sharing({ node }: { node: string }) {
     }
   }
   return (
-    <Card className="cx-stack">
+    <div className="cx-stack">
       <div className="cx-card-head">
         <span className="cx-card-icon">
           <ShieldCheck size={20} />
@@ -312,7 +329,7 @@ function Sharing({ node }: { node: string }) {
                   type="checkbox"
                   disabled={busy}
                   checked={draft[key]}
-                  onChange={(e) => setDraft({ ...draft, [key]: e.target.checked })}
+                  onChange={(e) => { setSaved(false); setDraft({ ...draft, [key]: e.target.checked }); }}
                 />
                 <span>
                   <strong>{title}</strong>
@@ -332,10 +349,12 @@ function Sharing({ node }: { node: string }) {
           </div>
         </>
       )}
-      {error && <p className="cx-muted cx-small">{error}</p>}
-    </Card>
+      {saved && <span role="status">{t("已保存文件权限", "File permissions saved")}</span>}
+      {error && <p role="alert" className="cx-muted cx-small">{error}</p>}
+    </div>
   );
 }
+
 export function Files({ device }: { device: Device }) {
   const { api, t } = useApp(),
     node = device.node_id;
@@ -407,8 +426,8 @@ export function Files({ device }: { device: Device }) {
       <Card>
         <p>
           {t(
-            "在其他设备的文件页设置本机要共享给它的目录权限。",
-            "Open another device’s Files tab to manage the folder you share with it.",
+            "在「本机权限 → 文件传输权限」中选择设备和共享范围。",
+            "Choose a peer under Permissions → File transfer permissions.",
           )}
         </p>
         <TransferLink />
@@ -502,8 +521,8 @@ export function Files({ device }: { device: Device }) {
             {rights && !rights.read && !rights.write && !rights.receive && (
               <Alert>
                 {t(
-                  "对方尚未开放文件，请在对方设备的「设备 → 本机名称 → 文件」中授权。",
-                  "On the other device, select this device under Devices and grant access in Files.",
+                  "需在对方设备的「设置 → 能力与权限 → 文件传输权限」中选中本机并授权。",
+                  "On the other device, grant this device access in Settings → Capabilities → File transfer permissions.",
                 )}
               </Alert>
             )}
@@ -585,7 +604,7 @@ export function Files({ device }: { device: Device }) {
         )}
       </Card>
       <Queue node={node} />
-      <Sharing node={node} />
+
       {dialog && (
         <Sheet
           title={

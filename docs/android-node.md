@@ -9,6 +9,16 @@
 | 一 | 手机作为节点：配对、消息与协作任务、命令执行、Computer Use（虚拟屏、启动 App、点击、滑动、输入、按键、截图） | 原生 Compose 控制器与受控界面已落地；Android 15 ARM64 模拟器此前已通过入网与无线配对验收；物理手机待验收 |
 | 二 | 手机自带对话 Agent：内置 PicoClaw Runtime，连接本机模型网关或自定义 OpenAI 兼容接口，经 `cranibox mcp` / `app-mcp` 调用设备、任务与 Computer Use，遵守既有审批与权限 | 已接入本机 Runtime 与「对话」Tab；真机与模型网关联调待验收 |
 
+### 0.2.2 待办通知
+
+手机节点运行时，系统会提醒新配对、Agent 工具调用、本机访问和其他己方设备上的审批。点击通知进入「待办」。如果关闭了系统通知，点「待办」右上角的「开启待办通知」，打开应用总开关或「待审批」通知类别。仍在有效期内的请求会再次检查并补发。
+
+### 0.2.1 移动工作台
+
+底部导航为「工作台、设备、对话、待办、本机」。工作台与设备页加载手机节点内置的响应式控制中心，和 PC 共用设备分组、会话、Agent 检测、文件传输、权限与审计。打开远程桌面时在当前页面内显示。扫码配对、PicoClaw 对话、待办通知和手机控制保留原生入口。
+
+要把本机共享目录开放给某台设备，打开「设备 → 本机 → 权限 → 文件传输权限」，选定设备，勾选需要的接收、读取、写入或管理权限并保存。
+
 ## 结构
 
 ~~~
@@ -29,10 +39,10 @@
                                     经 ContentProvider.call 把 Binder 交给 App
 ~~~
 
-- **Rust 节点**：`cargo build -p cranibox --no-default-features --target aarch64-linux-android`，作为 `lib/arm64-v8a/libcranibox.so` 打进 APK（`useLegacyPackaging`，安装时解出，可执行；安卓 10 起 App 不能执行自己写入的文件，只有原生库目录可以）。Android 不走桌面版复制 runtime 再执行的自动启动路径，首次私密配置发布使用 SELinux 允许的原子重命名。NodeService 设好 `HOME=filesDir`、`TMPDIR=cacheDir`、`SHELL=/system/bin/sh`、`PATH=/system/bin:/system/xbin` 后以子进程启动它，配置在 `filesDir/.config/cranibox/settings.json`。节点身份、配对、授权、消息、任务都与桌面相同，节点管理 API 由原生界面调用（本机 `127.0.0.1:7377` 的 App API）。终端与远程桌面在无底栏的专用 WebView 中打开对应哈希路由，避免与底部导航重叠。
+- **Rust 节点**：`cargo build -p cranibox --no-default-features --target aarch64-linux-android`，作为 `lib/arm64-v8a/libcranibox.so` 打进 APK（`useLegacyPackaging`，安装时解出，可执行；安卓 10 起 App 不能执行自己写入的文件，只有原生库目录可以）。Android 不走桌面版复制 runtime 再执行的自动启动路径，首次私密配置发布使用 SELinux 允许的原子重命名。NodeService 设好 `HOME=filesDir`、`TMPDIR=cacheDir`、`SHELL=/system/bin/sh`、`PATH=/system/bin:/system/xbin` 后以子进程启动它，配置在 `filesDir/.config/cranibox/settings.json`。节点身份、配对、授权、消息、任务都与桌面相同，节点管理 API 由原生界面调用（本机 `127.0.0.1:7377` 的 App API）。工作台与设备页通过本机 WebView 打开控制中心。内嵌远程桌面使用独立源，文件保存使用 Android 系统文档选择器。
 - **手机控制**：与 Mika 相同，不需要 root，也不需要电脑。用户在「开发者选项 › 无线调试」里点「使用配对码配对设备」，App 用 mDNS 找到配对端口（`_adb-tls-pairing._tcp`），用户把六位配对码填进 App 的通知输入框（可留在设置页分屏）。配对后 App 用自己的 RSA 钥匙经 TLS 连上本机 adbd（`_adb-tls-connect._tcp`），用 `exec:` 以 shell 身份启动 `app_process` 助手。助手拿到 App 的 ContentProvider，把自己的 Binder 交过去。mDNS 不可用时，连接会尝试上次端口和本机端口扫描；设置页也支持手填配对端口、连接端口。调试钥匙经 Android Keystore 的 AES-GCM 密钥加密存放，不随系统备份或换机迁移。
 - **虚拟屏**：助手用 `DisplayManager.createVirtualDisplay` 建一块与主屏相同比例、最长边不超过 1920 像素的虚拟屏，画面输出到 App 进程里的 ImageReader。安卓 14 起尝试带 `OWN_FOCUS | STEAL_TOP_FOCUS_DISABLED` 的可信屏，避免抢主屏焦点；shell 没有 `ADD_TRUSTED_DISPLAY` 时去掉可信相关标志再建。状态会报告是否获得可信屏。Agent 的输入只发到这块屏；不同系统版本和厂商对副屏焦点、应用启动的支持需真机验证。
-- **实时预览**：底部「屏幕」页和概览的「查看 Agent 屏幕」可查看完整画面。`AndroidPhone.frames` 发布独立的 Bitmap 快照，最高 10 帧/秒、短边不超过 540 像素；原始尺寸截图仍供 Computer Use 使用。`AgentScreenView` 按比例完整显示，隐藏时取消订阅、清除视图引用，断开时显示连接提示。预览只读，点击画面不会向虚拟屏注入输入。
+- **实时预览**：保持无线调试开启。已配对、节点运行且控制未暂停时，进入「本机」会尝试重连一次。如需手填端口，打开「管理配对和连接端口」。新建的独立虚拟屏可能要到首个应用启动后才会出画，点击「在虚拟屏打开应用」选择应用，出画后可通过「查看完整画面」进入预览或点右上角「打开应用」切换应用。预览默认只读，打开「接管虚拟屏」后可点按虚拟屏。
 - **跨应用悬浮窗**：在「屏幕」页点击「开启跨应用悬浮窗」，按提示启用系统无障碍服务中的「Cranibox · Agent 屏幕悬浮窗」。`AgentOverlayService` 使用 `TYPE_ACCESSIBILITY_OVERLAY`，不需要普通「显示在其他应用上层」权限；服务不请求读取窗口内容或执行手势能力。窗口支持拖动标题、展开/收起、关闭、停止 Agent，并避开系统栏。完整「屏幕」页在前台时自动隐藏悬浮窗，切到其他应用后恢复；断开手机控制或停用无障碍服务会移除窗口。关闭窗口不停止 Agent，停止 Agent 后仍可查看最后画面，恢复须在本机操作。
 - **悬浮窗缩放**：在展开的悬浮窗内双指捏合，或拖动右下角 `↘` 手柄，可连续调整窗口大小；点按手柄恢复默认 248dp 宽度。尺寸以 dp 保存，收起再展开、服务重新连接后恢复。最小宽度通常为 200dp，最大值根据虚拟屏比例和主屏可用空间计算，内容保持等比完整显示；横屏空间不足时保留可用按钮和黑边。双指操作会取消已经按下的子控件，并消费整段多指手势，不向 Agent 虚拟屏注入触摸。模拟器实际手势、尺寸边界及服务重连验证见 `dist/android/agent-resize/REPORT.zh-CN.md`。
 - **USB 备用启动**：设置页可生成本 App 外部文件目录中的 `usb-start.sh`，显示可复制的 `adb shell sh ...` 命令。助手用完一次性口令后，脚本换为不含口令的状态提示。手机重启后需重新启动助手；App 进程被系统回收时，仍存活的助手用轮换后的恢复口令重新交接。
@@ -92,7 +102,7 @@ rustup target add aarch64-linux-android
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ~~~
 
-App 支持 Android 12（API 31）及以上的 ARM64 手机，当前版本为 `0.1.0`。APK 包含提取到原生库目录运行的节点、许可证与 Mika NOTICE。缺少原生节点时构建会失败，提示先运行 `build-native.sh`。GitHub Actions 的 `Android phone node` 工作流会构建 ARM64 节点、运行协议测试与 lint，上传 Debug APK 和检查报告；当前工作区未触发远端工作流。
+App 支持 Android 12（API 31）及以上的 ARM64 手机，当前版本为 `0.2.2`。APK 包含提取到原生库目录运行的节点、许可证与 Mika NOTICE。缺少原生节点时构建会失败，提示先运行 `build-native.sh`。GitHub Actions 的 `Android phone node` 工作流会构建 ARM64 节点、运行协议测试与 lint，上传 Debug APK 和检查报告；当前工作区未触发远端工作流。
 
 `core` 模块是纯 JVM 代码（ADB 协议、桥协议、HTTP 服务、按键与手势换算），在任何平台都能跑 `./gradlew :core:test`。无完整 SDK 时可用 `ANDROID_JAR=/path/to/android.jar ./gradlew :typecheck:compileKotlin` 检查 App/助手 Kotlin。Google 不提供 linux-arm64 的 aapt2 和 NDK 编译器；arm64 Linux 可用宿主 clang 加 NDK sysroot 构建 Rust（见 `build-native.sh` 注释），完整 APK 打包还需通过用户态模拟等方式运行 x86_64 aapt2。本次在隔离的临时 SDK 中通过 QEMU 用户态模拟完成了打包，没有将模拟器依赖写入项目。
 
@@ -135,10 +145,10 @@ python3 scripts/verify-phone-control.py --adb "$ANDROID_HOME/platform-tools/adb"
 本机在 `NodeService` 中与 `libcranibox.so serve` 一起启动 `libpicoclaw.so gateway --host 127.0.0.1 --allow-empty`。
 
 - **构建**：`apps/node-android/build-native.sh` 在打好 `libcranibox.so` 之后，从 Git 固定检出 [PicoClaw v0.3.1](https://github.com/sipeed/picoclaw/releases/tag/v0.3.1)（commit `2cf030d2fd3b871d7ec17e3be34c24688aac76da`），以 `CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -tags stdjson` 交叉编译，产出 `app/src/main/jniLibs/arm64-v8a/libpicoclaw.so`。GitHub Actions 的 Android 工作流同样执行这一步。PicoClaw 为 MIT 许可，全文见 `apps/node-android/THIRD_PARTY_LICENSES`。
-- **配置**：每次启动在 `filesDir/picoclaw/`（`PICOCLAW_HOME`）写入 schema v2 的 `config.json` 与 `.security.yml`。默认 `model_list` 指向本机 Cranibox 模型网关 `http://127.0.0.1:3424/v1`（`cranibox-llm` 的 `LLM_ADDR`）。若用户在「对话」设置中填写了兼容 OpenAI 的地址、密钥和模型 ID，则将其作为默认模型，以便在尚未订阅网关时也能对话。网关监听 `127.0.0.1:18790`。本地 `exec` 工具关闭，设备操作走 Cranibox MCP。
+- **配置**：每次启动在 `filesDir/picoclaw/`（`PICOCLAW_HOME`）写入 schema v2 的 `config.json` 与 `.security.yml`。在「对话」设置里填写兼容 OpenAI 的地址、密钥和模型 ID。已有本机模型网关时，可以选择优先使用 127.0.0.1 的 3424 端口。PicoClaw 网关监听 `127.0.0.1:18790`。本地 `exec` 工具关闭，设备操作走 Cranibox MCP。
 - **MCP**：为 PicoClaw 注册三个 stdio 服务器，命令均为本机 `libcranibox.so`（绝对路径），环境变量与节点进程一致（`HOME`、`XDG_CONFIG_HOME`）：
   - `cranibox`：`libcranibox.so --config <settings.json> mcp`（官方舰队 MCP：设备、命令、文件、任务等，受既有授权与审批约束）
-  - `cranibox-devices`：`app-mcp --data <filesDir/.config/cranibox> --service devices`（只读设备/审批列表，不能代人批准）
+  - `cranibox-devices`：`app-mcp --data <filesDir/.config/cranibox> --service devices`（设备和待批准请求列表、经授权的本地 TCP 端口转发，审批决定由用户作出）
   - `cranibox-computer`：`app-mcp --service computer`（Computer Use，同样走既有租约与紧急停止）
 - **对话协议**：原生 Chat 经 OkHttp 连接 `ws://127.0.0.1:18790/pico/ws?session_id=…`，使用 `Authorization: Bearer <token>`。客户端发送 `{type:"message.send",id,session_id,payload:{content}}`；服务端事件为 `message.create` / `message.update` / `message.delete` / `typing.*` / `error` / `pong`（对照 v0.3.1 的 `pkg/channels/pico/protocol.go`）。v0.3.1 的 Pico 通道没有中止帧，「停止」只结束本机的进行中状态显示。
 - **安全**：令牌自动生成并写在 `filesDir/picoclaw/.security.yml`（仅应用私有目录）。网关只绑定 127.0.0.1。不启用 URL query token。
@@ -148,7 +158,7 @@ python3 scripts/verify-phone-control.py --adb "$ANDROID_HOME/platform-tools/adb"
 四 Tab 底部导航（对话为默认首页）：
 
 - **对话**：原生 Compose 流式聊天、Markdown、工具调用状态、待审批横幅、会话历史、模型设置。
-- **动态**：待你审批（本机 inbox、本地/远程访问请求）与进行中任务；新待办走系统通知。
+- **待办**：待你审批（本机 inbox、本地/远程访问请求）与进行中任务；新待办走系统通知。
 - **设备**：原生设备卡片、重命名、能力开关（关/询问/允许）、扫码或粘贴 `cranibox://` 配对；终端/桌面进入无底栏专用页。
 - **本机**：节点启停、紧急停止/恢复、虚拟屏预览。预览页可打开「接管」，把触摸映射到 Agent 虚拟屏（不操作手机主屏，且受紧急停止约束）。无线调试配对为三步引导，端口可自动发现或手动填写。
 

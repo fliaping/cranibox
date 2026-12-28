@@ -145,9 +145,9 @@ mod native {
     }
 
     pub fn configure_recovery(set_startup: impl FnOnce(bool) -> anyhow::Result<()>) {
-        let locale = cranibox_node_desktop::i18n::resolve(
-            &cranibox_node::peer::config::path_for(&cranibox_node::settings::default_path()),
-        );
+        let locale = cranibox_node_desktop::i18n::resolve(&cranibox_node::peer::config::path_for(
+            &cranibox_node::settings::default_path(),
+        ));
         let run = || -> anyhow::Result<()> {
             let enabled = recovery("status")?;
             let message = if enabled {
@@ -207,9 +207,9 @@ mod native {
         let Some(id) = candidate() else {
             return;
         };
-        let locale = cranibox_node_desktop::i18n::resolve(
-            &cranibox_node::peer::config::path_for(&cranibox_node::settings::default_path()),
-        );
+        let locale = cranibox_node_desktop::i18n::resolve(&cranibox_node::peer::config::path_for(
+            &cranibox_node::settings::default_path(),
+        ));
         if dialog(
             locale.text(
                 "断开当前 RDP 连接并将桌面移到控制台？\n\n可以继续使用 CraniBox。能访问这台电脑或虚拟机控制台的人也能看到和操作已解锁的桌面。Windows 原有锁屏策略仍生效。",

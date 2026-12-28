@@ -50,6 +50,11 @@ pub struct Layout {
     root: PathBuf,
 }
 
+enum ConfirmationStart {
+    Activation,
+    FirstLaunch,
+}
+
 struct LayoutLock(File);
 
 impl Drop for LayoutLock {
@@ -208,6 +213,36 @@ impl Layout {
         max_attempts: u32,
         confirm_window: Duration,
     ) -> Result<LaunchDecision> {
+        self.launch_decision(
+            now,
+            max_attempts,
+            confirm_window,
+            ConfirmationStart::Activation,
+        )
+    }
+
+    /// A managed app can spend minutes in the OS installer before the launcher
+    /// gets control. The paired supervisors use their own activation deadline.
+    pub(super) fn begin_runtime_launch(
+        &self,
+        max_attempts: u32,
+        confirm_window: Duration,
+    ) -> Result<LaunchDecision> {
+        self.launch_decision(
+            unix_time()?,
+            max_attempts,
+            confirm_window,
+            ConfirmationStart::FirstLaunch,
+        )
+    }
+
+    fn launch_decision(
+        &self,
+        now: u64,
+        max_attempts: u32,
+        confirm_window: Duration,
+        start: ConfirmationStart,
+    ) -> Result<LaunchDecision> {
         let _lock = self.lock()?;
         let Some(mut pointer) = self.pointer()? else {
             return Ok(LaunchDecision::Broken {
@@ -222,6 +257,11 @@ impl Layout {
         }
         if pointer.state == PointerState::Confirmed {
             return Ok(LaunchDecision::Run { version });
+        }
+        // Persist the clock origin and first attempt in the same locked write.
+        // Reuse the schema-1 timestamp so an older launcher can still read it.
+        if pointer.attempts == 0 && matches!(start, ConfirmationStart::FirstLaunch) {
+            pointer.activated_at = now;
         }
         let overflow = pointer.attempts.checked_add(1).is_none();
         pointer.attempts = pointer.attempts.saturating_add(1);
@@ -266,6 +306,7 @@ impl Layout {
         );
         ensure_directory(&self.version_dir(v))?;
         pointer.state = PointerState::Confirmed;
+        pointer.failed.retain(|failed| failed != &name);
         pointer.last_confirmed = Some(name);
         pointer.attempts = 0;
         self.save(&pointer)?;
@@ -622,6 +663,8 @@ mod tests {
         assert_eq!(retried.previous, Some(old.to_string()));
         assert_eq!(retried.state, PointerState::Pending);
         assert_eq!(retried.attempts, 0);
+        assert_eq!(retried.failed, [new.to_string()]);
+        assert!(layout.confirm(&new).unwrap().failed.is_empty());
     }
 
     #[test]
@@ -709,6 +752,43 @@ mod tests {
         assert_eq!(recovered.state, PointerState::Confirmed);
         assert_eq!(recovered.attempts, 0);
         assert_eq!(recovered.failed, [new.to_string()]);
+    }
+
+    #[test]
+    fn slow_desktop_install_leaves_a_full_window_for_the_first_runtime_launch() {
+        let (_root, layout) = fixture();
+        let (old, new, mut pointer) = pending_pair(&layout);
+        let window = Duration::from_secs(120);
+        pointer.activated_at = unix_time().unwrap() - 184;
+        layout.save(&pointer).unwrap();
+        assert_eq!(
+            layout.begin_runtime_launch(3, window).unwrap(),
+            LaunchDecision::Run {
+                version: new.clone()
+            }
+        );
+        let first = layout.pointer().unwrap().unwrap();
+        assert_eq!(first.attempts, 1);
+        assert!(first.activated_at >= pointer.activated_at + 184);
+        assert!(matches!(
+            layout
+                .launch_decision(
+                    first.activated_at + 120,
+                    3,
+                    window,
+                    ConfirmationStart::FirstLaunch
+                )
+                .unwrap(),
+            LaunchDecision::Run { .. }
+        ));
+        assert_eq!(
+            layout.pointer().unwrap().unwrap().activated_at,
+            first.activated_at
+        );
+        assert!(matches!(
+            layout.launch_decision(first.activated_at + 121, 3, window, ConfirmationStart::FirstLaunch).unwrap(),
+            LaunchDecision::RolledBack { from, to, reason } if from == new && to == old && reason.contains("deadline")
+        ));
     }
 
     #[test]

@@ -5,6 +5,7 @@ import { notAvailable, type Capabilities as CapabilityList, type Capability, typ
 type CapabilityPermission = Capability["permissions"][number];
 import { ask } from "../confirm";
 import { useApp } from "./store";
+import { FilePermissions } from "./Files";
 import { AccessLevels } from "../access/Access";
 import { inShell, shellCall } from "./shell";
 import { Alert, capabilityIcons, Card, Empty, Loading, localizeMessage, Pill, providerName, Sheet, Switch, type Translate } from "./ui";
@@ -182,6 +183,7 @@ export function Capabilities() {
   }
   return <>
     <Card label={t("访问", "Access")}><h2>{t("谁可以使用这台设备", "Who may use this device")}</h2><p className="cx-muted cx-small">{t("每台设备一个级别；点设备名可以逐项设置。", "One level per device; open a device to set items one by one.")}</p><AccessLevels /></Card>
+    <FilePermissions />
     <h2 className="cx-section-title">{t("这台设备能提供什么", "What this device can provide")}</h2>
     <div className="cx-between" style={{ marginBottom: 16 }}>
       <p className="cx-muted">{t("运行环境：", "Platform: ")}<strong>{platformName(data?.platform || "")}</strong>{t("。一项能力要被其他设备用到，需要两件事：在下面共享它，并在上面给那台设备相应的访问级别。", ". For another device to use a capability, two things are needed: share it below, and give that device an access level above.")}</p>

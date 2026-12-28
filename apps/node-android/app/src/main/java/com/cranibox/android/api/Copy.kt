@@ -3,7 +3,7 @@ package com.cranibox.android.api
 object Copy {
     val capabilities = listOf(
         "messages", "terminals", "exec", "projects", "desktop", "computer",
-        "browser", "update", "spaces", "activity", "llm", "vault",
+        "browser", "update", "spaces", "activity", "llm", "vault", "port_forward",
     )
 
     val groups = listOf(
@@ -11,6 +11,7 @@ object Copy {
         CapGroup("终端与命令", "terminals", "exec", "projects"),
         CapGroup("屏幕", "desktop", "computer"),
         CapGroup("浏览器", "browser"),
+        CapGroup("端口转发", "port_forward"),
         CapGroup("远程更新", "update"),
         CapGroup("虚拟空间", "spaces"),
         CapGroup("活动与同步", "activity"),
@@ -20,29 +21,30 @@ object Copy {
     fun defaultModes(): Map<String, String> =
         capabilities.associateWith { if (it == "messages") "allow" else "off" }
 
-    fun approvalTitle(kind: String): String = when (kind) {
-        "pairing" -> "核对新设备"
-        "message" -> "一条设备消息等待确认"
-        "capability" -> "设备请求新的权限"
-        "agent_tool" -> "Agent 请求使用工具"
-        "computer_use" -> "允许操作你的屏幕？"
-        "model_write" -> "确认修改模型配置"
-        else -> "需要你确认"
+    fun approvalTitle(kind: String, english: Boolean = false): String = when (kind) {
+        "pairing" -> if (english) "Check a new device" else "核对新设备"
+        "message" -> if (english) "Review a device message" else "一条设备消息等待确认"
+        "capability" -> if (english) "A device is requesting access" else "设备请求新的权限"
+        "agent_tool" -> if (english) "An agent wants to use a tool" else "Agent 请求使用工具"
+        "computer_use" -> if (english) "Allow control of your screen?" else "允许操作你的屏幕？"
+        "model_write" -> if (english) "Review model settings changes" else "确认修改模型配置"
+        else -> if (english) "Approval required" else "需要你确认"
     }
 
-    fun capabilityName(id: String): String = when (id) {
-        "messages" -> "消息"
-        "terminals" -> "终端"
-        "exec" -> "命令"
-        "projects" -> "项目"
-        "desktop" -> "远程桌面"
+    fun capabilityName(id: String, english: Boolean = false): String = when (id) {
+        "messages" -> if (english) "Messages" else "消息"
+        "terminals" -> if (english) "Terminal" else "终端"
+        "exec" -> if (english) "Run commands" else "命令"
+        "projects" -> if (english) "Projects" else "项目"
+        "desktop" -> if (english) "Remote desktop" else "远程桌面"
         "computer" -> "Computer Use"
-        "browser" -> "浏览器"
-        "update" -> "远程更新"
-        "spaces" -> "虚拟空间"
-        "activity" -> "活动"
-        "llm" -> "模型"
-        "vault" -> "账号凭据"
+        "browser" -> if (english) "Browser" else "浏览器"
+        "port_forward" -> if (english) "Port forwarding" else "端口转发"
+        "update" -> if (english) "Remote update" else "远程更新"
+        "spaces" -> if (english) "Virtual spaces" else "虚拟空间"
+        "activity" -> if (english) "Activity" else "活动"
+        "llm" -> if (english) "Models" else "模型"
+        "vault" -> if (english) "Account credentials" else "账号凭据"
         else -> id
     }
 
@@ -57,6 +59,9 @@ object Copy {
             "files.read" -> "读取文件"
             "files.list" -> "查看文件夹内容"
             "terminal.list" -> "查看终端列表"
+            "terminal.agents" -> "检测 Agent"
+            "forward.open" -> "开启端口转发"
+            "forward.connect" -> "连接转发端口"
             "terminal.create" -> "新建终端"
             "terminal.rename" -> "重命名终端"
             "terminal.end" -> "结束终端"

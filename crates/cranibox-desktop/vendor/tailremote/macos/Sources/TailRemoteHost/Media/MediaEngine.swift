@@ -327,6 +327,10 @@ final class MediaEngine {
         }
     }
 
+    func views(_ displayID: CGDirectDisplayID, sessionID: String) -> Bool {
+        sessions[sessionID]?.displayID == displayID
+    }
+
     func exclusivelyViews(_ displayID: CGDirectDisplayID, sessionID: String) -> Bool {
         sessions.count == 1 && sessions[sessionID]?.displayID == displayID
     }

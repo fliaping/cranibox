@@ -1,7 +1,10 @@
 //! The node's iroh endpoint: identity reuse, relay order and connection pool.
-use crate::{ALPN_PAIR, ALPN_PEER_FWD, ALPN_PEER_HOP, ALPN_PEER_HTTP, Lane, addr};
+use crate::{
+    ALPN_PAIR, ALPN_PEER_FWD, ALPN_PEER_HOP, ALPN_PEER_HTTP, Lane, PathInfo, PathKind, addr,
+};
 use anyhow::{Context, Result, anyhow, ensure};
 use cranibox_contracts::{config::IrohConfig, net::IrohAddr};
+use futures_util::StreamExt;
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayConfig, RelayMap, RelayMode, RelayUrl, SecretKey,
     Watcher,
@@ -465,14 +468,54 @@ impl IrohNode {
         }
     }
 
-    /// Path of the pooled connection to `id`, if one is open.
-    pub async fn pool_path(&self, id: &EndpointId) -> Option<cranibox_contracts::net::PathInfo> {
+    /// Refresh a relayed forward without closing any streams. A new connection
+    /// triggers iroh's NAT traversal for this peer. iroh opens a successful IP
+    /// path on all connections to it, including the original forward.
+    pub async fn probe_forward(&self, addr: &EndpointAddr) -> Result<()> {
+        let current = self
+            .pool
+            .lock()
+            .await
+            .get(&(addr.id, Lane::Forward))
+            .filter(|p| p.conn.close_reason().is_none())
+            .map(|p| p.conn.clone());
+        let Some(current) = current else {
+            self.lane_connection(addr, Lane::Forward).await?;
+            return Ok(());
+        };
+        if crate::path::info(&current).kind == PathKind::Direct {
+            return Ok(());
+        }
+        let probe = self.connect(addr, ALPN_PEER_FWD).await?;
+        let mut paths = current.paths_stream();
+        let _ = tokio::time::timeout(Duration::from_secs(8), async {
+            while let Some(snapshot) = paths.next().await {
+                if snapshot.iter().any(|p| {
+                    p.is_selected() && matches!(p.remote_addr(), iroh::TransportAddr::Ip(_))
+                }) {
+                    break;
+                }
+            }
+        })
+        .await;
+        probe.close(crate::close::DONE.into(), b"path check complete");
+        Ok(())
+    }
+
+    /// Prefer a live IP connection on either lane. For equal kinds report the
+    /// forward, which carries the application and desktop traffic.
+    pub async fn pool_path(&self, id: &EndpointId) -> Option<PathInfo> {
         let pool = self.pool.lock().await;
-        [Lane::Peer, Lane::Forward]
+        [Lane::Forward, Lane::Peer]
             .iter()
             .filter_map(|lane| pool.get(&(*id, *lane)))
-            .find(|p| p.conn.close_reason().is_none())
+            .filter(|p| p.conn.close_reason().is_none())
             .map(|p| crate::path::info(&p.conn))
+            .min_by_key(|path| match path.kind {
+                PathKind::Direct => 0,
+                PathKind::Relay => 1,
+                PathKind::Unknown => 2,
+            })
     }
 
     /// Close connections of peers that are no longer paired.

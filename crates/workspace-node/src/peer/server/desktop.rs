@@ -55,15 +55,23 @@ pub(super) async fn open(app: &App, caller: Option<Caller>, direct: bool) -> Res
     anyhow::bail!("Open TailRemote desktops through the desktop page tunnel")
 }
 
+// A reconnect can briefly overlap a viewer releasing its HTTP and media
+// channels. Wait for one slot without replaying any request or WebRTC offer.
+async fn desktop_slot(app: &App) -> Result<tokio::sync::OwnedSemaphorePermit> {
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        app.desktop_pages.clone().acquire_owned(),
+    )
+    .await
+    .context("too many desktop connections")?
+    .context("desktop sharing stopped")
+}
+
 /// One plain TCP connection to the shared desktop web server (TailRemote or Selkies),
 /// which serves its own web page, API and signaling/stream on that port.
 pub(super) async fn page(app: &App, caller: Option<Caller>, direct: bool) -> Result<Stream> {
+    let permit = desktop_slot(app).await?;
     let (desktop, valid) = shared(app, caller, direct)?;
-    let permit = app
-        .desktop_pages
-        .clone()
-        .try_acquire_owned()
-        .context("too many desktop page connections")?;
     let label = match desktop.protocol {
         DesktopProtocol::Tailremote => "local TailRemote server is unavailable",
         DesktopProtocol::Selkies => "local Selkies server is unavailable",
@@ -98,6 +106,7 @@ pub(super) async fn udp(
     direct: bool,
     port: u16,
 ) -> Result<Stream> {
+    let permit = desktop_slot(app).await?;
     let (desktop, valid) = shared(app, caller, direct)?;
     anyhow::ensure!(
         desktop.protocol == DesktopProtocol::Tailremote,
@@ -114,11 +123,6 @@ pub(super) async fn udp(
         udp_allowed,
         "UDP port is not owned by an active TailRemote session"
     );
-    let permit = app
-        .desktop_pages
-        .clone()
-        .try_acquire_owned()
-        .context("too many desktop connections")?;
     let socket = tokio::net::UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST, 0))
         .await
         .context("bind local TailRemote UDP bridge socket")?;
@@ -210,6 +214,9 @@ async fn relay(
         RelayMode::Udp(port) => udp(&app, Some(caller), true, port).await,
     };
     let mut desktop = opened.map_err(|e| failure(StatusCode::CONFLICT, &e.to_string()))?;
+    if !access_session.valid() {
+        return Err(failure(StatusCode::FORBIDDEN, "desktop access expired"));
+    }
     let margin = crate::peer::secure_ws::MARGIN;
     let protocol = desktop.page_protocol;
     let mut response = ws.max_message_size(MAX_CHUNK + margin).max_frame_size(MAX_CHUNK + margin).on_upgrade(move |socket| async move {
@@ -226,11 +233,10 @@ async fn relay(
                     message = socket.recv() => match message {
                         Some(Ok(Message::Binary(bytes))) => {
                             anyhow::ensure!(access_session.valid(), "access revoked");
-                            if let Err(err) = desktop.send(bytes.to_vec()) {
-                                if !is_udp || desktop.output.is_closed() {
+                            if let Err(err) = desktop.send(bytes.to_vec())
+                                && (!is_udp || desktop.output.is_closed()) {
                                     return Err(err);
                                 }
-                            }
                         }
                         Some(Ok(Message::Ping(data))) => { tokio::time::timeout(Duration::from_secs(5), socket.send(Message::Pong(data))).await??; }
                         Some(Ok(Message::Pong(_))) => {},

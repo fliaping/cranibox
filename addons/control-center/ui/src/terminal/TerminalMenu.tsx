@@ -2,7 +2,7 @@ import { Ellipsis, type LucideIcon } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 // Native popovers stay above scrolling lists, modal drawers and fullscreen panes.
-export function TerminalMenu({ label, children, icon: Icon = Ellipsis }: { label: string; children: ReactNode; icon?: LucideIcon }) {
+export function TerminalMenu({ label, children, icon: Icon = Ellipsis, disabled }: { label: string; children: ReactNode; icon?: LucideIcon; disabled?: boolean }) {
   const id = useId(), trigger = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   function close(restore = true) {
@@ -19,7 +19,9 @@ export function TerminalMenu({ label, children, icon: Icon = Ellipsis }: { label
     const anchor = trigger.current.getBoundingClientRect(), popup = menu.current;
     const height = popup.getBoundingClientRect().height;
     popup.style.left = Math.max(8, Math.min(innerWidth - popup.offsetWidth - 8, anchor.right - popup.offsetWidth)) + 'px';
-    popup.style.top = Math.max(8, Math.min(innerHeight - height - 8, anchor.bottom + 4)) + 'px';
+    const above = anchor.bottom + height + 12 > innerHeight && anchor.top >= height + 12;
+    const top = above ? anchor.top - height - 4 : anchor.bottom + 4;
+    popup.style.top = Math.max(8, Math.min(innerHeight - height - 8, top)) + 'px';
   }
   useEffect(() => {
     if (!open) return;
@@ -27,7 +29,7 @@ export function TerminalMenu({ label, children, icon: Icon = Ellipsis }: { label
     return () => { window.removeEventListener('resize', position); window.removeEventListener('scroll', position, true); };
   }, [open]);
   return <div className="terminal-menu">
-    <button ref={trigger} type="button" popoverTarget={id} aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} aria-controls={id} onClick={event => {
+    <button ref={trigger} type="button" disabled={disabled} popoverTarget={id} aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} aria-controls={id} onClick={event => {
       event.preventDefault();
       if (menu.current?.matches(':popover-open')) close(); else show();
     }} onKeyDown={event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); show(event.key === 'ArrowUp'); } }}><Icon size={18} aria-hidden="true" /></button>

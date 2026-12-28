@@ -1071,10 +1071,10 @@ async fn request_permissions(driver: Option<&Path>, which: Option<&str>) -> Resu
             cua::embedded::request_permission(which);
         }
     }
-    if cfg!(target_os = "macos") {
-        if let Some(missing) = missing_permission(fresh_grants().await, which) {
-            let _ = open(privacy_settings_url(missing)).await;
-        }
+    if cfg!(target_os = "macos")
+        && let Some(missing) = missing_permission(fresh_grants().await, which)
+    {
+        let _ = open(privacy_settings_url(missing)).await;
     }
     Ok(())
 }

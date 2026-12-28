@@ -96,21 +96,7 @@ async fn serve(
             let _permit = permit;
             let _ = tcp.set_nodelay(true);
             let result = async {
-                let (send, recv) = match &hop {
-                    // A failed hop falls back to the direct dial for this stream.
-                    Some(via) => match crate::hop::open(&node, via, addr.id).await {
-                        Ok(streams) => streams,
-                        Err(error) => {
-                            tracing::debug!("hop via {} failed: {error:#}", via.id.fmt_short());
-                            let conn = node.lane_connection(&addr, crate::Lane::Forward).await?;
-                            conn.open_bi().await?
-                        }
-                    },
-                    None => {
-                        let conn = node.lane_connection(&addr, crate::Lane::Forward).await?;
-                        conn.open_bi().await?
-                    }
-                };
+                let (send, recv) = open_stream(&node, &addr, hop.as_ref()).await?;
                 let mut quic = tokio::io::join(recv, send);
                 tokio::select! {
                     _ = stop.cancelled() => {}
@@ -123,5 +109,38 @@ async fn serve(
                 tracing::debug!("iroh forward to {} ended: {error:#}", addr.id.fmt_short());
             }
         });
+    }
+}
+
+async fn open_stream(
+    node: &IrohNode,
+    addr: &EndpointAddr,
+    hop: Option<&EndpointAddr>,
+) -> Result<(iroh::endpoint::SendStream, iroh::endpoint::RecvStream)> {
+    let open_forward = || async {
+        let conn = node.lane_connection(addr, crate::Lane::Forward).await?;
+        anyhow::Ok(conn.open_bi().await?)
+    };
+    let Some(via) = hop else {
+        return open_forward().await;
+    };
+    // A hole punch can complete between maintenance passes. Check at stream
+    // creation, before any application bytes are sent, and keep existing streams.
+    if node
+        .pool_path(&addr.id)
+        .await
+        .is_some_and(|p| p.kind == crate::PathKind::Direct)
+    {
+        return match open_forward().await {
+            Ok(streams) => Ok(streams),
+            Err(_) => crate::hop::open(node, via, addr.id).await,
+        };
+    }
+    match crate::hop::open(node, via, addr.id).await {
+        Ok(streams) => Ok(streams),
+        Err(error) => {
+            tracing::debug!("hop via {} failed: {error:#}", via.id.fmt_short());
+            open_forward().await
+        }
     }
 }

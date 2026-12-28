@@ -7,6 +7,7 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,10 +21,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,10 +53,18 @@ fun PreviewScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val app = context.node
     val connected by app.phone.connected.collectAsState()
+    val hasFrame by app.phone.hasFrame.collectAsState(app.phone.frames.value != null)
+    var chooseApp by remember(connected) { mutableStateOf(false) }
     val available by AgentOverlayService.available.collectAsState()
     val requested by AgentOverlayService.requested.collectAsState()
     val paused by produceState(initialValue = app.bridge.paused, key1 = app) { while (true) { value = app.bridge.paused; delay(500) } }
     var takeover by remember { mutableStateOf(false) }
+    LaunchedEffect(connected, paused) {
+        if (!connected || paused) {
+            takeover = false
+            chooseApp = false
+        }
+    }
     DisposableEffect(Unit) {
         app.agentScreenVisible.value = true
         onDispose { app.agentScreenVisible.value = false }
@@ -65,54 +76,29 @@ fun PreviewScreen(onBack: () -> Unit) {
             navigationIcon = {
                 IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回") }
             },
+            actions = {
+                if (connected && hasFrame && !paused) {
+                    TextButton(onClick = { chooseApp = !chooseApp }) {
+                        Text(stringResource(if (chooseApp) R.string.preview_full else R.string.preview_open))
+                    }
+                }
+            },
         )
         Text(
             when {
                 !connected -> "手机控制未连接"
                 paused -> "Agent 已暂停 · 画面仍可查看"
+                !hasFrame || chooseApp -> stringResource(R.string.preview_launch)
                 else -> "手机控制已连接 · 实时画面"
             },
             modifier = Modifier.padding(horizontal = 16.dp),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(
-                stringResource(if (takeover) R.string.preview_takeover_on else R.string.preview_takeover_off),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f).padding(end = 12.dp),
-            )
-            Row {
-                Text(stringResource(R.string.preview_takeover), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(end = 8.dp))
-                Switch(checked = takeover, onCheckedChange = { takeover = it }, enabled = connected && !paused)
-            }
+        if (connected && !paused && (!hasFrame || chooseApp)) {
+            DisplayApps(Modifier.weight(1f), onStarted = { chooseApp = false })
+        } else {
+            DisplayPreview(connected, paused, takeover, onTakeover = { takeover = it })
         }
-        AndroidView(
-            factory = { ctx ->
-                AgentScreenView(ctx).apply {
-                    contentDescription = "Agent 虚拟屏"
-                    @SuppressLint("ClickableViewAccessibility")
-                    setOnTouchListener { view, event ->
-                        val enabled = view.getTag(R.id.preview_takeover_tag) as? Boolean ?: false
-                        if (!enabled || event.action != MotionEvent.ACTION_UP) return@setOnTouchListener enabled
-                        val dw = ctx.node.phone.displayWidth
-                        val dh = ctx.node.phone.displayHeight
-                        if (dw <= 0 || dh <= 0) return@setOnTouchListener true
-                        val scale = minOf(view.width.toFloat() / dw, view.height.toFloat() / dh)
-                        val shownW = dw * scale
-                        val shownH = dh * scale
-                        val left = (view.width - shownW) / 2f
-                        val top = (view.height - shownH) / 2f
-                        val px = ((event.x - left) / scale).toInt()
-                        val py = ((event.y - top) / scale).toInt()
-                        if (px in 0 until dw && py in 0 until dh) ctx.node.phone.tap(px, py)
-                        true
-                    }
-                }
-            },
-            update = { it.setTag(R.id.preview_takeover_tag, takeover && connected && !paused) },
-            modifier = Modifier.fillMaxWidth().weight(1f).padding(16.dp),
-        )
         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = {
                 if (available) {
@@ -146,4 +132,48 @@ fun PreviewScreen(onBack: () -> Unit) {
             }
         }
     }
+}
+
+@Composable
+private fun ColumnScope.DisplayPreview(
+    connected: Boolean, paused: Boolean, takeover: Boolean, onTakeover: (Boolean) -> Unit,
+) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(
+            stringResource(if (takeover) R.string.preview_takeover_on else R.string.preview_takeover_off),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f).padding(end = 12.dp),
+        )
+        Row {
+            Text(stringResource(R.string.preview_takeover), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(end = 8.dp))
+            Switch(checked = takeover, onCheckedChange = onTakeover, enabled = connected && !paused)
+        }
+    }
+    AndroidView(
+        factory = { ctx ->
+            AgentScreenView(ctx).apply {
+                contentDescription = "Agent 虚拟屏"
+                @SuppressLint("ClickableViewAccessibility")
+                setOnTouchListener { view, event ->
+                    val enabled = view.getTag(R.id.preview_takeover_tag) as? Boolean ?: false
+                    if (!enabled || event.action != MotionEvent.ACTION_UP) return@setOnTouchListener enabled
+                    val dw = ctx.node.phone.displayWidth
+                    val dh = ctx.node.phone.displayHeight
+                    if (dw <= 0 || dh <= 0) return@setOnTouchListener true
+                    val scale = minOf(view.width.toFloat() / dw, view.height.toFloat() / dh)
+                    val shownW = dw * scale
+                    val shownH = dh * scale
+                    val left = (view.width - shownW) / 2f
+                    val top = (view.height - shownH) / 2f
+                    val px = ((event.x - left) / scale).toInt()
+                    val py = ((event.y - top) / scale).toInt()
+                    if (px in 0 until dw && py in 0 until dh) ctx.node.phone.tap(px, py)
+                    true
+                }
+            }
+        },
+        update = { it.setTag(R.id.preview_takeover_tag, takeover && connected && !paused) },
+        modifier = Modifier.fillMaxWidth().weight(1f).padding(16.dp),
+    )
 }

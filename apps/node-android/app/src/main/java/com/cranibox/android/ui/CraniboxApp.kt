@@ -13,7 +13,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.PhoneAndroid
-import androidx.compose.material.icons.outlined.Widgets
+import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -35,8 +36,6 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.cranibox.android.R
-import com.cranibox.android.ui.devices.DeviceDetailScreen
-import com.cranibox.android.ui.devices.DevicesScreen
 import com.cranibox.android.ui.devices.QrScanScreen
 import com.cranibox.android.ui.devices.SessionScreen
 import com.cranibox.android.ui.home.HomeScreen
@@ -55,11 +54,15 @@ fun CraniboxApp(
     val snackbar = remember { SnackbarHostState() }
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route.orEmpty()
-    val showBar = route in setOf("chat", "home", "devices", "phone")
+    val showBar = route in setOf("studio", "chat", "home", "devices", "phone")
     val app = LocalContext.current.node
     val approvals by app.repository.approvals.collectAsState()
+    val access by app.repository.access.collectAsState()
+    val remote by app.repository.remote.collectAsState()
     val now = System.currentTimeMillis() / 1000
-    val pending = approvals.count { it.expiresAt == null || it.expiresAt > now }
+    val pending = approvals.count { it.expiresAt == null || it.expiresAt > now } +
+        access?.pending.orEmpty().count { it.expiresAt > now } +
+        remote?.devices.orEmpty().sumOf { device -> device.requests.count { it.request.expiresAt > now } }
 
     LaunchedEffect(openApprovals) {
         if (openApprovals) {
@@ -80,35 +83,20 @@ fun CraniboxApp(
         bottomBar = {
             if (showBar) {
                 NavigationBar {
-                    NavItem("chat", stringResource(R.string.tab_chat), Icons.Outlined.ChatBubbleOutline, route, nav)
-                    NavItem("home", stringResource(R.string.tab_home), Icons.Outlined.Widgets, route, nav, badge = pending)
+                    NavItem("studio", stringResource(R.string.tab_studio), Icons.Outlined.Dashboard, route, nav)
                     NavItem("devices", stringResource(R.string.tab_devices), Icons.Outlined.Devices, route, nav)
+                    NavItem("chat", stringResource(R.string.tab_chat), Icons.Outlined.ChatBubbleOutline, route, nav)
+                    NavItem("home", stringResource(R.string.tab_home), Icons.Outlined.Inbox, route, nav, badge = pending)
                     NavItem("phone", stringResource(R.string.tab_phone), Icons.Outlined.PhoneAndroid, route, nav)
                 }
             }
         },
     ) { inner ->
-        NavHost(navController = nav, startDestination = "chat", modifier = Modifier.padding(inner)) {
+        NavHost(navController = nav, startDestination = "studio", modifier = Modifier.padding(inner)) {
+            composable("studio") { SessionScreen("/app/home", onScan = { nav.navigate("scan") }) }
             composable("chat") { ChatScreen(snackbar = snackbar, onApprovals = { nav.navigate("home") { launchSingleTop = true } }) }
             composable("home") { HomeScreen(snackbar) }
-            composable("devices") {
-                DevicesScreen(
-                    onDevice = { nav.navigate("device/$it") },
-                    onScan = { nav.navigate("scan") },
-                )
-            }
-            composable(
-                "device/{id}",
-                arguments = listOf(navArgument("id") { type = NavType.StringType }),
-            ) { back ->
-                val id = back.arguments?.getString("id").orEmpty()
-                DeviceDetailScreen(
-                    nodeId = id,
-                    onBack = { nav.popBackStack() },
-                    onSession = { kind -> nav.navigate("session/$id/$kind") },
-                    snackbar = snackbar,
-                )
-            }
+            composable("devices") { SessionScreen("/app/devices", onScan = { nav.navigate("scan") }) }
             composable(
                 "scan?link={link}",
                 arguments = listOf(navArgument("link") { type = NavType.StringType; defaultValue = "" }),
@@ -121,19 +109,6 @@ fun CraniboxApp(
             }
             composable("scan") {
                 QrScanScreen(initialLink = "", onBack = { nav.popBackStack() }, snackbar = snackbar)
-            }
-            composable(
-                "session/{id}/{kind}",
-                arguments = listOf(
-                    navArgument("id") { type = NavType.StringType },
-                    navArgument("kind") { type = NavType.StringType },
-                ),
-            ) { back ->
-                SessionScreen(
-                    nodeId = back.arguments?.getString("id").orEmpty(),
-                    kind = back.arguments?.getString("kind").orEmpty(),
-                    onClose = { nav.popBackStack() },
-                )
             }
             composable("phone") { PhoneScreen(onPreview = { nav.navigate("preview") }, snackbar = snackbar) }
             composable("preview") { PreviewScreen(onBack = { nav.popBackStack() }) }

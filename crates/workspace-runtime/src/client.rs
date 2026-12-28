@@ -671,29 +671,50 @@ impl Api {
     }
     /// Use a bound direct target, or a gateway with authenticated caller identity.
     pub async fn desktop(&self, node: &str) -> Result<crate::peers::desktop::Stream> {
-        self.desktop_stream(node, "ws", None).await
+        self.peer_stream(node, "desktop/ws", None).await
     }
     /// One TCP connection to the target's shared desktop web page (TailRemote or Selkies).
     pub async fn desktop_page(&self, node: &str) -> Result<crate::peers::desktop::Stream> {
-        self.desktop_stream(node, "page", None).await.map_err(|error| {
-            // Targets from before the page route answer 404.
-            match error.downcast_ref::<tokio_tungstenite::tungstenite::Error>() {
-                Some(tokio_tungstenite::tungstenite::Error::Http(response))
-                    if response.status() == 404 =>
-                {
-                    anyhow::anyhow!(crate::peers::desktop::PAGE_UNAVAILABLE)
+        self.peer_stream(node, "desktop/page", None)
+            .await
+            .map_err(|error| {
+                // Targets from before the page route answer 404.
+                match error.downcast_ref::<tokio_tungstenite::tungstenite::Error>() {
+                    Some(tokio_tungstenite::tungstenite::Error::Http(response))
+                        if response.status() == 404 =>
+                    {
+                        anyhow::anyhow!(crate::peers::desktop::PAGE_UNAVAILABLE)
+                    }
+                    _ => error,
                 }
-                _ => error,
-            }
-        })
+            })
     }
     /// One UDP datagram tunnel to an active embedded TailRemote WebRTC session port.
-    pub async fn desktop_udp(&self, node: &str, port: u16) -> Result<crate::peers::desktop::Stream> {
+    pub async fn desktop_udp(
+        &self,
+        node: &str,
+        port: u16,
+    ) -> Result<crate::peers::desktop::Stream> {
         anyhow::ensure!(port > 0, "invalid desktop UDP port");
-        self.desktop_stream(node, "udp", Some(&format!("port={port}")))
+        self.peer_stream(node, "desktop/udp", Some(&format!("port={port}")))
             .await
     }
-    async fn desktop_stream(
+    pub async fn forward_stream(
+        &self,
+        node: &str,
+        port: u16,
+        id: uuid::Uuid,
+        hold: bool,
+    ) -> Result<crate::peers::desktop::Stream> {
+        anyhow::ensure!(
+            port != 0 && self.target.as_deref() == Some(node),
+            "invalid forwarding target"
+        );
+        let action = if hold { "hold" } else { "ws" };
+        self.peer_stream(node, &format!("forward/{port}/{id}/{action}"), None)
+            .await
+    }
+    async fn peer_stream(
         &self,
         node: &str,
         kind: &str,
@@ -710,7 +731,7 @@ impl Api {
         let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
         url.set_scheme(scheme)
             .map_err(|_| anyhow::anyhow!("invalid desktop URL"))?;
-        url.set_path(&format!("/api/v1/mesh/nodes/{node}/desktop/{kind}"));
+        url.set_path(&format!("/api/v1/mesh/nodes/{node}/{kind}"));
         url.set_query(query);
         let mut request = url.as_str().into_client_request()?;
         let cipher = self
@@ -720,6 +741,12 @@ impl Api {
             request
                 .headers_mut()
                 .insert("x-cranibox-target", target.parse()?);
+        }
+        if kind.starts_with("forward/") {
+            anyhow::ensure!(
+                cipher.is_some(),
+                "port forwarding requires encrypted pairing"
+            );
         }
         // A restarted host loses its in-memory sessions. Only a rejected encrypted
         // upgrade is safe to repeat. Never replay traffic or downgrade to bearer auth.
@@ -813,7 +840,8 @@ impl Api {
         // Keep ordinary mesh RPCs on their short deadline.
         let timeout = (method == reqwest::Method::GET && path.ends_with("/update?check=1"))
             .then_some(Duration::from_secs(75));
-        self.request_at(method, path, body, limit, endpoint, timeout).await
+        self.request_at(method, path, body, limit, endpoint, timeout)
+            .await
     }
     async fn request_at(
         &self,
@@ -1052,7 +1080,7 @@ impl Fleet {
             jobs: Default::default(),
         }
     }
-    fn api(&self, node: &str) -> Result<Api> {
+    pub(crate) fn api(&self, node: &str) -> Result<Api> {
         crate::peers::Store::new(self.path.clone())
             .route(node)
             .map_err(|_| anyhow::anyhow!("{node} is not one of this device's peers"))?
@@ -1223,7 +1251,12 @@ impl McpBackend {
     }
     async fn tools(&self) -> Value {
         match self {
-            Self::Workspace(_) | Self::Fleet(_) => tools(),
+            Self::Workspace(_) => tools(),
+            Self::Fleet(_) => {
+                let mut list = tools();
+                list.as_array_mut().unwrap().push(crate::forward::tool());
+                list
+            }
             Self::Computer(computer) => computer.tools().await,
         }
     }
@@ -1236,6 +1269,7 @@ impl McpBackend {
     }
 }
 async fn mcp_service(backend: McpBackend) -> Result<()> {
+    let mut forwards = crate::forward::Forwards::default();
     let mut input = BufReader::new(tokio::io::stdin());
     let mut output = tokio::io::stdout();
     let frame_limit = MAX_FRAME;
@@ -1290,7 +1324,17 @@ async fn mcp_service(backend: McpBackend) -> Result<()> {
                     "tools/list" => {
                         json!({"tools":backend.tools().await})
                     }
-                    "tools/call" => match backend.call(&req["params"]).await {
+                    "tools/call" => match {
+                        if let McpBackend::Fleet(fleet) = &backend
+                            && req["params"]["name"] == crate::forward::NAME
+                        {
+                            forwards
+                                .call(fleet, req["params"]["arguments"].clone())
+                                .await
+                        } else {
+                            backend.call(&req["params"]).await
+                        }
+                    } {
                         Ok(value) => {
                             if matches!(backend, McpBackend::Computer(_)) {
                                 value

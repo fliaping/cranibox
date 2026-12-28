@@ -69,14 +69,14 @@ pub fn default_path() -> PathBuf {
         let app_data = std::env::var_os("APPDATA").map(PathBuf::from);
         let service_mode = crate::windows_session::is_service_session();
         let machine_peers_exists = machine_dir.join("peers.json").exists();
-        return choose_windows_default_path(
+        choose_windows_default_path(
             service_mode,
             exe.as_deref(),
             &program_files,
             program_data.as_deref(),
             machine_peers_exists,
             app_data.as_deref(),
-        );
+        )
     }
     #[cfg(target_os = "macos")]
     let base = std::env::var_os("HOME")

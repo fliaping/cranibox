@@ -587,8 +587,10 @@ fn inspect_linux_autologin(
 ) -> AutologinCheck {
     let configured = match dm {
         "sddm" => {
-            let files =
-                read_config_files(Path::new("/etc/sddm.conf"), Some(Path::new("/etc/sddm.conf.d")));
+            let files = read_config_files(
+                Path::new("/etc/sddm.conf"),
+                Some(Path::new("/etc/sddm.conf.d")),
+            );
             parse_linux_sddm_autologin(&files)
         }
         "gdm" => {
@@ -668,9 +670,8 @@ async fn inspect_linux_sleep() -> SleepCheck {
 
 #[cfg(target_os = "linux")]
 fn find_on_path(binary: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|path| {
-        std::env::split_paths(&path).any(|dir| dir.join(binary).is_file())
-    })
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(binary).is_file()))
 }
 
 #[cfg(target_os = "linux")]
@@ -817,9 +818,7 @@ pub fn classify_windows_autologin(
         bare.split_once('@').map_or(bare, |(bare, _)| bare)
     }
 
-    if enabled
-        && let Some(user) = configured
-    {
+    if enabled && let Some(user) = configured {
         if let Some(cur) = current
             && !strip_domain(user).eq_ignore_ascii_case(strip_domain(cur))
         {
@@ -1179,12 +1178,17 @@ AC Power:
 
     #[test]
     fn windows_parsers_handle_registry_and_localized_powercfg() {
-        let ready =
-            classify_windows_autologin(Some("1"), Some(r"WORKGROUP\fliaping"), Some("fliaping"), Some(2));
+        let ready = classify_windows_autologin(
+            Some("1"),
+            Some(r"WORKGROUP\fliaping"),
+            Some("fliaping"),
+            Some(2),
+        );
         assert_eq!(ready.state, CheckState::Ready);
         assert_eq!(ready.blocker, None);
 
-        let blocked_ui = classify_windows_autologin(Some("0"), Some("fliaping"), Some("fliaping"), Some(2));
+        let blocked_ui =
+            classify_windows_autologin(Some("0"), Some("fliaping"), Some("fliaping"), Some(2));
         assert_eq!(blocked_ui.state, CheckState::ActionNeeded);
         assert_eq!(blocked_ui.blocker.as_deref(), Some("passwordless"));
 
@@ -1294,8 +1298,13 @@ Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)
         assert_eq!(kde_check.state, CheckState::ActionNeeded);
         assert_eq!(kde_check.minutes, Some(15));
 
-        assert!(linux_autologin_snippet("sddm", Some("plasma;rm -rf /")).contains("Session=plasma"));
-        assert!(linux_autologin_snippet("sddm", Some("plasmawayland")).contains("Session=plasmawayland"));
+        assert!(
+            linux_autologin_snippet("sddm", Some("plasma;rm -rf /")).contains("Session=plasma")
+        );
+        assert!(
+            linux_autologin_snippet("sddm", Some("plasmawayland"))
+                .contains("Session=plasmawayland")
+        );
     }
 
     #[test]

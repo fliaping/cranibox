@@ -1,7 +1,8 @@
-import { useOpenDesktop } from "./useOpenDesktop";
+import { DesktopButton } from "./DesktopButton";
 import { TransferLink } from "./Files";
 import { dropped, exchange, reason, send, type Rights } from "./transfers";
-import { Folder, List, Workflow, Search, Bell, ChevronRight, ExternalLink, Globe, Lock, Monitor, Plus, ShieldAlert, SlidersHorizontal, SquareTerminal } from "lucide-react";
+import { inAndroidApp } from "./shell";
+import { QrCode, Folder, List, Workflow, Search, Bell, ChevronRight, ExternalLink, Lock, Plus, ShieldAlert, SquareTerminal } from "lucide-react";
 import { useCallback, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import type { Capabilities, Capability, Device, Relation } from "../personal/api";
@@ -85,11 +86,11 @@ export function MacPermissionBanner() {
 function DeviceRow({ device }: { device: Device }) {
   const { t, deviceName, api, setNotice } = useApp();
   const [drag, setDrag] = useState(false);
-  const openDesktop = useOpenDesktop(), navigate = useNavigate(), { openTerminal } = useTerminalWindow(), terminalNode = useTerminalNode();
+  const navigate = useNavigate(), { openTerminal } = useTerminalWindow(), terminalNode = useTerminalNode();
   const local = isThis(device), reachable = local || device.online, relation = relationOf(device);
   const info = formatDeviceLabel(device.name, device.node_id, t);
   // Only what this device lets you open: a row of greyed-out buttons says nothing useful.
-  const terminals = device.caps.terminals !== false, desktop = device.caps.desktop !== false, browser = device.caps.browser !== false;
+  const terminals = device.caps.terminals !== false, desktop = device.caps.desktop !== false;
   const seen = since(device.last_seen, t);
   // Seen moments ago yet not reachable: another device still talks to it, this one cannot.
   const recent = !!device.last_seen && Date.now() / 1000 - device.last_seen < 120;
@@ -121,11 +122,10 @@ function DeviceRow({ device }: { device: Device }) {
     </div>
     {reachable && <div className="cx-quick">
       {terminals && <button className="cx-btn small" onClick={() => openTerminal({ node: terminalNode(device), create: true })}><SquareTerminal size={15} aria-hidden="true" />{t("终端", "Terminal")}</button>}
-      {local ? <Link className="cx-btn small" to="/app/this"><SlidersHorizontal size={15} aria-hidden="true" />{t("共享与权限", "Sharing & permissions")}</Link> : <>
-        {desktop && <button className="cx-btn small" onClick={() => openDesktop(device.node_id)}><Monitor size={15} aria-hidden="true" />{t("桌面", "Desktop")}</button>}
+      {terminals && <button className="cx-btn small" onClick={() => openTerminal({ node: terminalNode(device) })}>{t("会话", "Sessions")}</button>}
+      {!local && <>
+        {desktop && <DesktopButton node={device.node_id} variant="small" />}
         <Link className="cx-btn small" to={devicePath(device,"files")}><Folder size={15}/>{t("文件","Files")}</Link>
-        {browser && <button className="cx-btn small" onClick={() => navigate(devicePath(device, "browser"))}><Globe size={15} aria-hidden="true" />{t("浏览器", "Browser")}</button>}
-        {!terminals && !desktop && !browser && <Link className="cx-device-none" to={devicePath(device, "access")}>{t("它还没有向你开放功能", "Nothing shared with you yet")}</Link>}
       </>}
     </div>}
     <Link className="cx-icon-btn cx-device-open" to={devicePath(device)} aria-label={t("查看 " + info.label, "Open " + info.label)}><ChevronRight size={18} aria-hidden="true" /></Link>
@@ -161,7 +161,9 @@ export function Devices() {
         {relayed > 0 && <span className="warn">{t(relayed + " 台经中继", relayed + " relayed")}</span>}
         {offline > 0 && <span>{t(offline + " 台离线", offline + " offline")}</span>}
       </p></div>
-      <div className="cx-actions"><TransferLink/><button className="cx-btn primary" onClick={() => setPairing(true)}><Plus size={16} aria-hidden="true" />{t("添加设备", "Add device")}</button></div></div>
+      <div className="cx-actions"><TransferLink/>
+        {inAndroidApp() && <a href="/__cranibox/android/scan" className="cx-btn"><QrCode size={16} />{t("扫码配对", "Scan code")}</a>}
+        <button className="cx-btn primary" onClick={() => setPairing(true)}><Plus size={16} aria-hidden="true" />{t("添加设备", "Add device")}</button></div></div>
     <MacPermissionBanner />
     {first && <Link className="cx-approval-strip" to="/app/inbox">
       <Bell size={18} aria-hidden="true" />

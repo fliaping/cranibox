@@ -65,6 +65,7 @@ export type Approval = {
   actions: string[];
 };
 export type Agent = {
+  launchOnly?: boolean;
   id: string;
   installed: boolean;
   managed: boolean;
@@ -168,6 +169,7 @@ export const agentNames: Record<string, string> = {
   pi: "Pi",
   hermes: "Hermes",
   openclaw: "OpenClaw",
+  gemini: "Gemini CLI", opencode: "OpenCode", copilot: "GitHub Copilot", qwen: "Qwen Code", kimi: "Kimi CLI", "cursor-agent": "Cursor Agent",
 };
 export function httpApi(csrf: string): Api {
   return {

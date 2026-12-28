@@ -38,8 +38,9 @@ test('one navigation: home shows peers, approvals and no hub wording', async ({ 
   // A row offers only what the device lets you open, and says so when that is nothing.
   const server = page.getByRole('region', { name: 'Home server', exact: true });
   await expect(server).toContainText('Relayed · 38 ms');
-  for (const name of ['Terminal', 'Desktop', 'Browser']) await expect(server.getByRole('button', { name, exact: true })).toBeEnabled();
-  await expect(page.getByRole('region', { name: 'MacBook Pro', exact: true }).getByRole('link', { name: 'Sharing' })).toHaveAttribute('href', '#/app/this');
+  for (const name of ['Terminal', 'Desktop', 'Sessions']) await expect(server.getByRole('button', { name, exact: true })).toBeEnabled();
+  await expect(server.getByRole('button', { name: 'Browser', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'MacBook Pro', exact: true }).getByRole('link', { name: 'Sharing' })).toHaveCount(0);
   const studio = page.getByRole('region', { name: 'Studio', exact: true });
   await expect(studio).toContainText('Offline');
   await expect(studio.getByRole('button', { name: 'Rename Studio' })).toBeVisible();
@@ -51,7 +52,7 @@ test('one navigation: home shows peers, approvals and no hub wording', async ({ 
   await expect(page).toHaveURL(/#\/app\/inbox$/);
 });
 
-test('device detail has overview, desktop, browser and access tabs', async ({ page }) => {
+test('device detail has action shortcuts, files, activity and access tabs', async ({ page }) => {
   await ready(page, '/app/devices');
   const launches: unknown[] = [];
   await page.route('**/api/desktop/page', route => {
@@ -67,8 +68,10 @@ test('device detail has overview, desktop, browser and access tabs', async ({ pa
   await expect(page.locator('.vnc-toolbar')).toHaveCount(0);
   await server.locator('.cx-device-name').click();
   const tabs = page.getByRole('navigation', { name: 'Device sections' });
-  await expect(tabs.getByRole('link')).toHaveText(['Overview', 'Desktop', 'Files', 'Browser', 'Access']);
-  await tabs.getByRole('link', { name: 'Desktop', exact: true }).click();
+  await expect(tabs.getByRole('link')).toHaveText(['Overview', 'Files', 'Activity', 'Access']);
+  await expect(page.getByRole('button', { name: 'Remote desktop', exact: true })).toBeEnabled();
+  // Direct desktop links remain valid, including links from Android.
+  await page.evaluate(() => { location.hash += '/desktop'; });
   await expect(page.getByRole('button', { name: 'Open in new window' })).toBeEnabled();
   await page.getByRole('button', { name: 'Show here' }).click();
   await expect(page.locator('.vnc-protocol')).toHaveText('Selkies');
@@ -76,11 +79,65 @@ test('device detail has overview, desktop, browser and access tabs', async ({ pa
   await expect.poll(() => launches.length).toBe(3);
   expect(launches[2]).toEqual(launches[0]);
   await expect(page.locator('.vnc-frame')).toHaveCount(0);
-  await tabs.getByRole('link', { name: 'Browser', exact: true }).click();
-  await expect(page.getByRole('region', { name: 'Target browser', exact: true })).toBeVisible();
+  await tabs.getByRole('link', { name: 'Activity', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Operation log' })).toBeVisible();
   await tabs.getByRole('link', { name: 'Overview', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Connection', exact: true })).toContainText('Relayed (end-to-end encrypted)');
   await expect(page.getByRole('region', { name: 'System', exact: true })).toContainText('Device ID');
+});
+
+test('device detail has one desktop control with a system browser alternative', async ({ page }) => {
+  const url = 'http://127.0.0.1:32123/desktop-test';
+  const requests: unknown[] = [], opened: unknown[] = [];
+  await page.route('**/api/desktop/page', route => {
+    requests.push(route.request().postDataJSON());
+    return route.fulfill({ json: { url } });
+  });
+  await page.route('**/api/shell', route => {
+    const command = route.request().postDataJSON();
+    if (command.operation === 'open_external') opened.push(command);
+    return route.fulfill({ json: {} });
+  });
+  await ready(page, '/app/devices');
+  await page.evaluate(() => { (window as any).workspaceWeb.shell = true; });
+  const server = page.getByRole('region', { name: 'Home server', exact: true });
+  const options = page.getByRole('button', { name: 'Desktop opening options' });
+  await server.getByRole('button', { name: 'Desktop opening options' }).click();
+  await expect(page.getByRole('menuitem')).toHaveText(['Open in new window', 'Open in browser']);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  expect(requests).toHaveLength(0);
+  await server.locator('.cx-device-name').click();
+  await expect(page.getByRole('button', { name: 'Open in browser' })).toHaveCount(0);
+  await options.press('ArrowUp');
+  await expect(page.getByRole('menuitem', { name: 'Open in browser' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => opened).toEqual([{ operation: 'open_external', url }]);
+  expect(requests).toEqual([{ node: expect.stringMatching(/^node-0a1b/), local: false }]);
+  await expect(options).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('.vnc-frame')).toHaveCount(0);
+});
+
+test('device detail has a browser tab option on the web and an embedded viewer on Android', async ({ page }) => {
+  const url = 'http://127.0.0.1:32123/desktop-test';
+  await page.context().route(url, route => route.fulfill({ body: 'Viewer' }));
+  await page.route('**/api/desktop/page', route => route.fulfill({ json: { url, protocol: 'tailremote' } }));
+  await ready(page, '/app/home');
+  const row = page.locator('.cb-line').filter({ hasText: 'Home server' });
+  await row.getByRole('button', { name: 'Desktop opening options' }).click();
+  const popup = page.waitForEvent('popup');
+  await page.getByRole('menuitem', { name: 'Open in browser' }).click();
+  const tab = await popup;
+  await expect(tab).toHaveURL(url);
+  expect(await tab.evaluate(() => window.opener === null)).toBe(true);
+  await tab.close();
+  await expect(page).toHaveURL(/#\/app\/home$/);
+  await page.addInitScript(() => Object.defineProperty(navigator, 'userAgent', { value: 'CraniBoxAndroid/0.2' }));
+  await page.reload();
+  await expect(row.getByRole('button', { name: 'Remote desktop', exact: true })).toBeVisible();
+  await expect(row.getByRole('button', { name: 'Desktop opening options' })).toHaveCount(0);
+  await row.getByRole('button', { name: 'Remote desktop', exact: true }).click();
+  await expect(page.locator('.vnc-frame')).toHaveAttribute('src', url);
 });
 
 test('per-device access saves target-owned capability modes', async ({ page }) => {

@@ -1,5 +1,6 @@
-//! Read-only device/approval MCP. Decisions remain exclusive to the human App API.
+//! Device inventory, port forwards and pending approvals. Decisions belong to the human App API.
 use agent_workspace_runtime::peers::{Store, config::Config, roster::RosterStore};
+use agent_workspace_runtime::{client::Fleet, forward};
 use anyhow::{Result, ensure};
 use cranibox_contracts::roster::RosterView;
 use serde_json::{Value, json};
@@ -64,6 +65,7 @@ async fn frame(input: &mut (impl AsyncBufRead + Unpin)) -> Result<Option<Vec<u8>
 
 fn tools() -> Value {
     json!([
+        forward::tool(),
         {"name":"cranibox_devices","description":"Read exact device IDs in the owner-signed roster and saved peer routes. Does not grant access or prove a device is online.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
         {"name":"cranibox_approvals","description":"Read pending local Agent approval IDs and expiry times. Only the human can approve or deny in the Cranibox inbox. This tool cannot make decisions.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}
     ])
@@ -112,6 +114,8 @@ async fn serve(
     path: &Path,
     env: &cranibox_contracts::agents::Env,
 ) -> Result<()> {
+    let mut forwards = forward::Forwards::default();
+    let fleet = Fleet::new(path.to_path_buf());
     while let Some(line) = frame(&mut input).await? {
         if line.iter().all(u8::is_ascii_whitespace) {
             continue;
@@ -133,6 +137,11 @@ async fn serve(
             ),
             Some("ping") => Ok(json!({})),
             Some("tools/list") => Ok(json!({"tools":tools()})),
+            Some("tools/call") if message["params"]["name"] == forward::NAME => {
+                forwards.call(&fleet, message["params"]["arguments"].clone()).await.map(|value| {
+                    json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value})
+                })
+            },
             Some("tools/call") => call(path, env, &message["params"]),
             _ => Err(anyhow::anyhow!("method not supported")),
         };
@@ -183,7 +192,13 @@ mod tests {
             .map(|l| serde_json::from_str(l).unwrap())
             .collect();
         assert_eq!(replies.len(), 5);
-        assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 2);
+        assert!(
+            replies[1]["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["name"] == forward::NAME)
+        );
         assert_eq!(
             replies[2]["result"]["structuredContent"]["devices"][0]["node_id"],
             config.node_id

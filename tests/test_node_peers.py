@@ -127,7 +127,8 @@ class PeerTests(unittest.TestCase):
         try:
             connection.request(method, '/api/v1/mesh' + path, json.dumps(data) if data is not None else None, credentials)
             response = connection.getresponse()
-            return response.status, json.loads(response.read())
+            body = response.read()
+            return response.status, json.loads(body) if body else None
         finally:
             connection.close()
 
@@ -176,7 +177,10 @@ class PeerTests(unittest.TestCase):
             {'jsonrpc':'2.0','id':5,'method':'tools/call','params':{'name':'workspace_pull','arguments':{
                 'node':self.target,'remote':str(sent / 'sub' / 'a.txt'),'local':str(back)}}}]
         responses = self.cli(self.a, 'call', '--node', self.target, 'mcp', input=''.join(json.dumps(m) + '\n' for m in messages))
-        self.assertEqual(len(responses[1]['result']['tools']), 7)
+        self.assertEqual({tool['name'] for tool in responses[1]['result']['tools']}, {
+            'workspace_nodes', 'workspace_exec', 'workspace_job', 'workspace_cancel',
+            'workspace_push', 'workspace_pull',
+        })
         job = json.loads(responses[2]['result']['content'][0]['text'])
         self.assertEqual(self.finished(job['id'])['stdout'], 'MCP_DIRECT\n')
         self.assertEqual(json.loads(responses[3]['result']['content'][0]['text'])['files'], 1)
@@ -262,69 +266,24 @@ class PeerTests(unittest.TestCase):
         self.assertNotEqual(self.cli(same_file.with_name('settings.json'), 'grant', '--allow-unverified', '--node', self.caller, '--output-token', same_file, '--exec', check=False).returncode, 0)
         self.assertFalse(same_file.exists())
 
-    def test_node_owned_projects_cli_mcp_and_listener_restart(self):
-        self.cli(self.b, 'revoke', '--node', self.caller)
-        token_file = self.root / 'catalog.token'
-        self.cli(self.b, 'grant', '--allow-unverified', '--node', self.caller, '--output-token', token_file, '--projects', '--terminals')
-        self.token = token_file.read_text().strip()
-        self.cli(self.a, 'connect', '--node', self.target, '--url', f'http://127.0.0.1:{self.port}', '--credential-file', token_file)
-        process = self.start()
-        project_id = str(uuid.uuid4())
-        catalog = self.cli(self.a, 'call', '--node', self.target, 'projects', 'register', '--name', 'Portable project', '--path', self.root, '--project-id', project_id)
-        self.assertEqual(catalog['owner'], self.target)
-        self.assertEqual(catalog['projects'][0]['id'], project_id)
-        replica = catalog['projects'][0]['replicas'][0]
-        self.assertEqual(replica['node'], self.target)
-        shell = self.manage(operation='create', name='Project shell', cwd=str(self.root))['session']
-        bound = self.cli(self.a, 'call', '--node', self.target, 'projects', 'bind', replica['id'], shell['id'])
-        binding = bound['projects'][0]['replicas'][0]['sessions'][0]
-        self.assertEqual(binding['terminal_id'], shell['id'])
-        self.assertEqual(self.cli(self.a, 'call', '--node', self.target, 'projects', 'bind', replica['id'], shell['id'])['revision'], bound['revision'])
-        status, _ = self.http('POST', f'/nodes/{self.target}/projects', {'operation':'bind', 'replica_id':replica['id'], 'terminal_id':str(uuid.uuid4())})
-        self.assertEqual(status, 400)
-        request = {'jsonrpc':'2.0', 'id':1, 'method':'tools/call', 'params':{'name':'workspace_projects', 'arguments':{'command':{'operation':'list'}}}}
-        response = self.cli(self.a, 'call', '--node', self.target, 'mcp', input=json.dumps(request) + '\n')[0]
-        self.assertNotIn('isError', response['result'])
-        self.assertEqual(json.loads(response['result']['content'][0]['text']), bound)
-        request['params']['arguments']['command'] = {'operation':'register', 'name':'MCP copy', 'path':str(self.root / 'copy'), 'project_id':project_id}
-        response = self.cli(self.a, 'call', '--node', self.target, 'mcp', input=json.dumps(request) + '\n')[0]
-        copies = json.loads(response['result']['content'][0]['text'])['projects'][0]['replicas']
-        self.assertEqual(len(copies), 2)
-        self.assertTrue(all(r['node'] == self.target for r in copies))
-        self.assertFalse(self.a.exists())
-        self.assertFalse(self.b.exists())
-        self.assertEqual(self.b.with_name('node-projects.json').stat().st_mode & 0o777, 0o600)
-        self.stop(process)
-        self.start()
-        reopened = self.cli(self.a, 'call', '--node', self.target, 'projects', 'list')
-        self.assertEqual(reopened['projects'][0]['replicas'][0]['sessions'][0], binding)
-        # The terminal host keeps shells across a node restart and never creates a replacement.
-        self.assertEqual([s['id'] for s in self.manage(operation='list')['sessions']], [shell['id']])
-        self.cli(self.a, 'call', '--node', self.target, 'projects', 'unbind', replica['id'], shell['id'])
-        kept = self.cli(self.a, 'call', '--node', self.target, 'projects', 'forget', replica['id'])
-        self.assertEqual(len(kept['projects'][0]['replicas']), 1)
-        self.assertTrue(self.root.exists())
-
-    def test_projects_require_explicit_scope_and_bind_requires_terminal_access(self):
-        self.start()
-        endpoint = f'/nodes/{self.target}/projects'
-        self.assertEqual(self.http('POST', endpoint, {'operation':'list'})[0], 403)
+    def test_legacy_project_scope_cannot_grant_access(self):
         token_file = self.root / 'projects-only.token'
-        self.cli(self.b, 'grant', '--allow-unverified', '--node', 'catalog-only', '--output-token', token_file, '--projects')
-        headers = {'Authorization':'Bearer ' + token_file.read_text().strip()}
-        status, catalog = self.http('POST', endpoint, {'operation':'register', 'name':'Catalog only', 'node':self.target, 'path':str(self.root)}, headers)
-        self.assertEqual(status, 200, catalog)
-        self.assertTrue(catalog['permissions']['projects'])
-        self.assertFalse(catalog['permissions']['terminals'])
-        replica = catalog['projects'][0]['replicas'][0]
-        for node in [None, self.caller]:
-            status, _ = self.http('POST', endpoint, {'operation':'register', 'name':'Wrong owner', 'node':node, 'path':str(self.root / 'other')}, headers)
-            self.assertEqual(status, 400)
-        status, _ = self.http('POST', endpoint, {'operation':'bind', 'replica_id':replica['id'], 'terminal_id':str(uuid.uuid4())}, headers)
-        self.assertEqual(status, 403)
-        self.assertEqual(self.http('POST', endpoint, {'operation':'list'}, {**headers, 'X-Cranibox-Target':self.caller})[0], 409)
-        self.cli(self.b, 'revoke', '--node', 'catalog-only')
-        self.assertEqual(self.http('POST', endpoint, {'operation':'list'}, headers)[0], 401)
+        result = self.cli(self.b, 'grant', '--allow-unverified', '--node', 'catalog-only',
+                          '--output-token', token_file, '--projects', check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(token_file.exists())
+        self.start()
+        self.assertEqual(self.http('POST', f'/nodes/{self.target}/projects', {'operation':'list'})[0], 404)
+
+    def test_terminal_agent_inventory_requires_terminal_access(self):
+        self.start()
+        endpoint = f'/nodes/{self.target}/terminal/agents'
+        status, data = self.http('GET', endpoint)
+        self.assertEqual(status, 200, data)
+        token_file = self.root / 'exec-only.token'
+        self.cli(self.b, 'grant', '--allow-unverified', '--node', 'exec-only', '--output-token', token_file, '--exec')
+        headers = {'Authorization': 'Bearer ' + token_file.read_text().strip()}
+        self.assertEqual(self.http('GET', endpoint, headers=headers)[0], 403)
 
     def test_idempotency_output_limits_capacity_timeout_and_cancel(self):
         self.start()

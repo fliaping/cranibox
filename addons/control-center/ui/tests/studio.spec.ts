@@ -53,13 +53,47 @@ test('a desktop-only host explains where to grant terminal and browser access', 
   await expect(reason).toBeVisible();
   const terminal = page.getByRole('button', { name: 'Open terminal', exact: true });
   await expect(terminal).toBeDisabled();
-  await page.getByRole('navigation', { name: 'Device sections' }).getByRole('link', { name: 'Browser' }).click();
-  await expect(page.getByText(/Enable browser sharing on that device/)).toBeVisible();
+  await page.getByRole('navigation', { name: 'Device sections' }).getByRole('link', { name: 'Activity' }).click();
+  await expect(page.getByText('Browser sessions')).toHaveCount(0);
   terminals = true;
   await page.reload();
   await page.getByRole('navigation', { name: 'Device sections' }).getByRole('link', { name: 'Overview' }).click();
   await expect(terminal).toBeEnabled();
   await expect(reason).toHaveCount(0);
+});
+
+test('device activity groups outcomes and filters by device and capability', async ({ page }) => {
+  const entries = ['browser','computer','exec'].map((capability,i) => ({ index: i+1, at: 1700000000-i,
+    from: server, name: 'Home server', capability, event: 'operation', result: ['ok','refused','failed'][i],
+    operation: { kind: capability + '.control', summary: 'test ' + capability, risk: 'danger' } }));
+  await page.route('**/api/v1/app/access/audit**', route => {
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get('node')).toBe(server);
+    expect(params.get('event')).toBe('operations');
+    const cap = params.get('capability');
+    return route.fulfill({ json: { entries: entries.filter(e => !cap || cap === e.capability), verified: true } });
+  });
+  await page.setViewportSize({ width: 375, height: 850 });
+  await visit(page, 'device/' + server + '/activity');
+  const summary = page.getByRole('region', { name: 'Operation outcomes' });
+  await expect(summary).toContainText('3 records shown');
+  await expect(summary).toContainText('Blocked 1');
+  await page.locator('.cb-filters button').filter({ hasText: /Browser/ }).click();
+  await expect(page.locator('.cx-access-log li')).toHaveCount(1);
+  await expect(page.locator('.cx-access-log')).toContainText('test browser');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('remote inventory filters launchers and ignores unknown executable names', async ({ page }) => {
+  await page.route('**/api/v1/app/agents/installed?node=' + server, route => route.fulfill({
+    json: { node: server, commands: ['dsh', 'gemini', 'unknown-command'] },
+  }));
+  await visit(page, 'agents');
+  await page.getByRole('button', { name: 'Home server' }).click();
+  await expect(page.locator('.cb-line')).toHaveCount(2);
+  await expect(page.locator('.cb-line code')).toHaveText(['dsh', 'gemini']);
+  await page.locator('.cb-line').first().getByRole('link').click();
+  await expect(page.getByRole('dialog').locator('code')).toHaveText('$ dsh');
 });
 
 test('remote agent launch explicitly targets a fresh session with a draft command', async ({ page }) => {
@@ -82,7 +116,11 @@ test('remote agent launch explicitly targets a fresh session with a draft comman
 
 test('local agent changes require confirmation and switching targets clears the directory', async ({ page }) => {
   let writes = 0;
-  await page.route('**/api/v1/app/agents/*', route => { writes++; return route.fulfill({ json: {} }); });
+  await page.route('**/api/v1/app/agents/*', route => {
+    if (route.request().method() === 'GET') return route.fallback();
+    writes++;
+    return route.fulfill({ json: {} });
+  });
   await visit(page, 'agents');
   const claude = page.locator('.cb-line').filter({ hasText: 'Claude Code' });
   await claude.getByRole('button', { name: 'Connect MCP' }).click();
@@ -214,8 +252,9 @@ test('file sharing, resumed blocks and downloads are independent of desktop and 
    }
    return reply({});
  });
- await visit(page,'device/'+server+'/files');
+ await visit(page,'device/'+server+'/access');
  await page.getByRole('checkbox',{name:/Read/}).check();await page.getByText('Save sharing').click();await expect.poll(()=>saved).toBe(true);
+ await page.getByRole('navigation',{name:'Device sections'}).getByRole('link',{name:'Files'}).click();
  await page.getByLabel('Choose files').setInputFiles({name:'local.bin',buffer:data,mimeType:'application/octet-stream'});
  await page.getByRole('button',{name:'Resume'}).click();
  await expect(page.getByText(/Completed/)).toBeVisible();expect(blocks).toEqual([0,524288,524288]);

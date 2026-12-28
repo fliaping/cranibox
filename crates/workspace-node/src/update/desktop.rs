@@ -195,7 +195,8 @@ pub async fn stage(
 pub enum Relaunch {
     /// Start the replaced program the usual way.
     Restart,
-    /// Exit, then let this detached command install and start the new version.
+    /// The installer replaces the app after shutdown. In service mode the installer
+    /// itself requests shutdown through the Windows Service Control Manager.
     /// Boxed: a Windows `Command` is far larger than the other variant.
     AfterExit(Box<Command>),
 }
@@ -283,16 +284,13 @@ fn designated(output: &str) -> Option<&str> {
 
 #[cfg(windows)]
 fn install_staged(staged: &Path) -> Result<Relaunch> {
+    if cranibox_desktop::windows_service_mode() {
+        return Ok(Relaunch::AfterExit(Box::new(service_setup_command(staged))));
+    }
     let mut command = Command::new("powershell.exe");
-    let script = if std::env::var_os(cranibox_desktop::WINDOWS_SERVICE_ENV).is_some() {
-        // Under the Windows Service, NSIS stops and restarts the CraniBox service cleanly.
-        "Start-Sleep -Milliseconds 500; \
-         Start-Process -Wait -FilePath $env:CRANIBOX_UPDATE_SETUP -ArgumentList '/S','/UPDATE'"
-    } else {
-        "Wait-Process -Id $env:CRANIBOX_UPDATE_PID -ErrorAction SilentlyContinue; \
+    let script = "Wait-Process -Id $env:CRANIBOX_UPDATE_PID -ErrorAction SilentlyContinue; \
          Start-Process -Wait -FilePath $env:CRANIBOX_UPDATE_SETUP -ArgumentList '/S','/UPDATE'; \
-         Start-Process -FilePath $env:CRANIBOX_UPDATE_APP"
-    };
+         Start-Process -FilePath $env:CRANIBOX_UPDATE_APP";
     command
         .args([
             "-NoProfile",
@@ -306,6 +304,38 @@ fn install_staged(staged: &Path) -> Result<Relaunch> {
         .env("CRANIBOX_UPDATE_SETUP", staged)
         .env("CRANIBOX_UPDATE_APP", std::env::current_exe()?);
     Ok(Relaunch::AfterExit(Box::new(command)))
+}
+
+/// NSIS runs directly under the service, outside the managed runtime's job.
+/// Its preinstall hook stops the service and its postinstall hook starts it again.
+#[cfg(any(windows, test))]
+fn service_setup_command(staged: &Path) -> Command {
+    let mut command = Command::new(staged);
+    command
+        .args(["/S", "/UPDATE"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    command
+}
+
+/// The current service must release its executable before setup can finish. An
+/// early exit (even code zero) is a failed handoff, so the runtime must restart
+/// itself. Dropping the child on SCM stop leaves the installer running.
+#[cfg(any(windows, test))]
+pub async fn wait_for_service_stop(
+    child: &mut tokio::process::Child,
+    stop: &tokio_util::sync::CancellationToken,
+) -> Result<()> {
+    tokio::select! {
+        biased;
+        _ = stop.cancelled() => Ok(()),
+        result = child.wait() => anyhow::bail!("installer exited before service shutdown: {}", result?),
+        // Leave time for the error to reach the runtime over the 120s shell RPC.
+        _ = tokio::time::sleep(std::time::Duration::from_secs(90)) => {
+            anyhow::bail!("installer did not request service shutdown within 90 seconds")
+        }
+    }
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
@@ -387,6 +417,35 @@ fn run(command: &mut Command) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn service_launches_the_staged_installer_directly() {
+        let path = Path::new(
+            r"C:\Program Data\CraniBox\runtime\app-staging\1.2.2-dev.399\app\cranibox-setup.exe",
+        );
+        let command = service_setup_command(path);
+        assert_eq!(command.get_program(), path.as_os_str());
+        assert_eq!(command.get_args().collect::<Vec<_>>(), ["/S", "/UPDATE"]);
+    }
+
+    #[tokio::test]
+    async fn service_handoff_requires_shutdown_even_if_setup_returns_success() {
+        let stop = tokio_util::sync::CancellationToken::new();
+        let spawn = || {
+            tokio::process::Command::new(std::env::current_exe().unwrap())
+                .arg("--list")
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap()
+        };
+        let mut child = spawn();
+        let error = wait_for_service_stop(&mut child, &stop).await.unwrap_err();
+        assert!(error.to_string().contains("exited before service shutdown"));
+        let mut child = spawn();
+        stop.cancel();
+        wait_for_service_stop(&mut child, &stop).await.unwrap();
+        assert!(child.wait().await.unwrap().success());
+    }
 
     #[test]
     fn shell_level_and_version_decide_outdated_and_installability() {

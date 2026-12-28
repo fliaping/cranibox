@@ -528,7 +528,11 @@ impl AppApi for Service {
         let config = Config::read(local.config_path()).map_err(unavailable)?;
         let known = known::load(local.config_path());
         let iroh = local.iroh().await;
-        let observed_paths = paths::load(local.config_path());
+        let mut observed_paths = paths::load(local.config_path());
+        let measured_at = paths::now();
+        if let Some(row) = observed_paths.get_mut(&local.id) {
+            row.retain(|_, m| measured_at.saturating_sub(m.at) < crate::peer::routing::FRESH_MS);
+        }
         let now = crate::models::now();
         let this = crate::device_info::local();
         let mut devices = Vec::new();
@@ -1124,6 +1128,28 @@ async fn route(
                 .await;
         }
         return cranibox_contracts::mock::access_route(method, path, body);
+    }
+    if path == "/agents/installed" && method == "GET" {
+        let service = service
+            .as_ref()
+            .ok_or_else(|| unavailable("Local device required"))?;
+        let local = service.local()?;
+        let node = url::form_urlencoded::parse(query.as_bytes())
+            .find(|(k, _)| k == "node")
+            .map(|(_, v)| v.into_owned())
+            .unwrap_or_default();
+        if node == "self" || node == local.id {
+            return Ok(
+                serde_json::json!({"node": node, "commands": cranibox_agents::installed_commands(&service.env()?)}),
+            );
+        }
+        if !agent_workspace_runtime::protocol::valid_node_id(&node) {
+            return Err(error(400, "invalid", "invalid node ID"));
+        }
+        return agent_workspace_runtime::client::Fleet::new(local.config_path().to_owned())
+            .get(&node, &format!("/api/v1/nodes/{node}/terminal/agents"))
+            .await
+            .map_err(remote_error);
     }
     if path == "/exchange" && method == "POST" {
         let local = service

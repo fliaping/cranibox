@@ -1,5 +1,4 @@
-//! Owner notification for the tray: messages waiting in the inbound approval queue.
-//! Reads the existing mailbox count; approving still happens in the Web UI or CLI.
+//! Tray labels for requests waiting here or on another owner device.
 use crate::i18n::Locale;
 use std::path::PathBuf;
 
@@ -15,7 +14,7 @@ pub async fn held(path: PathBuf) -> u64 {
 pub fn tooltip(locale: Locale, status: &str, held: u64) -> String {
     match (locale, held) {
         (_, 0) => format!("Cranibox — {status}"),
-        (Locale::Zh, n) => format!("Cranibox — {status} · {n} 条消息待批准"),
+        (Locale::Zh, n) => format!("Cranibox — {status} · {n} 项待办"),
         (Locale::En, n) => format!("Cranibox — {status} · {n} awaiting approval"),
     }
 }
@@ -24,9 +23,9 @@ pub fn tooltip(locale: Locale, status: &str, held: u64) -> String {
 /// (appindicator), so the count must also appear in the menu and the icon title.
 pub fn menu_label(locale: Locale, held: u64) -> String {
     match (locale, held) {
-        (Locale::Zh, 0) => "设备消息：没有待批准".to_owned(),
-        (Locale::En, 0) => "Device messages: none awaiting approval".to_owned(),
-        (Locale::Zh, n) => format!("{n} 条消息待批准，打开审批"),
+        (Locale::Zh, 0) => "暂无待办".to_owned(),
+        (Locale::En, 0) => "No pending requests".to_owned(),
+        (Locale::Zh, n) => format!("{n} 项待办，打开审批"),
         (Locale::En, n) => format!("{n} awaiting approval — review"),
     }
 }
@@ -34,7 +33,7 @@ pub fn menu_label(locale: Locale, held: u64) -> String {
 /// Text next to the tray icon where the host supports it (Linux appindicator).
 pub fn title(locale: Locale, held: u64) -> Option<String> {
     (held > 0).then(|| match locale {
-        Locale::Zh => format!("{held} 待批准"),
+        Locale::Zh => format!("{held} 待办"),
         Locale::En => format!("{held} pending"),
     })
 }
@@ -45,10 +44,13 @@ mod tests {
 
     #[test]
     fn tray_strings_match_single_locale_without_bilingual_slashes() {
-        assert_eq!(tooltip(Locale::Zh, "本机服务运行中", 0), "Cranibox — 本机服务运行中");
+        assert_eq!(
+            tooltip(Locale::Zh, "本机服务运行中", 0),
+            "Cranibox — 本机服务运行中"
+        );
         assert_eq!(
             tooltip(Locale::Zh, "本机服务运行中", 2),
-            "Cranibox — 本机服务运行中 · 2 条消息待批准"
+            "Cranibox — 本机服务运行中 · 2 项待办"
         );
         assert_eq!(
             tooltip(Locale::En, "Running", 2),
@@ -56,10 +58,10 @@ mod tests {
         );
         assert!(!menu_label(Locale::Zh, 0).contains('/'));
         assert!(!menu_label(Locale::En, 0).contains('/'));
-        assert_eq!(menu_label(Locale::Zh, 3), "3 条消息待批准，打开审批");
+        assert_eq!(menu_label(Locale::Zh, 3), "3 项待办，打开审批");
         assert_eq!(menu_label(Locale::En, 3), "3 awaiting approval — review");
         assert_eq!(title(Locale::Zh, 0), None);
-        assert_eq!(title(Locale::Zh, 2).as_deref(), Some("2 待批准"));
+        assert_eq!(title(Locale::Zh, 2).as_deref(), Some("2 待办"));
         assert_eq!(title(Locale::En, 2).as_deref(), Some("2 pending"));
     }
 }

@@ -375,15 +375,13 @@ impl Drop for Attachment {
     }
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 pub(crate) fn is_windows_session_zero() -> bool {
     use windows_sys::Win32::System::{
         RemoteDesktop::ProcessIdToSessionId, Threading::GetCurrentProcessId,
     };
     let mut session_id = u32::MAX;
-    unsafe {
-        ProcessIdToSessionId(GetCurrentProcessId(), &mut session_id) != 0 && session_id == 0
-    }
+    unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session_id) != 0 && session_id == 0 }
 }
 
 fn spawn(state: &Path, home: &Path) -> Result<()> {

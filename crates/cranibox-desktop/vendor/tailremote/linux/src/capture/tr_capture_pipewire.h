@@ -134,6 +134,7 @@ tr_capture_pw_t *tr_capture_pw_create_ex(tr_portal_session_t *portal, uint32_t n
                                          void *userdata);
 
 tr_capture_pw_t *tr_capture_pw_ref(tr_capture_pw_t *pw);
+tr_capture_pw_t *tr_capture_kwin_stream_ref(tr_capture_t *cap);
 void tr_capture_pw_unref(tr_capture_pw_t *pw);
 bool tr_capture_pw_set_size(tr_capture_pw_t *pw,
                             uint32_t width,

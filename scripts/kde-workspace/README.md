@@ -50,7 +50,7 @@ touch use-virtual-kde
 systemctl --user restart cranibox-tailremote.service
 ~~~
 
-After startup, run ./virtual-kde xrandr --listmonitors and python3 check.py. The primary output Virtual-0 is persistent for the lifetime of this Plasma session. The viewer requests its size in even CSS pixels when a single client connects. Resizing triggers WebRTC renegotiation after 650 ms of inactivity. An additional VIRTUAL-1 is managed by the Portal and can be removed in the display menu. Automatic codec selection prefers H.264 to avoid AMD HEVC padding. Verify the decoded video dimensions and pointer coordinates near each corner and the center, including after returning from VIRTUAL-1. The log is ~/.local/state/cranibox-virtual/session.log.
+After startup, run ./virtual-kde xrandr --listmonitors and python3 check.py. The primary output Virtual-0 is persistent for the lifetime of this Plasma session. The viewer requests its size in even CSS pixels when a single client connects. After the window size settles for 650 ms, the sole viewer resizes the active PipeWire stream on the existing WebRTC connection. The KWin backend repeats the last frame at low frequency on an idle desktop so the viewer can detect an interrupted stream. An additional VIRTUAL-1 is managed by the Portal and can be removed in the display menu. Automatic codec selection prefers H.264 to avoid AMD HEVC padding. Verify the decoded video dimensions and pointer coordinates near each corner and the center, including after returning from VIRTUAL-1. The log is ~/.local/state/cranibox-virtual/session.log.
 
 To switch back to Selkies, save work in the virtual desktop before stopping its service. The node configuration and pairing remain in place.
 

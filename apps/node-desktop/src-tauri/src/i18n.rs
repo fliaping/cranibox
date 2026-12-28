@@ -48,7 +48,7 @@ pub fn detect_system_locale() -> Locale {
         if (lang_id & 0x03ff) == 0x04 {
             return Locale::Zh;
         }
-        return Locale::En;
+        Locale::En
     }
 
     #[cfg(not(target_os = "windows"))]

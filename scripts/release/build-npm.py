@@ -7,7 +7,7 @@ import re
 import shutil
 import tarfile
 
-from release_common import ROOT, PLATFORMS, DESKTOP_PLATFORMS, check_binary, check_versions, validate_version, verified_assets
+from release_common import ROOT, PLATFORMS, DESKTOP_PLATFORMS, check_binary, check_versions, desktop_notices, validate_version, verified_assets
 
 
 # The desktop app for each target: the installer file it ships as (in the desktop CI
@@ -78,6 +78,8 @@ def build(assets, output, tag=None, package_name="@fliaping/cranibox", root=ROOT
         (directory / "package.json").write_text(json.dumps(manifest, indent=2) + "\n")
         shutil.copyfile(root / "LICENSE", directory / "LICENSE")
         shutil.copytree(root / "docs/licenses", directory / "licenses")
+        for name, source in desktop_notices(root).items():
+            shutil.copyfile(source, directory / "licenses" / name)
         readme = (root / "npm/cli/README.md").read_text().replace("@fliaping/cranibox", package_name)
         (directory / "README.md").write_text(readme)
 

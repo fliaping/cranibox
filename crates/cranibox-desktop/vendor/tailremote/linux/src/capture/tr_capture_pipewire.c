@@ -262,6 +262,7 @@ static void on_portal_session_closed_cb(void *userdata) {
 }
 
 static void emit_buffer(tr_capture_pw_t *pw, struct pw_buffer *b, bool captured) {
+    pw->last_emit_us = mono_us();
     struct spa_data *d = &b->buffer->datas[0];
     tr_frame_t frame;
     memset(&frame, 0, sizeof(frame));
@@ -272,7 +273,7 @@ static void emit_buffer(tr_capture_pw_t *pw, struct pw_buffer *b, bool captured)
     frame.dmabuf_fd  = -1;
     const struct spa_meta_header *header = spa_buffer_find_meta_data(
         b->buffer, SPA_META_Header, sizeof(struct spa_meta_header));
-    frame.pts_us = captured && header && header->pts >= 0 ? header->pts / 1000LL : mono_us();
+    frame.pts_us = captured && header && header->pts >= 0 ? header->pts / 1000LL : pw->last_emit_us;
     frame.pts_us = (int64_t)tr_media_video_pts_us(&pw->last_video_pts_us, (uint64_t)frame.pts_us);
     frame.has_cursor_shape = pw->cursor.shape_known;
     frame.cursor_shape = pw->cursor.shape;
@@ -319,8 +320,19 @@ static void emit_buffer(tr_capture_pw_t *pw, struct pw_buffer *b, bool captured)
 static void on_pw_settle_event(void *userdata, uint64_t count) {
     (void)count;
     tr_capture_pw_t *pw = userdata;
-    if (!atomic_load(&pw->stopping) && pw->last_buffer) {
+    if (!atomic_load(&pw->stopping) && pw->last_buffer && tr_portal_session_is_open(pw->portal)) {
         emit_buffer(pw, pw->last_buffer, false);
+    }
+}
+
+// KWin only sends damage on a stationary desktop. Keep RTP moving with a small
+// delta frame instead of waiting for the browser to repeatedly request an IDR.
+// The timer runs on the same PipeWire loop that owns and retires last_buffer.
+static void on_idle_video(void *userdata, uint64_t count) {
+    tr_capture_pw_t *pw = userdata;
+    if (pw->stream && pw_stream_get_state(pw->stream, NULL) == PW_STREAM_STATE_STREAMING &&
+        mono_us() - pw->last_emit_us >= 100000) {
+        on_pw_settle_event(pw, count);
     }
 }
 
@@ -472,6 +484,14 @@ tr_capture_pw_t *tr_capture_pw_create_ex(tr_portal_session_t *portal, uint32_t n
     pw->settle_event = pw_loop_add_event(pw_thread_loop_get_loop(pw->loop),
                                           on_pw_settle_event, pw);
     if (!pw->settle_event) goto fail_locked;
+    if (tr_capture_kwin_virtual()) {
+        struct pw_loop *loop = pw_thread_loop_get_loop(pw->loop);
+        // Eight frames/s while idle keeps the active-to-idle gap short enough
+        // for the browser's presentation clock, without forcing full-rate capture.
+        struct timespec period = { .tv_nsec = 125000000 };
+        pw->idle_timer = pw_loop_add_timer(loop, on_idle_video, pw);
+        if (pw->idle_timer) pw_loop_update_timer(loop, pw->idle_timer, &period, &period, false);
+    }
     if (pw_thread_loop_start(pw->loop) < 0) {
         pw_stream_disconnect(pw->stream);
         goto fail_locked;
@@ -486,6 +506,7 @@ tr_capture_pw_t *tr_capture_pw_create_ex(tr_portal_session_t *portal, uint32_t n
     return pw;
 
 fail_locked:
+    if (pw->idle_timer) pw_loop_destroy_source(pw_thread_loop_get_loop(pw->loop), pw->idle_timer);
     if (pw->settle_event) {
         pw_loop_destroy_source(pw_thread_loop_get_loop(pw->loop), pw->settle_event);
         pw->settle_event = NULL;
@@ -702,6 +723,10 @@ void tr_capture_pw_destroy(tr_capture_pw_t *pw) {
     pw->loop = NULL;
     if (loop) {
         pw_thread_loop_lock(loop);
+        if (pw->idle_timer) {
+            pw_loop_destroy_source(pw_thread_loop_get_loop(loop), pw->idle_timer);
+            pw->idle_timer = NULL;
+        }
         if (pw->settle_event) {
             pw_loop_destroy_source(pw_thread_loop_get_loop(loop), pw->settle_event);
             pw->settle_event = NULL;

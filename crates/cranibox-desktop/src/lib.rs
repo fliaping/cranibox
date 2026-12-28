@@ -5,6 +5,15 @@ pub mod sdp_bridge;
 pub mod tailremote;
 pub mod web_assets;
 
+#[cfg(all(require_native_desktop, not(has_tailremote_native)))]
+compile_error!("The release requires the native TailRemote host");
+#[cfg(all(
+    require_native_desktop,
+    target_os = "linux",
+    not(has_tailremote_portal)
+))]
+compile_error!("Linux releases require PipeWire and systemd portal support");
+
 use agent_workspace_runtime::peers::config::{Config, Desktop, DesktopProtocol};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -38,7 +47,9 @@ pub fn windows_service_mode() -> bool {
 }
 
 pub fn console_host_record_path(state_dir: &Path) -> PathBuf {
-    state_dir.join(SERVICE_PRIVATE_DIR).join(DESKTOP_HOST_RECORD)
+    state_dir
+        .join(SERVICE_PRIVATE_DIR)
+        .join(DESKTOP_HOST_RECORD)
 }
 
 pub fn console_host_key_path(state_dir: &Path) -> PathBuf {
@@ -55,8 +66,7 @@ pub fn read_console_host(state_dir: &Path) -> Option<ConsoleHostRecord> {
 
 /// A session switch can replace the console host without restarting the node.
 pub fn console_host_addr(state_dir: &Path) -> Option<SocketAddr> {
-    read_console_host(state_dir)
-        .map(|record| SocketAddr::from((Ipv4Addr::LOCALHOST, record.port)))
+    read_console_host(state_dir).map(|record| SocketAddr::from((Ipv4Addr::LOCALHOST, record.port)))
 }
 
 /// Resolve the live loopback HTTP address of the Windows console desktop host child,
@@ -86,11 +96,8 @@ pub async fn verify_service_udp_port(state_dir: &Path, udp_port: u16) -> bool {
         return false;
     };
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, record.port));
-    let Ok(Ok(mut tcp)) = tokio::time::timeout(
-        Duration::from_secs(2),
-        tokio::net::TcpStream::connect(addr),
-    )
-    .await
+    let Ok(Ok(mut tcp)) =
+        tokio::time::timeout(Duration::from_secs(2), tokio::net::TcpStream::connect(addr)).await
     else {
         return false;
     };
@@ -146,11 +153,14 @@ impl Provider {
             // A portal session needs the compositor and its user bus. A background
             // service outside that session can still forward the Selkies desktop.
             return cfg!(has_tailremote_portal)
-                && desktop.split(':').any(|name| matches!(name, "kde" | "plasma" | "gnome"))
+                && desktop
+                    .split(':')
+                    .any(|name| matches!(name, "kde" | "plasma" | "gnome"))
                 && std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v == "wayland")
                 && std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some_and(|v| !v.is_empty())
                 && std::env::var_os("XDG_RUNTIME_DIR").is_some_and(|runtime| {
-                    let display = std::env::var_os("WAYLAND_DISPLAY").unwrap_or_else(|| "wayland-0".into());
+                    let display =
+                        std::env::var_os("WAYLAND_DISPLAY").unwrap_or_else(|| "wayland-0".into());
                     !display.is_empty() && Path::new(&runtime).join(display).exists()
                 });
         }
@@ -209,7 +219,10 @@ impl ActiveTailremote {
         self.0.lock().unwrap().as_ref().map(|host| host.addr())
     }
 
-    fn set(&self, host: Option<Arc<tailremote::EmbeddedHost>>) -> Option<Arc<tailremote::EmbeddedHost>> {
+    fn set(
+        &self,
+        host: Option<Arc<tailremote::EmbeddedHost>>,
+    ) -> Option<Arc<tailremote::EmbeddedHost>> {
         std::mem::replace(&mut *self.0.lock().unwrap(), host)
     }
 }
@@ -352,9 +365,10 @@ impl Manager {
             return Ok(addr);
         }
         let state_dir = self.state_dir();
-        let host = tokio::task::spawn_blocking(move || tailremote::EmbeddedHost::start(port, &state_dir))
-            .await
-            .context("TailRemote startup worker panicked")??;
+        let host =
+            tokio::task::spawn_blocking(move || tailremote::EmbeddedHost::start(port, &state_dir))
+                .await
+                .context("TailRemote startup worker panicked")??;
         let addr = host.addr();
         self.active.set(Some(Arc::new(host)));
         self.error = None;
@@ -493,12 +507,11 @@ async fn discover(current: Option<Desktop>) -> Value {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, has_tailremote_native))]
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    #[cfg(has_tailremote_native)]
     #[tokio::test]
     async fn embedded_tailremote_starts_serves_status_and_stops() {
         if !Provider::tailremote_supported() {
@@ -519,9 +532,7 @@ mod tests {
 
         // Verify the in-process TailRemote HTTP server answers GET /api/status on loopback.
         let mut tcp = tokio::net::TcpStream::connect(addr).await.unwrap();
-        let req = format!(
-            "GET /api/status HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
-        );
+        let req = "GET /api/status HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
         tcp.write_all(req.as_bytes()).await.unwrap();
         let mut resp = String::new();
         tcp.read_to_string(&mut resp).await.unwrap();

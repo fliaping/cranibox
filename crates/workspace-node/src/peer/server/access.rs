@@ -123,6 +123,7 @@ fn capabilities(path: &str) -> Option<Vec<Capability>> {
             }
         }
         "desktop" => vec![Desktop],
+        "forward" => vec![PortForward],
         "computer" => vec![Computer],
         "browser" => vec![Browser],
         "update" => vec![Update],
@@ -349,7 +350,13 @@ async fn guarded(
     if caps.is_empty() {
         return next.run(request).await;
     }
-    let route_name = route_name.unwrap_or_else(|| path.clone());
+    // For forwarding the port and action are both path parameters. The operation
+    // descriptor retains only the numeric port, never the listener nonce.
+    let route_name = if caps[0] == Capability::PortForward {
+        path.clone()
+    } else {
+        route_name.unwrap_or_else(|| path.clone())
+    };
     let method = request.method().as_str().to_owned();
     recorder.capability = Some(caps[0]);
     // Until the body is read, describe the call from its route alone.
@@ -468,7 +475,13 @@ async fn guarded(
     } else {
         None
     };
-    let key = if caps[0] == Capability::Terminals && path.ends_with("/ws") {
+    // The control connection and all data connections belong to one approved
+    // listener, bound to the same authenticated peer, target port and nonce.
+    let key = if caps[0] == Capability::PortForward {
+        path.rsplit_once('/')
+            .map_or(&path[..], |(prefix, _)| prefix)
+            .to_owned()
+    } else if caps[0] == Capability::Terminals && path.ends_with("/ws") {
         query.get("session").cloned().unwrap_or_default()
     } else if let Some(key) = lease_key.clone() {
         key
@@ -541,7 +554,8 @@ async fn guarded(
         .extensions_mut()
         .insert(AccessKey(key.clone(), once));
     // Streaming handlers transfer the guard to their actual transport/job/lease.
-    let held = path.ends_with("/ws")
+    let held = caps[0] == Capability::PortForward
+        || path.ends_with("/ws")
         || path.ends_with("/desktop/page")
         || path.ends_with("/desktop/udp")
         || path.ends_with("/llm/stream")

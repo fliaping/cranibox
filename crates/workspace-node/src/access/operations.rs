@@ -48,6 +48,7 @@ pub fn describe(
         }
         // Names and sizes only; each file it leads to is read (and checked) on its own.
         ["nodes", _, "files", "list"] => ("files.list".to_owned(), Read, text("path")),
+        ["nodes", _, "terminal", "agents"] => ("terminal.agents".to_owned(), Read, String::new()),
         ["nodes", _, "terminal", "sessions"] => match operation {
             "list" | "" => ("terminal.list".to_owned(), Read, String::new()),
             "create" => (
@@ -62,6 +63,16 @@ pub fn describe(
             "terminal.attach".to_owned(),
             Danger,
             query.get("session").map(|s| redact(s)).unwrap_or_default(),
+        ),
+        ["nodes", _, "forward", port, _, action] => (
+            if *action == "hold" {
+                "forward.open"
+            } else {
+                "forward.connect"
+            }
+            .to_owned(),
+            Danger,
+            format!("TCP 127.0.0.1:{}", port.parse::<u16>().unwrap_or(0)),
         ),
         ["nodes", _, "desktop", ..] => ("desktop.view".to_owned(), Danger, String::new()),
         ["nodes", _, "computer", ..] => (

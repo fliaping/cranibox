@@ -266,7 +266,9 @@ impl EmbeddedHost {
         #[cfg(not(has_tailremote_native))]
         {
             let _ = (port, state_dir, internal_key);
-            bail!("This Cranibox build does not include the native TailRemote static engine for windows")
+            bail!(
+                "This Cranibox build does not include the native TailRemote static engine for windows"
+            )
         }
     }
 

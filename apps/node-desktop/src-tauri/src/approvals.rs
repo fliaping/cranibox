@@ -2,28 +2,26 @@
 use crate::{AppState, show_at};
 use cranibox_node_desktop::i18n::Locale;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use tauri::{
     Manager,
     menu::{MenuItem, Submenu},
 };
+#[cfg(not(target_os = "macos"))]
 use tauri_plugin_notification::{Action, ActionType, NotificationExt};
 
-pub fn inbox(app: &tauri::AppHandle) {
-    // A new window opens on the page itself; an existing one moves there.
-    if show_at(app, Some("/app/inbox"))
-        && let Some(window) = app.get_webview_window("main")
-    {
-        let _ = window.eval("location.assign('/app/inbox')");
-    }
-}
+#[cfg(target_os = "macos")]
+#[path = "mac_notifications.rs"]
+mod native;
+#[cfg(target_os = "macos")]
+pub use native::badge;
 
-fn access_window(app: &tauri::AppHandle) {
-    if show_at(app, Some("/#/app/access-log"))
+pub fn inbox(app: &tauri::AppHandle) {
+    if show_at(app, Some("/#/app/inbox"))
         && let Some(window) = app.get_webview_window("main")
     {
-        let _ = window.eval("location.hash = '/app/access-log'");
+        let _ = window.eval("location.hash = '/app/inbox'");
     }
 }
 
@@ -35,75 +33,197 @@ fn remote_window(app: &tauri::AppHandle) {
     }
 }
 
-/// Requests waiting on the owner's other devices. The notification only says that
-/// something waits; deciding needs the recovery passphrase in the approvals page.
-pub fn remote_refresh(
-    app: &tauri::AppHandle,
-    locale: Locale,
-    view: &Value,
-    seen: &mut BTreeSet<String>,
-) {
-    let waiting: BTreeSet<String> = view["devices"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .flat_map(|device| device["requests"].as_array().into_iter().flatten())
-        .filter_map(|item| item["request"]["id"].as_str().map(str::to_owned))
-        .collect();
-    let new = waiting.iter().filter(|id| !seen.contains(*id)).count();
-    *seen = waiting;
-    if new == 0 {
-        return;
-    }
-    let _ = app
-        .notification()
-        .builder()
-        .title(locale.text(
-            "Cranibox · 其他设备待批准",
-            "Cranibox · Approval on another device",
-        ))
-        .body(locale.text(
-            "另一台设备上有请求等你批准",
-            "A request on another device needs your approval",
-        ))
-        .extra("remote_request", new)
-        .show();
+#[cfg(target_os = "linux")]
+fn notification_id(kind: &str, id: &str) -> i32 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    (kind, id).hash(&mut hash);
+    hash.finish() as i32
 }
 
-/// Access requests use the existing notification plugin; decisions stay in the local dialog.
+fn send(
+    app: &tauri::AppHandle,
+    kind: &'static str,
+    id: &str,
+    title: &str,
+    body: &str,
+    actionable: bool,
+) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app;
+        native::send(kind, id, title, body, actionable);
+        true
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let mut notification = app
+            .notification()
+            .builder()
+            .title(title)
+            .body(body)
+            .extra(kind, id);
+        #[cfg(target_os = "linux")]
+        {
+            notification = notification.id(notification_id(kind, id));
+        }
+        if actionable {
+            notification = notification.action_type_id("approval");
+        }
+        if let Err(error) = notification.show() {
+            eprintln!("Post approval notification: {error}");
+            return false;
+        }
+        true
+    }
+}
+
+fn remove(_app: &tauri::AppHandle, _kind: &str, _id: &str) {
+    #[cfg(target_os = "macos")]
+    native::remove(_kind, _id);
+    #[cfg(target_os = "linux")]
+    let _ = _app
+        .notification()
+        .remove_active(vec![notification_id(_kind, _id)]);
+}
+
+fn retire(
+    app: &tauri::AppHandle,
+    seen: &mut BTreeSet<String>,
+    active: &BTreeSet<String>,
+    kind: &str,
+) {
+    for key in seen.difference(active) {
+        remove(app, kind, key);
+    }
+    seen.retain(|key| active.contains(key));
+}
+
+fn capability(locale: Locale, request: &Value) -> &'static str {
+    match request["capability"].as_str().unwrap_or("") {
+        "messages" => locale.text("消息与任务", "Messages & tasks"),
+        "terminals" => locale.text("终端", "Terminal"),
+        "exec" => locale.text("执行命令", "Run commands"),
+        "projects" => locale.text("项目", "Projects"),
+        "desktop" => locale.text("远程桌面", "Remote desktop"),
+        "computer" => "Computer Use",
+        "browser" => locale.text("浏览器", "Browser"),
+        "update" => locale.text("远程更新", "Remote update"),
+        "port_forward" => locale.text("端口转发", "Port forwarding"),
+        "spaces" => locale.text("虚拟空间", "Virtual spaces"),
+        "activity" => locale.text("活动与同步", "Activity & sync"),
+        "llm" => locale.text("模型调用", "Model access"),
+        "vault" => locale.text("凭据同步", "Credential sync"),
+        _ => locale.text("设备功能", "Device access"),
+    }
+}
+
+/// A failed poll is not an empty inbox. Keep known requests on unreachable devices
+/// until their expiry, then drop the badge even if the device is still offline.
+#[derive(Default)]
+pub struct RemoteQueue {
+    pending: BTreeMap<(String, String), u64>,
+}
+
+impl RemoteQueue {
+    fn reconcile(
+        &mut self,
+        view: &Value,
+        now: u64,
+        mut post: impl FnMut(&str, &str, &Value),
+    ) -> Vec<String> {
+        let mut retired = Vec::new();
+        let mut next = BTreeMap::new();
+        let mut unavailable = BTreeSet::new();
+        for device in view["devices"].as_array().into_iter().flatten() {
+            let Some(node) = device["node"].as_str() else {
+                continue;
+            };
+            if device["online"] == false || !device["error"].is_null() {
+                unavailable.insert(node);
+                continue;
+            }
+            for entry in device["requests"].as_array().into_iter().flatten() {
+                let request = &entry["request"];
+                let Some(id) = request["id"].as_str() else {
+                    continue;
+                };
+                let expires = request["expires_at"].as_u64().unwrap_or(now + 120);
+                if expires <= now {
+                    continue;
+                }
+                let key = (node.to_owned(), id.to_owned());
+                if !self.pending.contains_key(&key) && !next.contains_key(&key) {
+                    post(
+                        &format!("{node}:{id}"),
+                        device["name"].as_str().unwrap_or(node),
+                        request,
+                    );
+                }
+                next.insert(key, expires);
+            }
+        }
+        for (key, expires) in &self.pending {
+            if *expires > now && (view.is_null() || unavailable.contains(key.0.as_str())) {
+                next.insert(key.clone(), *expires);
+            }
+            if !next.contains_key(key) {
+                retired.push(format!("{}:{}", key.0, key.1));
+            }
+        }
+        self.pending = next;
+        retired
+    }
+
+    pub fn refresh(&mut self, app: &tauri::AppHandle, locale: Locale, view: &Value) -> u64 {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let retired = self.reconcile(view, now, |id, device, request| {
+            let name = capability(locale, request);
+            let body = match locale {
+                Locale::Zh => format!("{device} · {name}，点击查看并决定"),
+                Locale::En => format!("{device} · {name}. Click to review."),
+            };
+            send(
+                app,
+                "remote_request",
+                id,
+                locale.text(
+                    "CraniBox · 其他设备待审批",
+                    "CraniBox · Review another device",
+                ),
+                &body,
+                false,
+            );
+        });
+        for id in retired {
+            remove(app, "remote_request", &id);
+        }
+        self.pending.len() as u64
+    }
+}
+
 pub fn access_refresh(
     app: &tauri::AppHandle,
     locale: Locale,
     pending: &[Value],
     seen: &mut BTreeSet<String>,
 ) {
-    let active: BTreeSet<_> = pending
+    let active = pending
         .iter()
         .filter_map(|r| r["id"].as_str().map(str::to_owned))
         .collect();
-    seen.retain(|id| active.contains(id));
+    retire(app, seen, &active, "access_request");
     for request in pending {
         let Some(id) = request["id"].as_str() else {
             continue;
         };
-        if !seen.insert(id.to_owned()) {
+        if seen.contains(id) {
             continue;
         }
-        let capability = match request["capability"].as_str().unwrap_or("") {
-            "messages" => locale.text("消息与任务", "Messages & tasks"),
-            "terminals" => locale.text("终端", "Terminal"),
-            "exec" => locale.text("执行命令", "Run commands"),
-            "projects" => locale.text("项目", "Projects"),
-            "desktop" => locale.text("远程桌面", "Remote desktop"),
-            "computer" => "Computer Use",
-            "browser" => locale.text("浏览器", "Browser"),
-            "update" => locale.text("远程更新", "Remote update"),
-            "spaces" => locale.text("虚拟空间", "Virtual spaces"),
-            "activity" => locale.text("活动与同步", "Activity & sync"),
-            "llm" => locale.text("模型调用", "Model access"),
-            "vault" => locale.text("凭据同步", "Credential sync"),
-            _ => locale.text("设备功能", "Device access"),
-        };
+        let capability = capability(locale, request);
         let name = request["name"]
             .as_str()
             .unwrap_or_else(|| locale.text("设备", "Device"));
@@ -111,15 +231,17 @@ pub fn access_refresh(
             Locale::Zh => format!("{name} 请求使用{capability}"),
             Locale::En => format!("{name} requests {capability}"),
         };
-        let _ = app
-            .notification()
-            .builder()
-            .title(locale.text("Cranibox · 访问请求", "Cranibox · Access request"))
-            .body(body)
-            .extra("access_request", id)
-            .show();
-        // Notification permission can be denied; the local approval window must still open.
-        access_window(app);
+        if send(
+            app,
+            "access_request",
+            id,
+            locale.text("CraniBox · 访问请求", "CraniBox · Access request"),
+            &body,
+            false,
+        ) {
+            seen.insert(id.to_owned());
+        }
+        inbox(app);
     }
 }
 
@@ -143,6 +265,13 @@ pub fn decide(app: &tauri::AppHandle, id: String, decision: String) {
     });
 }
 
+#[cfg(target_os = "macos")]
+pub fn setup(app: &tauri::AppHandle, locale: Locale) -> tauri_plugin_notification::Result<()> {
+    native::setup(app, locale);
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
 pub fn setup(app: &tauri::AppHandle, locale: Locale) -> tauri_plugin_notification::Result<()> {
     app.notification().register_action_types(vec![
         ActionType::builder("approval")
@@ -173,7 +302,7 @@ pub fn setup(app: &tauri::AppHandle, locale: Locale) -> tauri_plugin_notificatio
             .is_some_and(|n| n.extra().contains_key("access_request"))
         {
             if action.action_id() != "dismiss" {
-                access_window(&handle);
+                inbox(&handle);
             }
             return;
         }
@@ -206,26 +335,48 @@ pub fn refresh(
         .iter()
         .filter_map(|c| c["id"].as_str().map(str::to_owned))
         .collect();
-    seen.retain(|id| active.contains(id));
+    retire(app, seen, &active, "approval_id");
     for (index, card) in cards.iter().enumerate() {
         let Some(id) = card["id"].as_str() else {
             continue;
         };
         if !seen.contains(id) {
             // Keep message content and command details off the lock screen.
-            if app
-                .notification()
-                .builder()
-                .title(locale.text("Cranibox · 待审批", "Cranibox · Approval needed"))
-                .body(locale.text(
+            let actions = &card["actions"];
+            let actionable = ["allow_once", "deny"].iter().all(|decision| {
+                actions
+                    .as_array()
+                    .is_some_and(|items| items.iter().any(|v| v == *decision))
+            });
+            let body = match card["kind"].as_str() {
+                Some("pairing") => locale.text(
+                    "有新设备请求配对，请核对设备信息",
+                    "Check the device details before pairing",
+                ),
+                Some("agent_tool") => {
+                    locale.text("Agent 请求使用工具", "An agent wants to use a tool")
+                }
+                Some("computer_use") => locale.text(
+                    "有请求需要操作你的屏幕",
+                    "A request needs control of your screen",
+                ),
+                Some("model_write") => locale.text(
+                    "有请求需要修改模型配置",
+                    "A request needs to change model settings",
+                ),
+                _ => locale.text(
                     "有新的请求等待你的决定",
                     "A new request needs your decision",
-                ))
-                .action_type_id("approval")
-                .extra("approval_id", id)
-                .show()
-                .is_ok()
-            {
+                ),
+            };
+            if send(
+                app,
+                "approval_id",
+                id,
+                locale.text("CraniBox · 待审批", "CraniBox · Approval needed"),
+                body,
+                actionable,
+            ) {
                 seen.insert(id.to_owned());
             }
         }
@@ -258,4 +409,39 @@ pub fn refresh(
     }
     menu.set_enabled(!cards.is_empty())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_alerts_survive_poll_errors_but_retire_on_decision_or_expiry() {
+        let mut queue = RemoteQueue::default();
+        let mut alerts = Vec::new();
+        let mut record = |key: &str, _: &str, _: &Value| alerts.push(key.to_owned());
+        let view = json!({"devices":[
+            {"node":"a", "online":true, "requests":[{"request":{"id":"1","expires_at":10}}]},
+            {"node":"b", "online":true, "requests":[{"request":{"id":"1","expires_at":20}}]}
+        ]});
+        queue.reconcile(&view, 1, &mut record);
+        queue.reconcile(&Value::Null, 2, &mut record);
+        queue.reconcile(
+            &json!({"devices":[{"node":"a","online":false}, {"node":"b","error":"timeout"}]}),
+            3,
+            &mut record,
+        );
+        assert_eq!(queue.pending.len(), 2);
+        queue.reconcile(&view, 4, &mut record);
+        assert_eq!(queue.reconcile(&Value::Null, 10, &mut record), ["a:1"]);
+        assert_eq!(queue.pending.len(), 1);
+        queue.reconcile(&view, 11, &mut record);
+        queue.reconcile(
+            &json!({"devices":[{"node":"b","online":true,"requests":[]}]}),
+            12,
+            &mut record,
+        );
+        assert!(queue.pending.is_empty());
+        assert_eq!(alerts, ["a:1", "b:1"]);
+    }
 }

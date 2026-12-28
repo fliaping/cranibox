@@ -6,7 +6,7 @@ import argparse
 from pathlib import Path
 import shutil
 
-from release_common import ROOT, PLATFORMS, CLI_ARTIFACTS, sha256
+from release_common import ROOT, PLATFORMS, CLI_ARTIFACTS, desktop_notices, sha256
 
 # Every CLI in PLATFORMS is collected, including Linux arm64 (used by the
 # Agent Workspace image and the npm launcher).
@@ -25,7 +25,11 @@ def collect(artifacts, output, installers=False, root=ROOT):
         for directory in sorted(artifacts.glob("cranibox-desktop-*")):
             files += [(file, False) for file in sorted(directory.rglob("*"))
                       if file.is_file() and file.name.endswith((".dmg", ".exe", ".deb", ".AppImage", ".app.tar.gz"))]
-    names = set()
+    notices = desktop_notices(root)
+    for notice in notices.values():
+        if not notice.is_file():
+            raise ValueError(f"Missing desktop license: {notice}.")
+    names = set(notices)
     for file, _ in files:
         if not file.is_file():
             raise ValueError(f"Missing release asset: {file}.")
@@ -33,6 +37,8 @@ def collect(artifacts, output, installers=False, root=ROOT):
             raise ValueError(f"Duplicate release filename: {file.name}.")
         names.add(file.name)
     output.mkdir(parents=True, exist_ok=True)
+    for name, source in notices.items():
+        shutil.copyfile(source, output / name)
     for file, executable in files:
         destination = output / file.name
         shutil.copyfile(file, destination)

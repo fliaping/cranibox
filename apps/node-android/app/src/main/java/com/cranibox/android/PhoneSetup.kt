@@ -33,6 +33,7 @@ class PhoneSetup(private val app: NodeApp) {
     )
     val state = MutableStateFlow("手机控制未连接")
     val busy = MutableStateFlow(false)
+    val paired = MutableStateFlow(prefs.getBoolean("paired", false))
     private val finder = AndroidAdbFinder(app)
 
     suspend fun pair(code: String, port: Int?) = operation {
@@ -42,20 +43,21 @@ class PhoneSetup(private val app: NodeApp) {
             ?: finder.findEndpoints(AdbServiceTypes.PAIRING, 4_000, localAdbHosts())
         check(endpoints.isNotEmpty()) { "没有找到本机配对窗口，请保持系统配对弹窗打开，或手动填写配对端口" }
         val tls = tls(identity.forPairing())
-        var paired = false
+        var accepted = false
         var failure: Exception? = null
         for (candidate in endpoints) {
             try {
                 state.value = "正在配对…"
                 AdbPairing(tls).pair(candidate.host, candidate.port, code)
-                paired = true
+                accepted = true
                 break
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) { failure = e }
         }
-        if (!paired) throw failure ?: IllegalStateException("配对失败")
+        if (!accepted) throw failure ?: IllegalStateException("配对失败")
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
         prefs.edit().putBoolean("paired", true).apply()
+        paired.value = true
         try { connectHelper(null) }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: Exception) {
@@ -71,6 +73,7 @@ class PhoneSetup(private val app: NodeApp) {
         app.nonces.clear()
         identity.forget()
         prefs.edit().clear().apply()
+        paired.value = false
         writeUsbScript()
         state.value = "已清除本机配对；也可在系统无线调试中移除 Cranibox"
     }

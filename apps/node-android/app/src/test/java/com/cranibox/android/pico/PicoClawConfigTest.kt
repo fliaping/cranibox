@@ -91,10 +91,25 @@ class PicoClawConfigTest {
         }
     }
 
-    @Test fun rejectsBlankExecutableIsNotRequiredAtWriteIfPathPresent() {
-        val settings = PicoClawConfig.ModelSettings()
+    @Test fun firstRunUsesPicoClawEmptyStartup() {
+        val root = kotlin.io.path.createTempDirectory("pico-empty").toFile()
+        try {
+            val paths = paths(root)
+            PicoClawConfig.write(paths, PicoClawConfig.ModelSettings())
+            val config = Json.parseToJsonElement(paths.configFile.readText()).jsonObject
+            assertTrue(config.getValue("model_list").jsonArray.isEmpty())
+            val defaults = config.getValue("agents").jsonObject.getValue("defaults").jsonObject
+            assertEquals("", defaults.getValue("model_name").jsonPrimitive.content)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun modelRequiresExplicitGatewayOrACustomEndpoint() {
+        assertFalse(PicoClawConfig.ModelSettings().hasAnyModel)
+        val settings = PicoClawConfig.ModelSettings(useLocalGateway = true)
         assertTrue(settings.hasAnyModel)
-        assertEquals(PicoClawConfig.GATEWAY_MODEL, PicoClawConfig.ModelSettings().defaultModelName)
+        assertEquals(PicoClawConfig.GATEWAY_MODEL, settings.defaultModelName)
         assertEquals(PicoClawConfig.CUSTOM_MODEL, PicoClawConfig.ModelSettings(useLocalGateway = false, customApiBase = "http://x/v1", customModel = "m").defaultModelName)
     }
 }

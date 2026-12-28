@@ -105,18 +105,9 @@ class NodeClient {
             put("op_hash", opHash)
             put("decision", if (approve) "approve" else "deny")
             if (approve && scope != null) put("scope", scope) else put("scope", JsonPrimitive(null))
-            put("auth", buildJsonObject { put("code", code) })
+            if (code.isNotBlank()) put("auth", buildJsonObject { put("code", code) })
         }
         send("POST", "/api/v1/app/access/remote/decide", body)
-    }
-
-    suspend fun setAccessModes(node: String, modes: Map<String, String>) {
-        val body = JsonObject(modes.mapValues { JsonPrimitive(it.value) })
-        send("PUT", "/api/v1/app/access/${enc(node)}", body)
-    }
-
-    suspend fun renameDevice(node: String, name: String) {
-        send("PUT", "/api/v1/app/devices/${enc(node)}", buildJsonObject { put("name", name) })
     }
 
     suspend fun pairAccept(link: String): PairAccepted =

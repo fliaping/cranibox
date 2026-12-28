@@ -194,6 +194,11 @@ fn openclaw_set(env: &Env, edit: &Edit, expected: &str) -> Option<String> {
     if edit.path != env.home.join(".openclaw/openclaw.json") {
         return None;
     }
+    // The service can discover owner-installed executables, but cannot run them as SYSTEM.
+    #[cfg(windows)]
+    if std::env::var_os("CRANIBOX_WINDOWS_SERVICE").is_some() {
+        return None;
+    }
     let binary = crate::adapter(AgentId::Openclaw)?.detect(env).binary?;
     let mut child = Command::new(binary)
         .args([

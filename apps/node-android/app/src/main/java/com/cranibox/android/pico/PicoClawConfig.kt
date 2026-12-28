@@ -56,7 +56,7 @@ object PicoClawConfig {
             get() = when {
                 useLocalGateway -> GATEWAY_MODEL
                 customReady -> CUSTOM_MODEL
-                else -> GATEWAY_MODEL
+                else -> ""
             }
     }
 
@@ -85,7 +85,8 @@ object PicoClawConfig {
         require(paths.craniboxExecutable.path.isNotBlank())
         paths.home.mkdirs()
         paths.workspace.mkdirs()
-        val defaultName = if (settings.hasAnyModel) settings.defaultModelName else GATEWAY_MODEL
+        // PicoClaw --allow-empty requires an empty default when there are no providers.
+        val defaultName = settings.defaultModelName
         val models = buildList {
             if (settings.useLocalGateway) {
                 add(

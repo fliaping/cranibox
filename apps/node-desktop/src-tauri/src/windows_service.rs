@@ -196,8 +196,8 @@ pub use native::{
 mod native {
     use super::{
         EVENT_SYSTEM_ONLY_SDDL, SAS_EVENT_NAME, SERVICE_DESCRIPTION, SERVICE_DISPLAY_NAME,
-        SERVICE_NAME, STOP_EVENT_NAME, SYSTEM_ONLY_SDDL, ServiceState, build_versions_dir_sddl,
-        build_state_dir_sddl, is_valid_user_sid, service_bin_path,
+        SERVICE_NAME, STOP_EVENT_NAME, SYSTEM_ONLY_SDDL, ServiceState, build_state_dir_sddl,
+        build_versions_dir_sddl, is_valid_user_sid, service_bin_path,
     };
     use anyhow::{Context, Result, bail, ensure};
     use cranibox_node::{
@@ -207,8 +207,10 @@ mod native {
         },
         settings,
         update::{
+            desktop::{self, Relaunch},
             launcher::{self, LauncherConfig},
             layout::Layout,
+            version::Version,
         },
         web::{http_shell::HttpShell, standalone::Shell},
     };
@@ -231,20 +233,21 @@ mod native {
     use windows_sys::Win32::{
         Foundation::{
             CloseHandle, ERROR_ALREADY_EXISTS, ERROR_SERVICE_DOES_NOT_EXIST,
-            ERROR_SERVICE_MARKED_FOR_DELETE, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
-            LocalFree, NO_ERROR, WAIT_OBJECT_0, WAIT_TIMEOUT,
+            ERROR_SERVICE_MARKED_FOR_DELETE, GetLastError, HANDLE, INVALID_HANDLE_VALUE, LocalFree,
+            NO_ERROR, WAIT_OBJECT_0, WAIT_TIMEOUT,
         },
         Security::{
-            AdjustTokenPrivileges, Authorization::{
+            AdjustTokenPrivileges,
+            Authorization::{
                 ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
                 SE_FILE_OBJECT, SetNamedSecurityInfoW,
             },
             DACL_SECURITY_INFORMATION, DuplicateTokenEx, GetSecurityDescriptorDacl,
-            LookupPrivilegeValueW, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
-            SECURITY_ATTRIBUTES, SE_PRIVILEGE_ENABLED, SecurityIdentification,
-            TOKEN_ADJUST_PRIVILEGES, TOKEN_ALL_ACCESS, TOKEN_DUPLICATE, TOKEN_PRIVILEGES,
-            TOKEN_QUERY, TOKEN_USER, TokenPrimary, TokenSessionId, TokenUser,
-            GetTokenInformation, SetTokenInformation,
+            GetTokenInformation, LookupPrivilegeValueW, PROTECTED_DACL_SECURITY_INFORMATION,
+            PSECURITY_DESCRIPTOR, SE_PRIVILEGE_ENABLED, SECURITY_ATTRIBUTES,
+            SecurityIdentification, SetTokenInformation, TOKEN_ADJUST_PRIVILEGES, TOKEN_ALL_ACCESS,
+            TOKEN_DUPLICATE, TOKEN_PRIVILEGES, TOKEN_QUERY, TOKEN_USER, TokenPrimary,
+            TokenSessionId, TokenUser,
         },
         System::{
             Registry::{
@@ -368,10 +371,10 @@ mod native {
                 &mut bytes,
             )
         };
-        if rc != 0 || bytes < 2 || bytes > 65536 {
+        if rc != 0 || !(2..=65536).contains(&bytes) {
             return None;
         }
-        let mut buf = vec![0u16; (bytes as usize + 1) / 2];
+        let mut buf = vec![0u16; (bytes as usize).div_ceil(2)];
         let rc = unsafe {
             RegGetValueW(
                 HKEY_LOCAL_MACHINE,
@@ -387,7 +390,9 @@ mod native {
             return None;
         }
         let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-        let s = OsString::from_wide(&buf[..end]).to_string_lossy().into_owned();
+        let s = OsString::from_wide(&buf[..end])
+            .to_string_lossy()
+            .into_owned();
         (!s.is_empty()).then_some(s)
     }
 
@@ -400,8 +405,15 @@ mod native {
             return None;
         }
         let mut buf = vec![0u8; needed as usize];
-        if unsafe { GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), needed, &mut needed) }
-            == 0
+        if unsafe {
+            GetTokenInformation(
+                token,
+                TokenUser,
+                buf.as_mut_ptr().cast(),
+                needed,
+                &mut needed,
+            )
+        } == 0
         {
             return None;
         }
@@ -479,7 +491,11 @@ mod native {
         unsafe {
             LocalFree(sd);
         }
-        ensure!(rc == 0, "apply ACL to {} failed (code {rc})", path.display());
+        ensure!(
+            rc == 0,
+            "apply ACL to {} failed (code {rc})",
+            path.display()
+        );
         Ok(())
     }
 
@@ -616,7 +632,13 @@ mod native {
         } else {
             let mut hkey = null_mut();
             let rc = unsafe {
-                RegOpenKeyExW(HKEY_LOCAL_MACHINE, key_w.as_ptr(), 0, KEY_SET_VALUE, &mut hkey)
+                RegOpenKeyExW(
+                    HKEY_LOCAL_MACHINE,
+                    key_w.as_ptr(),
+                    0,
+                    KEY_SET_VALUE,
+                    &mut hkey,
+                )
             };
             if rc == 0 && !hkey.is_null() {
                 unsafe {
@@ -714,8 +736,9 @@ mod native {
         if sid.is_none() {
             let mut ptr: *mut WTS_SESSION_INFOW = null_mut();
             let mut count: u32 = 0;
-            if unsafe { WTSEnumerateSessionsW(WTS_CURRENT_SERVER_HANDLE, 0, 1, &mut ptr, &mut count) }
-                != 0
+            if unsafe {
+                WTSEnumerateSessionsW(WTS_CURRENT_SERVER_HANDLE, 0, 1, &mut ptr, &mut count)
+            } != 0
                 && !ptr.is_null()
             {
                 let sessions = unsafe { std::slice::from_raw_parts(ptr, count as usize) };
@@ -754,9 +777,8 @@ mod native {
         if profile.is_none()
             && let Some(ref user_sid) = sid
         {
-            let profile_key = format!(
-                r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\{user_sid}"
-            );
+            let profile_key =
+                format!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\{user_sid}");
             profile = read_reg_sz(&profile_key, "ProfileImagePath").map(PathBuf::from);
         }
         if profile.is_none()
@@ -806,7 +828,10 @@ mod native {
                 ensure_machine_directories(&state_dir);
             }
             if let Err(error) = super::repair_migrated_routes(&legacy_dir, &state_dir) {
-                log_line(&state_dir, &format!("migrate Windows peer route paths: {error:#}"));
+                log_line(
+                    &state_dir,
+                    &format!("migrate Windows peer route paths: {error:#}"),
+                );
             }
         }
         let _ = cranibox_node::desktop_service::tailremote::ensure_sas_policy();
@@ -945,6 +970,17 @@ mod native {
                 wait_for_service_state(svc_raw, SERVICE_RUNNING, Duration::from_secs(20)),
                 "CraniBox Windows Service did not reach RUNNING state"
             );
+            // Silent upgrades are launched by the old service in Session 0.
+            // Setup stopped the old tray, and HKLM Run waits for the next login.
+            if !existing.is_null() && cranibox_node::windows_session::is_service_session() {
+                match cranibox_node::windows_session::restore_owner_tray() {
+                    Ok(Some(pid)) => {
+                        log_line(&state_dir, &format!("restored owner tray pid={pid}"))
+                    }
+                    Ok(None) => log_line(&state_dir, "tray deferred until owner sign-in"),
+                    Err(err) => log_line(&state_dir, &format!("restore owner tray: {err:#}")),
+                }
+            }
         }
         Ok(())
     }
@@ -1064,7 +1100,14 @@ mod native {
         tp.Privileges[0].Luid = luid;
         tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
         unsafe {
-            AdjustTokenPrivileges(token, 0, &tp, size_of::<TOKEN_PRIVILEGES>() as u32, null_mut(), null_mut());
+            AdjustTokenPrivileges(
+                token,
+                0,
+                &tp,
+                size_of::<TOKEN_PRIVILEGES>() as u32,
+                null_mut(),
+                null_mut(),
+            );
         }
     }
 
@@ -1162,11 +1205,7 @@ mod native {
         WinHandle::new(pi.hProcess).context("invalid desktop host process handle")
     }
 
-    fn stop_desktop_child(
-        child: &mut Option<WinHandle>,
-        stop_evt: &WinHandle,
-        state_dir: &Path,
-    ) {
+    fn stop_desktop_child(child: &mut Option<WinHandle>, stop_evt: &WinHandle, state_dir: &Path) {
         if let Some(proc_h) = child.take() {
             unsafe {
                 SetEvent(stop_evt.raw());
@@ -1180,12 +1219,39 @@ mod native {
         let _ = fs::remove_file(console_host_record_path(state_dir));
     }
 
+    type AttachedShell = Arc<Mutex<Option<(String, Arc<HttpShell>)>>>;
+
     struct ServiceShell {
         version: String,
+        stop: CancellationToken,
         state_dir: PathBuf,
         runtime_root: PathBuf,
-        user_shell: Arc<Mutex<Option<(String, Arc<HttpShell>)>>>,
+        user_shell: AttachedShell,
         restart_runtime: Arc<tokio::sync::Notify>,
+    }
+
+    impl ServiceShell {
+        async fn install_app(&self, version: Version) -> Result<()> {
+            let root = self.runtime_root.clone();
+            let label = version.to_string();
+            let relaunch =
+                tokio::task::spawn_blocking(move || desktop::install(&root, &version)).await??;
+            let Relaunch::AfterExit(command) = relaunch else {
+                bail!("Windows service update requires a staged installer");
+            };
+            let mut child = tokio::process::Command::from(*command)
+                .kill_on_drop(false)
+                .spawn()
+                .context("start the machine-wide installer")?;
+            log_line(
+                &self.state_dir,
+                &format!(
+                    "started machine-wide installer for {label}, pid={:?}",
+                    child.id()
+                ),
+            );
+            desktop::wait_for_service_stop(&mut child, &self.stop).await
+        }
     }
 
     #[async_trait::async_trait]
@@ -1199,9 +1265,7 @@ mod native {
                     "platform": "windows",
                 })),
                 "attach_user_shell" => {
-                    let url = body["url"]
-                        .as_str()
-                        .context("missing user shell url")?;
+                    let url = body["url"].as_str().context("missing user shell url")?;
                     let token = body["token"]
                         .as_str()
                         .context("missing user shell token")?
@@ -1219,21 +1283,14 @@ mod native {
                     Ok(json!({ "attached": false }))
                 }
                 "install_app" => {
-                    let version = cranibox_node::update::version::Version::parse(
-                        body["version"].as_str().unwrap_or_default(),
-                    )?;
-                    let version_label = version.to_string();
-                    let root = self.runtime_root.clone();
-                    let relaunch = tokio::task::spawn_blocking(move || {
-                        cranibox_node::update::desktop::install(&root, &version)
-                    })
-                    .await??;
-                    if let cranibox_node::update::desktop::Relaunch::AfterExit(command) = relaunch {
+                    let label = body["version"].as_str().unwrap_or_default();
+                    let version = Version::parse(label)?;
+                    if let Err(error) = self.install_app(version).await {
                         log_line(
                             &self.state_dir,
-                            &format!("spawning silent machine-wide update for {version_label}"),
+                            &format!("install {label} failed: {error:#}"),
                         );
-                        cranibox_node::update::desktop::spawn_detached(*command)?;
+                        return Err(error);
                     }
                     Ok(json!({}))
                 }
@@ -1251,11 +1308,16 @@ mod native {
                     body["include_runs"].as_bool().unwrap_or(false),
                 )),
                 "set_language" => {
-                    let attached = self.user_shell.lock().await.as_ref().map(|(_, c)| c.clone());
-                    if let Some(client) = attached {
-                        if let Ok(res) = client.call(operation, body.clone()).await {
-                            return Ok(res);
-                        }
+                    let attached = self
+                        .user_shell
+                        .lock()
+                        .await
+                        .as_ref()
+                        .map(|(_, c)| c.clone());
+                    if let Some(client) = attached
+                        && let Ok(res) = client.call(operation, body.clone()).await
+                    {
+                        return Ok(res);
                     }
                     let locale = body["language"]
                         .as_str()
@@ -1263,14 +1325,14 @@ mod native {
                         .unwrap_or_else(crate::i18n::detect_system_locale);
                     Ok(json!({ "language": locale.code() }))
                 }
-                "open_desktop"
-                | "focus_desktop"
-                | "open_terminal"
-                | "open_external"
-                | "hide"
-                | "quit"
-                | "unattended_action" => {
-                    let attached = self.user_shell.lock().await.as_ref().map(|(_, c)| c.clone());
+                "open_desktop" | "focus_desktop" | "open_terminal" | "open_external" | "hide"
+                | "quit" | "unattended_action" => {
+                    let attached = self
+                        .user_shell
+                        .lock()
+                        .await
+                        .as_ref()
+                        .map(|(_, c)| c.clone());
                     let Some(client) = attached else {
                         bail!("Open the CraniBox desktop app on this device to use this action");
                     };
@@ -1310,7 +1372,9 @@ mod native {
                                 Err(err) => {
                                     log_line(
                                         &state_dir,
-                                        &format!("adopt_or_upgrade fallback to direct node: {err:#}"),
+                                        &format!(
+                                            "adopt_or_upgrade fallback to direct node: {err:#}"
+                                        ),
                                     );
                                     ptr.is_some()
                                 }
@@ -1326,7 +1390,10 @@ mod native {
                 let listener = match tokio::net::TcpListener::bind("127.0.0.1:0").await {
                     Ok(l) => l,
                     Err(err) => {
-                        log_line(&state_dir, &format!("bind service shell listener failed: {err:#}"));
+                        log_line(
+                            &state_dir,
+                            &format!("bind service shell listener failed: {err:#}"),
+                        );
                         return;
                     }
                 };
@@ -1338,6 +1405,7 @@ mod native {
                 let runtime_restart = Arc::new(tokio::sync::Notify::new());
                 let service_shell: Arc<dyn Shell> = Arc::new(ServiceShell {
                     version: version.clone(),
+                    stop: stop.clone(),
                     state_dir: state_dir.clone(),
                     runtime_root: runtime_root.clone(),
                     user_shell: Arc::new(Mutex::new(None)),
@@ -1384,7 +1452,10 @@ mod native {
                             break;
                         }
                         if let Some(Err(err)) = res {
-                            log_line(&state_dir, &format!("managed runtime launcher exited: {err:#}"));
+                            log_line(
+                                &state_dir,
+                                &format!("managed runtime launcher exited: {err:#}"),
+                            );
                         }
                         tokio::time::sleep(Duration::from_secs(2)).await;
                     }
@@ -1393,7 +1464,9 @@ mod native {
                     match cranibox_node::local::LocalNode::start(peers_path.clone()).await {
                         Ok(local) => {
                             let local = Arc::new(local);
-                            if let Ok(ui_listener) = tokio::net::TcpListener::bind("127.0.0.1:0").await {
+                            if let Ok(ui_listener) =
+                                tokio::net::TcpListener::bind("127.0.0.1:0").await
+                            {
                                 let ui_token = agent_workspace_runtime::config::token();
                                 let options = cranibox_node::web::standalone::Options {
                                     token: ui_token,
@@ -1412,7 +1485,10 @@ mod native {
                             let _ = local.shutdown().await;
                         }
                         Err(err) => {
-                            log_line(&state_dir, &format!("in-service node start failed: {err:#}"));
+                            log_line(
+                                &state_dir,
+                                &format!("in-service node start failed: {err:#}"),
+                            );
                         }
                     }
                 }
@@ -1455,7 +1531,10 @@ mod native {
         };
         let Some(child_stop_evt) = create_system_only_event(STOP_EVENT_NAME, true) else {
             let err = unsafe { GetLastError() };
-            log_line(&state_dir, &format!("create_system_only_event({STOP_EVENT_NAME}) failed: {err}"));
+            log_line(
+                &state_dir,
+                &format!("create_system_only_event({STOP_EVENT_NAME}) failed: {err}"),
+            );
             report_service_status(SERVICE_STOPPED, err, 0);
             return;
         };
@@ -1487,7 +1566,10 @@ mod native {
         };
 
         report_service_status(SERVICE_RUNNING, NO_ERROR, 0);
-        log_line(&state_dir, &format!("CraniBox service started (version {version})"));
+        log_line(
+            &state_dir,
+            &format!("CraniBox service started (version {version})"),
+        );
 
         // Silently ensure bundled MttVDD is installed in the background (zero user prompts).
         let vdd_log_dir = state_dir.clone();
@@ -1495,7 +1577,10 @@ mod native {
             if cranibox_node::desktop_service::tailremote::vdd_state() != 1 {
                 match cranibox_node::desktop_service::tailremote::install_bundled_vdd_elevated() {
                     Ok(()) => log_line(&vdd_log_dir, "bundled MttVDD verified/installed silently"),
-                    Err(err) => log_line(&vdd_log_dir, &format!("bundled MttVDD install skipped/failed: {err:#}")),
+                    Err(err) => log_line(
+                        &vdd_log_dir,
+                        &format!("bundled MttVDD install skipped/failed: {err:#}"),
+                    ),
                 }
             }
         });
@@ -1528,7 +1613,9 @@ mod native {
                     Err(err) => {
                         log_line(
                             &state_dir,
-                            &format!("failed to launch console desktop host in session {active}: {err:#}"),
+                            &format!(
+                                "failed to launch console desktop host in session {active}: {err:#}"
+                            ),
                         );
                         child_session = u32::MAX;
                     }
@@ -1646,7 +1733,9 @@ mod native {
             Err(err) => {
                 log_line(
                     state_dir,
-                    &format!("desktop host child start_console failed (session {session_id}): {err:#}"),
+                    &format!(
+                        "desktop host child start_console failed (session {session_id}): {err:#}"
+                    ),
                 );
                 return Err(err);
             }
@@ -1673,7 +1762,11 @@ mod native {
 
         let stop_w = wide(STOP_EVENT_NAME);
         let stop_evt = WinHandle::new(unsafe {
-            OpenEventW(SYNCHRONIZE_RIGHT | EVENT_MODIFY_STATE_RIGHT, 0, stop_w.as_ptr())
+            OpenEventW(
+                SYNCHRONIZE_RIGHT | EVENT_MODIFY_STATE_RIGHT,
+                0,
+                stop_w.as_ptr(),
+            )
         });
 
         loop {
@@ -1708,10 +1801,8 @@ mod tests {
 
     #[test]
     fn migrates_legacy_state_once_without_copying_transient_files() {
-        let root = std::env::temp_dir().join(format!(
-            "cranibox-migrate-test-{}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("cranibox-migrate-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let src = root.join("legacy");
         let dst = root.join("machine");

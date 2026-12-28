@@ -145,7 +145,16 @@ export function virtualResizeController({ current, changed, failed, request = ap
       const h = win ? row.pixelHeight || row.height : row.height;
       if (w === target.width && h === target.height && (!win && row.pixelWidth > row.width) === target.hiDPI) return;
       if (row.resizeOnOffer) {
-        changed({ ...row, reconnectRequired: true });
+        // KWin can renegotiate the PipeWire format without replacing the peer
+        // connection. Leave the existing picture in place until it confirms.
+        const updated = { ...row, width: target.width, height: target.height,
+          pixelWidth: target.width, pixelHeight: target.height };
+        const maxSize = resolveOfferMaxSize(ctx.touchViewer, updated, ctx.dataSaver);
+        const result = await request('/api/sessions/' + encodeURIComponent(sessionID) + '/stream', 'POST', {
+          desktopWidth: target.width, desktopHeight: target.height,
+          ...(maxSize ? { updateMaxSize: true, ...maxSize } : {}),
+        });
+        if (valid() && result.desktopResized) changed(updated, { target, maxSize });
         return;
       }
       const result = await request('/api/displays/' + encodeURIComponent(id) + '/mode', 'POST',

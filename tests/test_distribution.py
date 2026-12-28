@@ -360,7 +360,7 @@ class DistributionTests(unittest.TestCase):
             with self.subTest(installers=installers):
                 output = self.root / f"collected-{installers}"
                 collector.collect(artifacts, output, installers=installers)
-                expected = {filename for filename, _, _ in PLATFORMS.values()} | {"LICENSE", "SHA256SUMS"}
+                expected = {filename for filename, _, _ in PLATFORMS.values()} | {"LICENSE", "SHA256SUMS", "NOTICE", "MttVDD-LICENSE.txt", "TailRemote-THIRD-PARTY.md"}
                 expected.update(p.name for p in (ROOT / "docs/licenses").glob("*.txt"))
                 if installers:
                     expected.update({"Cranibox installer.dmg"} | app_files)
@@ -663,6 +663,7 @@ class DistributionTests(unittest.TestCase):
         for archive in output.glob("*.tgz"):
             with tarfile.open(archive) as package:
                 self.assertIn("package/LICENSE", package.getnames())
+                self.assertIn("package/licenses/MttVDD-LICENSE.txt", package.getnames())
                 self.assertTrue(any(name.startswith("package/licenses/") for name in package.getnames()))
                 for member in package.getmembers():
                     if member.name.startswith("package/bin/") and member.isfile():

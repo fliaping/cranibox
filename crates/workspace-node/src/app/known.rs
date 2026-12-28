@@ -186,11 +186,11 @@ pub fn catalog(peers: &Path) -> BTreeMap<String, String> {
             names.entry(node.clone()).or_insert_with(|| node.clone());
         }
     }
-    if let Ok(roster) = RosterStore::load(roster_path(peers)) {
-        if let Some(current) = roster.current() {
-            for member in current.members {
-                names.entry(member.node_id).or_insert(member.name);
-            }
+    if let Ok(roster) = RosterStore::load(roster_path(peers))
+        && let Some(current) = roster.current()
+    {
+        for member in current.members {
+            names.entry(member.node_id).or_insert(member.name);
         }
     }
     for (node, known) in load(peers) {

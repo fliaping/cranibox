@@ -31,6 +31,7 @@ mod browser;
 mod computer;
 mod desktop;
 mod e2e;
+mod forward;
 use crate::peer::secure_ws::SecureSocket;
 #[cfg(test)]
 mod multi_node;
@@ -82,6 +83,7 @@ pub(crate) struct App {
     desktops: Arc<Semaphore>,
     /// Connections to the shared Selkies web page (its page loads open several).
     desktop_pages: Arc<Semaphore>,
+    forwards: Arc<Semaphore>,
     browsers: Arc<Semaphore>,
     computer: Arc<Mutex<Option<computer::Lease>>>,
     computer_actions: Arc<Mutex<()>>,
@@ -615,6 +617,21 @@ async fn cancel(
     }
     Ok(Json(job.view(&id, &app.node)))
 }
+async fn agents(
+    State(app): State<App>,
+    Extension(caller): Extension<Caller>,
+    Path(node): Path<String>,
+) -> Result<Json<Value>, Failure> {
+    check_target(&app, &node)?;
+    check_permission(&caller, true)?;
+    let home = super::home()
+        .map_err(|_| failure(StatusCode::SERVICE_UNAVAILABLE, "user home unavailable"))?;
+    let env = cranibox_agents::environment(home, PathBuf::new());
+    Ok(Json(
+        json!({"node": node, "commands": cranibox_agents::installed_commands(&env)}),
+    ))
+}
+
 async fn sessions(
     State(app): State<App>,
     Extension(caller): Extension<Caller>,
@@ -965,6 +982,7 @@ pub(crate) async fn start_node(
         streams: Arc::new(Semaphore::new(4)),
         desktops: Arc::new(Semaphore::new(1)),
         desktop_pages: Arc::new(Semaphore::new(32)),
+        forwards: Arc::new(Semaphore::new(32)),
         browsers: Arc::new(Semaphore::new(1)),
         computer: Arc::default(),
         computer_actions: Arc::default(),
@@ -1015,8 +1033,13 @@ pub(crate) fn mesh_router(app: App, network_discovery: bool) -> Router {
         .route("/nodes/{node}/exec", post(execute))
         .route("/jobs/{id}", get(job))
         .route("/jobs/{id}/cancel", post(cancel))
+        .route("/nodes/{node}/terminal/agents", get(agents))
         .route("/nodes/{node}/terminal/sessions", post(sessions))
         .route("/nodes/{node}/terminal/ws", get(attach))
+        .route(
+            "/nodes/{node}/forward/{port}/{id}/{action}",
+            get(forward::upgrade),
+        )
         .route("/nodes/{node}/desktop/ws", get(desktop::upgrade))
         .route("/nodes/{node}/desktop/page", get(desktop::page_upgrade))
         .route("/nodes/{node}/desktop/udp", get(desktop::udp_upgrade))

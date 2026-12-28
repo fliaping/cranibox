@@ -139,6 +139,7 @@ data class RemotePending(
 
 @Serializable
 data class Approver(
+    @SerialName("direct_approve") val directApprove: Boolean = false,
     val recovery: Boolean = false,
     @SerialName("recovery_kind") val recoveryKind: String? = null,
     @SerialName("remote_enabled") val remoteEnabled: Boolean = false,

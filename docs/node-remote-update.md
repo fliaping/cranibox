@@ -80,8 +80,8 @@ cargo run --locked -p cranibox-node --example export_roundtrip -- "$source" darw
 
 - 更新 = 下载到 `<version>.staging`，校验，改名为 `<version>`，原子改写 `current.json`。
   永不覆盖正在运行的文件（Windows 禁止，且实验证明改名是可行的）。
-- 新版本启动后必须在窗口期内确认健康，否则由本机的守护 / 启动器按指针自动回滚，
-  回滚不依赖网络。崩溃循环同样触发回滚。已失败的版本不会被再次自动激活。
+- 受管运行时首次尝试启动时开始计时，健康确认期限为 120 秒。安装和等待系统服务重启的时间单独计算。
+  后续重试共用同一期限，启动器发现超时或连续启动失败时可在本机自动回滚。强制重试成功并确认健康后会清除该版本的失败标记。
 - 指针是 JSON，不用符号链接（Windows 需要权限）。
 
 ### 桌面应用
@@ -101,9 +101,9 @@ cargo run --locked -p cranibox-node --example export_roundtrip -- "$source" darw
 - **顺序：** 先下载并校验桌面应用包（失败则什么都不改）→ 更新运行时 → 请外壳安装新应用 → 整体重启。
   外壳安装失败时运行时照常更新，并在状态里给出 `warning`。
 - **各平台安装：** macOS 先 `codesign --verify --deep --strict` 并核对标识符（非临时签名时核对指定要求），
-  复制到旁边再原子交换，保留 `.Cranibox.app.previous`；Windows 由分离的 PowerShell 等待当前进程退出后静默运行安装程序，
-  再启动新版本；Linux 仅支持 AppImage（替换 `$APPIMAGE`）。
-- **不支持自我更新的安装方式：** Windows 装在 Program Files、Linux 用 `.deb` 安装。这些情况只更新运行时，界面说明原因。
+  复制到旁边再原子交换，保留 `.Cranibox.app.previous`。
+- Windows 系统服务直接启动已校验的 NSIS 安装包。安装器在替换文件前请求停止服务，完成后重新启动服务。如果安装器提前退出或 90 秒内没有请求停服，服务会记录错误，更新器通过 `warning` 报告外壳安装失败并按原流程重启运行时。
+- Windows 旧版用户级安装由 PowerShell 等待应用退出后安装并重启。缺少系统服务的 Program Files 安装和 Linux 的 `.deb` 安装仅支持更新运行时。Linux 桌面自更新支持 AppImage。
 
 `full` 只适用于 `apply` 操作。仅当目标支持完整更新时才发送 `full: true`，避免旧节点因未知字段拒绝运行时更新。Windows 的受管安装使用 NSIS 的 `/S /UPDATE` 模式，避免更新时删除用户的会话恢复任务。
 

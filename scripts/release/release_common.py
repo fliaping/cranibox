@@ -26,6 +26,15 @@ DESKTOP_PLATFORMS = ("darwin-arm64", "darwin-x64", "linux-x64-gnu", "win32-x64")
 VERSION_RE = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?")
 
 
+def desktop_notices(root):
+    vendor = root / 'crates/cranibox-desktop/vendor/tailremote'
+    return {
+        'NOTICE': root / 'NOTICE',
+        'TailRemote-THIRD-PARTY.md': vendor / 'THIRD_PARTY_LICENSES.md',
+        'MttVDD-LICENSE.txt': vendor / 'windows/driver/LICENSE',
+    }
+
+
 def validate_version(version):
     if not VERSION_RE.fullmatch(version):
         raise ValueError("Expected a semver like 1.1.0 or 1.2.0-beta.1 (no build metadata).")

@@ -2,9 +2,9 @@
 //!
 //! Used by the viewer's own loopback desktop gateway so bidirectional copy/paste works
 //! reliably inside Tauri WebViews and iframes, including images and Finder/Explorer files.
-use anyhow::{Result, ensure};
 #[cfg(not(all(any(target_os = "macos", target_os = "windows"), has_tailremote_native)))]
 use anyhow::bail;
+use anyhow::{Result, ensure};
 use std::path::{Path, PathBuf};
 
 pub const MAX_TEXT_BYTES: usize = 2 * 1024 * 1024;
@@ -87,7 +87,10 @@ pub fn write_text(text: &str, html: Option<&str>) -> Result<String> {
 }
 
 pub fn write_image_png(png: &[u8]) -> Result<String> {
-    ensure!(!png.is_empty() && png.len() <= MAX_IMAGE_BYTES, "Invalid PNG image size");
+    ensure!(
+        !png.is_empty() && png.len() <= MAX_IMAGE_BYTES,
+        "Invalid PNG image size"
+    );
     #[cfg(all(any(target_os = "macos", target_os = "windows"), has_tailremote_native))]
     {
         ffi::write_image(png)
@@ -107,7 +110,10 @@ pub fn write_image_png(png: &[u8]) -> Result<String> {
 }
 
 pub fn write_files(paths: &[PathBuf]) -> Result<String> {
-    ensure!(!paths.is_empty() && paths.len() <= MAX_CLIPBOARD_FILES, "Invalid clipboard file list");
+    ensure!(
+        !paths.is_empty() && paths.len() <= MAX_CLIPBOARD_FILES,
+        "Invalid clipboard file list"
+    );
     #[cfg(all(any(target_os = "macos", target_os = "windows"), has_tailremote_native))]
     {
         ffi::write_files(paths)
@@ -171,11 +177,7 @@ mod ffi {
             html_len: usize,
             out_seq: *mut u64,
         ) -> i32;
-        fn cb_clipboard_write_image(
-            png_ptr: *const u8,
-            png_len: usize,
-            out_seq: *mut u64,
-        ) -> i32;
+        fn cb_clipboard_write_image(png_ptr: *const u8, png_len: usize, out_seq: *mut u64) -> i32;
         fn cb_clipboard_write_files(
             paths_ptr: *const u8,
             paths_len: usize,
@@ -265,9 +267,8 @@ mod ffi {
         let mut seq: u64 = 0;
         let (hptr, hlen) = html.map_or((std::ptr::null(), 0), |h| (h.as_ptr(), h.len()));
         // SAFETY: valid UTF-8 byte slices live through the synchronous FFI call.
-        let rc = unsafe {
-            cb_clipboard_write_text(text.as_ptr(), text.len(), hptr, hlen, &mut seq)
-        };
+        let rc =
+            unsafe { cb_clipboard_write_text(text.as_ptr(), text.len(), hptr, hlen, &mut seq) };
         ensure!(rc == 0, "Failed to write text to native clipboard");
         Ok(format!("os:{seq}"))
     }
@@ -311,13 +312,14 @@ mod linux {
     }
 
     fn has_bin(name: &str) -> bool {
-        std::env::var_os("PATH").is_some_and(|p| {
-            std::env::split_paths(&p).any(|dir| dir.join(name).is_file())
-        })
+        std::env::var_os("PATH")
+            .is_some_and(|p| std::env::split_paths(&p).any(|dir| dir.join(name).is_file()))
     }
 
     pub fn backend() -> Option<Backend> {
-        if std::env::var_os("WAYLAND_DISPLAY").is_some() && has_bin("wl-paste") && has_bin("wl-copy")
+        if std::env::var_os("WAYLAND_DISPLAY").is_some()
+            && has_bin("wl-paste")
+            && has_bin("wl-copy")
         {
             return Some(Backend::Wayland);
         }
@@ -428,7 +430,10 @@ mod linux {
             .as_deref()
             .and_then(|b| std::str::from_utf8(b).ok())
             .unwrap_or_default();
-        if types.lines().any(|l| l.trim() == "x-kde-passwordManagerHint") {
+        if types
+            .lines()
+            .any(|l| l.trim() == "x-kde-passwordManagerHint")
+        {
             return Ok(ClipboardSnapshot {
                 seq: "empty".into(),
                 content: ClipboardContent::Empty,
@@ -466,7 +471,9 @@ mod linux {
             if has(mime)
                 && let Some(bytes) = match be {
                     Backend::Wayland => run_out("wl-paste", &["--no-newline", "--type", mime]),
-                    Backend::X11 => run_out("xclip", &["-selection", "clipboard", "-t", mime, "-o"]),
+                    Backend::X11 => {
+                        run_out("xclip", &["-selection", "clipboard", "-t", mime, "-o"])
+                    }
                 }
                 && bytes.len() <= MAX_TEXT_BYTES
                 && let Ok(text) = String::from_utf8(bytes)
@@ -490,7 +497,11 @@ mod linux {
             bail!("No Linux clipboard utility found");
         };
         match be {
-            Backend::Wayland => run_in("wl-copy", &["--type", "text/plain;charset=utf-8"], text.as_bytes())?,
+            Backend::Wayland => run_in(
+                "wl-copy",
+                &["--type", "text/plain;charset=utf-8"],
+                text.as_bytes(),
+            )?,
             Backend::X11 => run_in("xclip", &["-selection", "clipboard", "-i"], text.as_bytes())?,
         }
         Ok(digest("text", text.as_bytes()))
@@ -502,7 +513,11 @@ mod linux {
         };
         match be {
             Backend::Wayland => run_in("wl-copy", &["--type", "image/png"], png)?,
-            Backend::X11 => run_in("xclip", &["-selection", "clipboard", "-t", "image/png", "-i"], png)?,
+            Backend::X11 => run_in(
+                "xclip",
+                &["-selection", "clipboard", "-t", "image/png", "-i"],
+                png,
+            )?,
         }
         Ok(digest("image", png))
     }
@@ -513,8 +528,14 @@ mod linux {
         };
         let uri_list = encode_uri_list(paths);
         match be {
-            Backend::Wayland => run_in("wl-copy", &["--type", "text/uri-list"], uri_list.as_bytes())?,
-            Backend::X11 => run_in("xclip", &["-selection", "clipboard", "-t", "text/uri-list", "-i"], uri_list.as_bytes())?,
+            Backend::Wayland => {
+                run_in("wl-copy", &["--type", "text/uri-list"], uri_list.as_bytes())?
+            }
+            Backend::X11 => run_in(
+                "xclip",
+                &["-selection", "clipboard", "-t", "text/uri-list", "-i"],
+                uri_list.as_bytes(),
+            )?,
         }
         Ok(digest("files", uri_list.as_bytes()))
     }

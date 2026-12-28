@@ -1,38 +1,40 @@
+import { inAndroidApp, inShell } from "./shell";
+import { DesktopButton } from "./DesktopButton";
 import { useOpenDesktop } from "./useOpenDesktop";
 import { Files } from "./Files";
-import { Folder, LayoutGrid, ShieldCheck, Globe, Monitor, Plug, SquareTerminal, Trash2, Users } from "lucide-react";
+import { Folder, LayoutGrid, ShieldCheck, History, Monitor, Plug, SquareTerminal, Trash2, Users } from "lucide-react";
 import { useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
-import { DeviceAccess } from "../access/Access";
+import { AccessLog, DeviceAccess } from "../access/Access";
 import { DesktopViewer } from "../desktop/DesktopViewer";
 import { BrowserTargetPanel } from "../devices/BrowserTargetPanel";
 import type { DirectClient } from "../devices/DirectDevicesView";
 import { type Device } from "../personal/api";
 import { useTerminalWindow } from "../terminal/TerminalWindowContext";
 import { request } from "../workspace";
-import { deviceCaps, devicePath, since } from "./Home";
+import { devicePath, since } from "./Home";
 import { RenameDevice } from "./RenameDevice";
 import { relationLabel, relationOf, relationSentence, relationTones } from "./relations";
 import { useApp } from "./store";
 import { useTerminalNode } from "./targets";
 import { UpdatePanel } from "./UpdatePanel";
-import { Alert, capabilityIcons, capabilityName, Card, DeviceIcon, Empty, formatDeviceLabel, isThis, pathLabel, Pill, shortNodeId, Tabs } from "./ui";
+import { Alert, Card, DeviceIcon, Empty, formatDeviceLabel, isThis, pathLabel, Pill, shortNodeId, Tabs } from "./ui";
 
 /** The terminal opens in its own window from the header, so it needs no tab of its own. */
-const tabs = ["overview", "desktop", "files", "browser", "access"] as const;
+const tabs = ["overview", "files", "activity", "access"] as const;
 type Tab = (typeof tabs)[number];
-const tabIcons = { overview: LayoutGrid, desktop: Monitor, files: Folder, browser: Globe, access: ShieldCheck };
+const tabIcons = { overview: LayoutGrid, files: Folder, activity: History, access: ShieldCheck };
 
 export function DeviceDetail() {
   const { t, devices, loading, deviceName } = useApp();
   const params = useParams();
   const { openTerminal } = useTerminalWindow(), terminalNode = useTerminalNode();
-  const id = decodeURIComponent(params.id || ""), tab = (params.tab || "overview") as Tab;
+  const id = decodeURIComponent(params.id || ""), tab = (params.tab || "overview") as Tab | "desktop" | "browser";
   const device = devices.find(item => item.node_id === id);
-  if (!tabs.includes(tab)) return <Navigate to={"/app/device/" + encodeURIComponent(id)} replace />;
+  if (tab !== "desktop" && tab !== "browser" && !tabs.includes(tab)) return <Navigate to={"/app/device/" + encodeURIComponent(id)} replace />;
   if (!device) return loading ? null : <Empty icon={Plug} title={t("找不到这台设备", "Device not found")} actions={<Link className="cx-btn" to="/app/devices">{t("全部设备", "All devices")}</Link>}>{t("它可能已被移除，或尚未与本机配对。", "It may have been removed, or it is not paired with this device yet.")}</Empty>;
   const local = isThis(device), reachable = local || device.online;
-  const labels: Record<Tab, string> = { overview: t("概览", "Overview"), desktop: t("桌面", "Desktop"), files: t("文件", "Files"), browser: t("浏览器", "Browser"), access: t("权限", "Access") };
+  const labels: Record<Tab, string> = { overview: t("概览", "Overview"), files: t("文件", "Files"), activity: t("操作记录", "Activity"), access: t("权限", "Access") };
   const terminals = device.caps.terminals !== false && reachable;
   const seen = since(device.last_seen, t);
   // Seen moments ago yet not reachable: another device still talks to it, this one cannot.
@@ -49,47 +51,34 @@ export function DeviceDetail() {
         <div className="cx-device-meta"><span className={"cx-dot " + (reachable ? "online" : "")} aria-hidden="true" />{local ? t("在线", "Online") : reachable ? <>{t("在线", "Online")}<span aria-hidden="true">·</span>{pathLabel(device, t, deviceName)}</> : recent ? t("这台设备连不上它", "Unreachable from this device") : <>{t("离线", "Offline")}{seen && <><span aria-hidden="true">·</span>{t("最近在线 ", "last seen ") + seen}</>}</>}</div>
       </div>
       <div className="cx-actions">
+        {!local && tab !== "desktop" && <DesktopButton node={device.node_id} disabled={!reachable || device.caps.desktop === false} />}
         <button className="cx-btn" disabled={!terminals} onClick={() => openTerminal({ node: terminalNode(device) })}>{t("已有会话", "Existing sessions")}</button>
         <button className="cx-btn primary" disabled={!terminals} title={device.caps.terminals === false ? t("这台设备没有允许你打开终端。", "This device has not allowed you to open terminals.") : !reachable ? t("设备离线，恢复连接后即可打开终端。", "The device is offline. Open a terminal once it reconnects.") : undefined} onClick={() => openTerminal({ node: terminalNode(device), create: true })}><SquareTerminal size={16} aria-hidden="true" />{t("打开终端", "Open terminal")}</button>
       </div>
     </div>
-    <Tabs label={t("设备分区", "Device sections")} items={tabs.map(item => ({ to: devicePath(device, item === "overview" ? "" : item), label: labels[item], icon: tabIcons[item] }))} />
+    <Tabs label={t("设备分区", "Device sections")} items={tabs.filter(item => !local || item !== "files").map(item => ({ to: devicePath(device, item === "overview" ? "" : item), label: labels[item], icon: tabIcons[item] }))} />
     {tab === "overview" && <Overview device={device} />}
     {tab === "desktop" && <DesktopTab device={device} />}
     {tab === "files" && <Files key={device.node_id} device={device} />}
-    {tab === "browser" && <BrowserTab device={device} />}
+    {(tab === "activity" || tab === "browser") && <>
+      <AccessLog key={device.node_id + tab} initialNode={local ? "" : device.node_id} scoped initialCapability={tab === "browser" ? "browser" : ""} />
+      {!local && device.caps.browser && <BrowserTab key={device.node_id + tab} device={device} expanded={tab === "browser"} />}
+    </>}
     {tab === "access" && <AccessTab device={device} />}
   </>;
 }
 function Overview({ device }: { device: Device }) {
   const { t } = useApp();
-  const navigate = useNavigate(), openDesktop = useOpenDesktop();
+
   const local = isThis(device), reachable = local || device.online;
   const desktopOnly = !local && reachable && relationOf(device) === "host" &&
     device.caps.desktop === true && device.caps.terminals === false && device.caps.browser === false &&
     Object.entries(device.caps).every(([key, enabled]) => key === "desktop" || !enabled);
-  // The terminal is the header's primary action; these are what the device offers beyond it.
-  const rows: { cap: (typeof deviceCaps)[number]; detail: string; action: string; to: string }[] = [
-    { cap: "desktop", detail: local ? t("让其他设备查看和操作这块屏幕。", "Let your other devices see and control this screen.") : t("查看并操作它的屏幕。", "See and control its screen."), action: t("连接", "Connect"), to: devicePath(device, "desktop") },
-    { cap: "browser", detail: local ? t("让 Agent 使用这台设备上的浏览器。", "Let agents use the browser on this device.") : t("让 Agent 使用它已登录的浏览器。", "Let agents use its signed-in browser."), action: t("打开", "Open"), to: devicePath(device, "browser") },
-    { cap: "computer", detail: local ? t("让 Agent 看到屏幕并使用鼠标和键盘。", "Let agents see the screen and use the mouse and keyboard.") : t("Agent 可以看到它的屏幕并使用鼠标和键盘。", "Agents can see its screen and use the mouse and keyboard."), action: t("权限", "Access"), to: devicePath(device, "access") },
-  ];
   return <div className="cx-stack loose">
     {desktopOnly && <p className="cx-muted cx-small">{t(
       "对方只向本机共享了桌面。需要使用终端或浏览器时，请在对方设备上单独授权。",
       "This device shares only its desktop with you. Terminal and browser access must be granted separately on that device.",
     )}</p>}
-    <div className="cx-grouped-list" aria-label={t("能力", "Capabilities")}>
-      {rows.map(({ cap, detail, action, to }) => {
-        const Icon = capabilityIcons[cap], on = device.caps[cap] !== false;
-        return <section key={cap} className="cx-grouped-row" aria-label={capabilityName(cap, t)}>
-          <span className={"cx-card-icon small " + (on ? "" : "muted")}><Icon size={17} aria-hidden="true" /></span>
-          <div className="cx-grow"><strong>{capabilityName(cap, t)}</strong><small className="cx-muted">{on || local ? detail : t("这台设备没有允许你使用。", "This device has not allowed you to use it.")}</small></div>
-          {local ? <Link className="cx-btn small" to="/app/this">{t("管理", "Manage")}</Link>
-            : <button className="cx-btn small" disabled={!on || !reachable} onClick={() => cap === "desktop" ? openDesktop(device.node_id) : navigate(to)}>{action}</button>}
-        </section>;
-      })}
-    </div>
     <div className="cx-grid two">
       <Card label={t("连接", "Connection")}>
         <h3>{t("连接", "Connection")}</h3>
@@ -158,22 +147,23 @@ function DesktopTab({ device }: { device: Device }) {
     <p className="cx-muted">{t("要让其他设备查看这块屏幕，请在「能力与权限」中开启桌面共享。", "To let your other devices see this screen, turn on desktop sharing under Capabilities.")}</p></div></div>
     <div className="cx-actions"><Link className="cx-btn primary" to="/app/this">{t("管理桌面共享", "Manage desktop sharing")}</Link></div></Card>;
   const allowed = device.caps.desktop !== false;
+  if (inAndroidApp() && allowed) return <DesktopViewer key={device.node_id} target={{ node: device.node_id, local: false }} language={locale} />;
   return <div className="cx-stack">
     {!allowed && <Alert tone="warn">{t("这台设备还没开启桌面共享。在那台设备上打开「设置 → 能力与权限 → 远程桌面」并开启共享（macOS 需为 Cranibox 授予「屏幕录制」与「辅助功能」权限）。", "This device does not share its desktop yet. On that device, open Settings → Capabilities → Remote desktop and enable sharing (on macOS, allow Screen Recording and Accessibility for Cranibox).")}</Alert>}
-    {open ? <DesktopViewer target={{ node: device.node_id, local: false }} language={locale} openExternal={openExternal} onPopOut={() => { setOpen(false); void openDesktop(device.node_id); }} />
+    {open ? <DesktopViewer target={{ node: device.node_id, local: false }} language={locale} openExternal={inShell() ? openExternal : undefined} onPopOut={() => { setOpen(false); void openDesktop(device.node_id); }} />
       : <Card className="cx-stack"><div className="cx-card-head"><span className="cx-card-icon"><Monitor size={20} aria-hidden="true" /></span><div className="cx-grow"><h3>{t("远程桌面", "Remote desktop")}</h3>
         <p className="cx-muted">{t("画面经端到端加密的对等连接传输。需要对方设备已开启桌面共享。", "The screen streams over an end-to-end encrypted peer connection. The other device must have desktop sharing turned on.")}</p></div></div>
-        <div className="cx-actions"><button className="cx-btn primary" disabled={!allowed || !device.online} onClick={() => openDesktop(device.node_id)}>{t("新窗口打开", "Open in new window")}</button>
+        <div className="cx-actions"><DesktopButton node={device.node_id} variant="window" disabled={!allowed || !device.online} />
           <button className="cx-btn" disabled={!allowed || !device.online} onClick={() => setOpen(true)}>{t("在此显示", "Show here")}</button></div></Card>}
   </div>;
 }
 const directClient: DirectClient = command => request("/api/peers", command);
-function BrowserTab({ device }: { device: Device }) {
-  const { t, locale } = useApp();
-  if (isThis(device)) return <Card className="cx-stack"><div className="cx-card-head"><span className="cx-card-icon"><Globe size={20} aria-hidden="true" /></span><div className="cx-grow"><h3>{t("本机浏览器", "This device's browser")}</h3>
-    <p className="cx-muted">{t("Agent 可以使用你正在用的 Chrome（保留登录状态，每次连接由 Chrome 请你允许），或一个独立配置的托管浏览器。", "Agents can use the Chrome you already use (signed in; Chrome asks you to allow each connection), or a separate managed browser.")}</p></div></div>
-    <div className="cx-actions"><Link className="cx-btn primary" to="/app/this">{t("管理浏览器共享", "Manage browser sharing")}</Link></div></Card>;
-  if (device.caps.browser === false) return <Alert tone="warn">{t("这台设备没有共享浏览器给你。请在对方设备上开启浏览器共享，并授权本机访问。", "This device does not share its browser with you. Enable browser sharing on that device and grant this device access.")}</Alert>;
-  return <Card><BrowserTargetPanel client={directClient} node={device.node_id} language={locale} /></Card>;
+function BrowserTab({ device, expanded }: { device: Device; expanded: boolean }) {
+  const { locale, t } = useApp();
+  const [open, setOpen] = useState(expanded);
+  return <details className="cx-access-section" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>{t("浏览器会话", "Browser sessions")}</summary>
+    {open && <Card><BrowserTargetPanel client={directClient} node={device.node_id} language={locale} showCommand={false} /></Card>}
+  </details>;
 }
 function AccessTab({ device }: { device: Device }) { return <DeviceAccess device={device} />; }

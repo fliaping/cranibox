@@ -8,9 +8,9 @@ TailRemote links against the following third-party open-source library:
 |---|---|---|---|
 | **Mbed TLS** | macOS, Windows | Apache-2.0 OR GPL-2.0-or-later | https://github.com/Mbed-TLS/mbedtls |
 
-### Optional Runtime Downloads (Not Bundled)
+### Bundled Windows driver
 
-- **Virtual Display Driver** (Windows, MIT, https://github.com/VirtualDrivers/Virtual-Display-Driver): optionally downloaded and installed on demand when the user enables virtual displays.
+- **Virtual Display Driver** (Windows, MIT, https://github.com/VirtualDrivers/Virtual-Display-Driver): version 26.12.3 is bundled with CraniBox for Windows x64. See MttVDD-LICENSE.txt.
 
 ---
 

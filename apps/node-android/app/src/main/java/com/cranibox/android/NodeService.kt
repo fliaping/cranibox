@@ -37,7 +37,9 @@ class NodeService : Service() {
         scope.launch { app.adb.state.collectLatest { update() } }
         scope.launch { app.phone.connected.collectLatest { connected ->
             runCatching { app.adb.writeUsbScript() }
-            if (!connected && app.adb.state.value.startsWith("手机控制已连接")) app.adb.state.value = "助手已断开，可点击重新连接"
+            // A surviving helper can reattach through the provider without a new ADB operation.
+            if (connected) app.adb.state.value = "手机控制已连接，Agent 使用独立虚拟屏"
+            else if (app.adb.state.value.startsWith("手机控制已连接")) app.adb.state.value = "助手已断开，可点击重新连接"
             update()
         } }
         app.repository.start(scope, ApprovalNotifier(this))

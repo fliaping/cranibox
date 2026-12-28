@@ -313,6 +313,156 @@ mod access_policy {
     }
 
     #[tokio::test]
+    async fn agent_inventory_obeys_terminal_permissions_and_excludes_paths() {
+        let f = Fixture::new().await;
+        let node = &f.running.app.node;
+        let path = format!("/api/v1/mesh/nodes/{node}/terminal/agents");
+        f.store
+            .change(&f.caller, [(Capability::Terminals, Mode::Off)].into())
+            .unwrap();
+        let (status, _) = f.call("GET", &path, Value::Null).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        f.store
+            .change(&f.caller, [(Capability::Terminals, Mode::Allow)].into())
+            .unwrap();
+        let (status, result) = f.call("GET", &path, Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        let env = cranibox_agents::environment(crate::peer::home().unwrap(), PathBuf::new());
+        assert_eq!(
+            result,
+            json!({"node":node,"commands":cranibox_agents::installed_commands(&env)})
+        );
+        for name in result["commands"].as_array().unwrap() {
+            assert!(!name.as_str().unwrap().contains(['/', '\\']));
+        }
+        f.running.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn encrypted_forward_shares_one_approval_and_stops_on_revocation() {
+        use agent_workspace_runtime::{client::Fleet, forward::Forwards};
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::{TcpListener, TcpStream},
+        };
+        let f = Fixture::new().await;
+        let app = &f.running.app;
+        let listener = f
+            .running
+            .network_endpoint()
+            .listen("127.0.0.1:0".parse().unwrap())
+            .await
+            .unwrap();
+        let path = f._root.path().join("caller/peers.json");
+        let token_file = path.with_file_name("route.token");
+        let token = "b2".repeat(32);
+        agent_workspace_runtime::config::write_private(&token_file, token.as_bytes(), false)
+            .unwrap();
+        Config::update(&app.path, |c| {
+            let previous = c.grants.get(&f.caller).unwrap();
+            let mut grant = Grant::issue(
+                &token,
+                Permissions {
+                    messages: true,
+                    ..Default::default()
+                },
+            );
+            grant.peer = previous.peer.clone();
+            grant.require_verified = true;
+            c.grants.insert(f.caller.clone(), grant);
+            Ok(())
+        })
+        .unwrap();
+        Config::update(&path, |c| {
+            let mut pinned = Pinned::new(app.identity.public().clone());
+            pinned.verified = true;
+            c.routes.insert(
+                app.node.clone(),
+                Route {
+                    url: format!("http://{}", listener.address()),
+                    token_file,
+                    allow_insecure: false,
+                    local_forward_lock: None,
+                    alternatives: vec![],
+                    target_identity: Some(pinned),
+                    config_path: None,
+                },
+            );
+            Ok(())
+        })
+        .unwrap();
+        let fleet = Fleet::new(path);
+        let mut forwards = Forwards::default();
+        let service = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = service.local_addr().unwrap().port();
+        let open = json!({"action":"open", "node":app.node, "remote_port":port});
+        let policy = |mode| {
+            f.store
+                .change(&f.caller, [(Capability::PortForward, mode)].into())
+                .unwrap()
+        };
+        let denied = forwards.call(&fleet, open.clone()).await.unwrap();
+        assert_eq!(denied["error"], "capability_off", "{denied}");
+        policy(Mode::Ask);
+        let pending = forwards.call(&fleet, open.clone()).await.unwrap();
+        assert_eq!(pending["error"], "approval_required", "{pending}");
+        let request = f.store.view().unwrap().pending.pop().unwrap();
+        let operation = request.operation.unwrap();
+        assert_eq!(operation.kind, "forward.open");
+        assert_eq!(operation.summary, format!("TCP 127.0.0.1:{port}"));
+        f.approve(pending["request_id"].as_str().unwrap(), "session")
+            .await;
+        let active = forwards.call(&fleet, open.clone()).await.unwrap();
+        let addr = active["address"].as_str().unwrap();
+        assert!(addr.starts_with("127.0.0.1:"));
+        assert_eq!(forwards.call(&fleet, open.clone()).await.unwrap(), active);
+        assert_eq!(
+            forwards
+                .call(&fleet, json!({"action":"list"}))
+                .await
+                .unwrap()["forwards"][0],
+            active
+        );
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let mut first = TcpStream::connect(addr).await.unwrap();
+            let (mut remote, _) = service.accept().await.unwrap();
+            let mut second = TcpStream::connect(addr).await.unwrap();
+            let (mut other, _) = service.accept().await.unwrap();
+            first.write_all(b"hello").await.unwrap();
+            first.shutdown().await.unwrap();
+            let mut buf = Vec::new();
+            remote.read_to_end(&mut buf).await.unwrap();
+            assert_eq!(buf, b"hello");
+            remote.write_all(b"world").await.unwrap();
+            remote.shutdown().await.unwrap();
+            buf.clear();
+            first.read_to_end(&mut buf).await.unwrap();
+            assert_eq!(buf, b"world");
+            other.shutdown().await.unwrap();
+            assert_eq!(second.read(&mut [0]).await.unwrap(), 0);
+            second.write_all(b"!").await.unwrap();
+            assert_eq!(other.read_u8().await.unwrap(), b'!');
+            policy(Mode::Off);
+            assert_eq!(other.read(&mut [0]).await.unwrap(), 0);
+        })
+        .await
+        .unwrap();
+        policy(Mode::Allow);
+        let active = forwards.call(&fleet, open).await.unwrap();
+        forwards
+            .call(&fleet, json!({"action":"close","id":active["id"]}))
+            .await
+            .unwrap();
+        assert!(
+            TcpStream::connect(active["address"].as_str().unwrap())
+                .await
+                .is_err()
+        );
+        listener.shutdown().await;
+        f.running.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn desktop_reconnects_after_host_session_loss_and_respects_revocation() {
         use agent_workspace_runtime::{
             client::{Api, ApiOptions},
@@ -360,7 +510,18 @@ mod access_policy {
             f._root.path().join("caller/peers.json"),
             Some(Pinned::new(app.identity.public().clone())),
         );
-        drop(api.desktop_page(&app.node).await.unwrap());
+        let slots = app
+            .desktop_pages
+            .clone()
+            .acquire_many_owned(32)
+            .await
+            .unwrap();
+        let release = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            drop(slots);
+        };
+        let (opened, _) = tokio::join!(api.desktop_page(&app.node), release);
+        drop(opened.unwrap());
         *app.sessions.lock().unwrap() = Default::default();
         drop(api.desktop_page(&app.node).await.unwrap());
         Config::update(&app.path, |c| {

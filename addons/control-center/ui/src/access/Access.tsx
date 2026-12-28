@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router-dom';
 import { useApp } from '../app/store';
 import { useTerminalDevices } from '../app/targets';
+import { FilePermissions } from '../app/Files';
 import { Alert, capabilityName, Card, formatDeviceLabel, isThis, Pill } from '../app/ui';
 import type { Device } from '../personal/api';
 import { accessWaits, subscribeAccessWaits, type AccessWait } from './request';
@@ -19,7 +20,7 @@ function PeerModes({ node }: { node: string }) {
   const { t, api, access, accessError, refresh } = useApp();
   const peer = access?.peers.find(peer => peer.node === node);
   const [draft, setDraft] = useState<Modes | null>(null), [saving, setSaving] = useState(false), [error, setError] = useState(''), [saved, setSaved] = useState(false);
-  const modes = draft || peer?.capabilities || (access ? defaultModes : undefined);
+  const modes = draft || (access ? { ...defaultModes, ...peer?.capabilities } : undefined);
   function change(caps: Capability[], mode: Mode) { setDraft(current => ({ ...(current || modes), ...Object.fromEntries(caps.map(cap => [cap, mode])) }) as Modes); setSaved(false); }
   async function save() {
     if (!draft) return;
@@ -34,7 +35,8 @@ function PeerModes({ node }: { node: string }) {
       <div className="cx-between"><strong>{t(group.zh, group.en)}</strong><ModeControl label={t(group.zh, group.en)} value={group.caps.every(cap => modes[cap] === modes[group.caps[0]]) ? modes[group.caps[0]] : undefined} disabled={saving} change={mode => change(group.caps, mode)} /></div>
       {!group.caps.every(cap => modes[cap] === modes[group.caps[0]]) && <small className="cx-muted">{t('已逐项设置', 'Custom modes')}</small>}
       {!access?.approvals_disabled && group.risk && group.caps.some(cap => modes[cap] === 'allow') && <Alert tone="warn">{group.always ? t('即使选择允许，远程更新、模型与账号操作仍需逐次批准。', 'Remote updates, model and account access still require approval each time, even with Allow.') : t('允许后，对方无需询问即可使用这些功能。无本地界面的设备也一样，请谨慎选择。', 'Allow lets this device use these functions without asking, including on headless devices. Choose carefully.')}</Alert>}
-      <details><summary>{t('高级', 'Advanced')}</summary>{group.caps.map(cap => <div className="cx-between" key={cap}><span>{capabilityName(cap, t)}</span><ModeControl label={capabilityName(cap, t)} value={modes[cap]} disabled={saving} change={mode => change([cap], mode)} /></div>)}</details>
+      {group.id === 'port_forward' && <p className="cx-muted cx-small">{t('对方的 Agent 可通过本机回环地址访问 TCP 服务。选「询问」可以逐次核对端口。', 'The peer’s agent can reach TCP services on this device’s loopback address. Choose Ask to review the port each time.')}</p>}
+      {group.caps.length > 1 && <details><summary>{t('高级', 'Advanced')}</summary>{group.caps.map(cap => <div className="cx-between" key={cap}><span>{capabilityName(cap, t)}</span><ModeControl label={capabilityName(cap, t)} value={modes[cap]} disabled={saving} change={mode => change([cap], mode)} /></div>)}</details>}
     </section>)}
     {error && <Alert>{error}</Alert>}
     <div className="cx-actions"><button className="cx-btn primary" disabled={!draft || saving} onClick={() => void save()}>{saving ? t('保存中…', 'Saving…') : t('保存', 'Save')}</button>{saved && <span role="status">{t('已保存', 'Saved')}</span>}</div>
@@ -44,15 +46,15 @@ function PeerModes({ node }: { node: string }) {
 type Level = 'messages' | 'ask' | 'auto' | 'trusted' | 'custom';
 const levels = ['messages', 'ask', 'auto', 'trusted'] as const;
 /** Capabilities a reviewer cannot judge: an interactive stream, or ones that always ask. */
-/** Sharing models and accounts is its own decision: a level neither turns it on nor off. */
+/** Model, account and port access require separate opt-in. */
 const shared: Capability[] = ['llm', 'vault'];
 const personOnly: Capability[] = ['computer', 'update', 'llm', 'vault'];
 function levelModes(level: typeof levels[number], own: boolean): Modes {
-  return Object.fromEntries(capabilities.map(cap => [cap, cap === 'messages' ? 'allow' : level === 'messages' || ownerOnly.includes(cap) && !own ? 'off'
+  return Object.fromEntries(capabilities.map(cap => [cap, cap === 'messages' ? 'allow' : level === 'messages' || cap === 'port_forward' || ownerOnly.includes(cap) && !own ? 'off'
     : level === 'ask' || level === 'auto' && personOnly.includes(cap) ? 'ask' : 'allow'])) as Modes;
 }
 function levelOf(modes: Modes, own: boolean): Level {
-  return levels.find(level => capabilities.every(cap => shared.includes(cap) || levelModes(level, own)[cap] === modes[cap])) || 'custom';
+  return levels.find(level => capabilities.every(cap => shared.includes(cap) || levelModes(level, own)[cap] === (modes[cap] ?? 'off'))) || 'custom';
 }
 function levelText(level: Level, t: (zh: string, en: string) => string): [string, string] {
   return level === 'messages' ? [t('仅消息', 'Messages only'), t('只能给这台设备发消息和任务。', 'It can only send this device messages and tasks.')]
@@ -70,7 +72,7 @@ export function AccessLevel({ node, own, compact }: { node: string; own: boolean
   const current = levelOf(modes, own);
   async function choose(level: typeof levels[number]) {
     setSaving(true); setError('');
-    try { await api.call('PUT', '/access/' + encodeURIComponent(node), { ...levelModes(level, own), ...Object.fromEntries(shared.map(cap => [cap, modes![cap]])) }); await refresh(); }
+    try { await api.call('PUT', '/access/' + encodeURIComponent(node), { ...levelModes(level, own), ...Object.fromEntries(shared.map(cap => [cap, modes![cap]])), port_forward: level === 'messages' ? 'off' : modes!.port_forward ?? 'off' }); await refresh(); }
     catch (problem) { setError(problem instanceof Error ? problem.message : String(problem)); }
     finally { setSaving(false); }
   }
@@ -97,7 +99,8 @@ export function DeviceAccess({ device }: { device: Device }) {
   const { t, access, thisDevice } = useApp(), { displayName } = useTerminalDevices();
   if (isThis(device)) return <div className="cx-access-stack">
     <Card label={t('访问', 'Access')}><h2>{t('谁可以使用这台设备', 'Who may use this device')}</h2><AccessLevels /></Card>
-    <details className="cx-access-section"><summary>{t('自动审核与操作记录', 'Automatic review and operation log')}</summary><AutoReview /><AccessLog /></details>
+    <FilePermissions />
+    <AutoReview />
   </div>;
   const name = displayName(device.node_id), own = device.same_identity !== false;
   const modes = access?.peers.find(peer => peer.node === device.node_id)?.capabilities || defaultModes;
@@ -107,12 +110,13 @@ export function DeviceAccess({ device }: { device: Device }) {
       <AccessLevel node={device.node_id} own={own} />
       <details className="cx-access-section" open={levelOf(modes, own) === 'custom' || undefined}><summary>{t('逐项设置', 'Set item by item')}</summary><PeerModes key={device.node_id} node={device.node_id} /></details>
     </Card>
+    <FilePermissions peer={device.node_id} />
     <Card label={t('反方向', 'The other direction')}>
       <h2>{t('你可以在 ' + name + ' 上…', 'You can use ' + name + ' to…')}</h2>
       <p className="cx-muted">{t('由 ' + name + ' 决定，这里改不了。在那台设备上打开 Cranibox：设备 › ' + (thisDevice?.name || t('这台设备', 'this device')) + ' › 权限，选择「自动审核」或其他访问级别。', name + ' decides this; it cannot be changed here. On that device open Cranibox: Devices › ' + (thisDevice?.name || 'this device') + ' › Permissions, and choose “Automatic review” or another access level.')}</p>
     </Card>
     <Grants node={device.node_id} />
-    <details className="cx-access-section"><summary>{t('自动审核与操作记录', 'Automatic review and operation log')}</summary><AutoReview /><AccessLog key={device.node_id} initialNode={device.node_id} /></details>
+    <details className="cx-access-section"><summary>{t('自动审核', 'Automatic review')}</summary><AutoReview /></details>
   </div>;
 }
 
@@ -289,9 +293,31 @@ function JevScale({ value, change }: { value: JevThresholds; change: (value: Jev
   </fieldset>;
 }
 
-export function AccessLog({ initialNode = '' }: { initialNode?: string }) {
+function ActivitySummary({ entries }: { entries: AuditEntry[] }) {
+  const { t } = useApp();
+  const counts = { done: 0, blocked: 0, failed: 0 };
+  for (const entry of entries) {
+    if (entry.result === 'ok') counts.done++;
+    else if (entry.result === 'refused' || entry.result === 'rate_limited') counts.blocked++;
+    else counts.failed++;
+  }
+  const outcomes = [
+    { label: t('完成', 'Done'), value: counts.done, color: 'var(--accent)' },
+    { label: t('被阻止', 'Blocked'), value: counts.blocked, color: 'var(--warn)' },
+    { label: t('失败', 'Failed'), value: counts.failed, color: 'var(--bad)' },
+  ];
+  return <section className="cx-activity-summary" aria-label={t('操作结果分布', 'Operation outcomes')}>
+    <div className="cx-between"><strong>{t('当前显示 ' + entries.length + ' 条记录', entries.length === 1 ? '1 record shown' : entries.length + ' records shown')}</strong>
+      <span className="cx-muted">{t('最近一次 ', 'Latest ') + new Date(entries[0].at * 1000).toLocaleString()}</span>
+    </div>
+    <div className="cx-activity-bar" aria-hidden="true">{outcomes.map(item => <span key={item.label} style={{ flex: item.value, backgroundColor: item.color }} />)}</div>
+    <div className="cx-actions">{outcomes.map(item => <span key={item.label}><i style={{ backgroundColor: item.color }} />{item.label} {item.value}</span>)}</div>
+  </section>;
+}
+
+export function AccessLog({ initialNode = '', scoped = false, initialCapability = '' }: { initialNode?: string; scoped?: boolean; initialCapability?: string }) {
   const { t, api, access } = useApp(), { displayName } = useTerminalDevices();
-  const [node, setNode] = useState(initialNode), [capability, setCapability] = useState(''), [kind, setKind] = useState(''), [risk, setRisk] = useState(''), [result, setResult] = useState(''), [search, setSearch] = useState(''), [q, setQ] = useState('');
+  const [node, setNode] = useState(initialNode), [capability, setCapability] = useState(initialCapability), [kind, setKind] = useState(scoped ? 'operations' : ''), [risk, setRisk] = useState(''), [result, setResult] = useState(''), [search, setSearch] = useState(''), [q, setQ] = useState('');
   const [data, setData] = useState<AuditView | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false), [more, setMore] = useState(false), [open, setOpen] = useState<AuditEntry | null>(null);
   const generation = useRef(0);
   async function load(before?: number) {
@@ -316,18 +342,26 @@ export function AccessLog({ initialNode = '' }: { initialNode?: string }) {
   const who = (entry: AuditEntry) => entry.name && entry.name !== entry.from ? entry.name : entry.from ? displayName(entry.from) : t('本机', 'This device');
   return <Card label={t('操作记录', 'Operation log')}>
     <div className="cx-between"><h2>{t('操作记录', 'Operation log')}</h2><button className="cx-btn small" disabled={busy} onClick={() => void load()}>{t('刷新', 'Refresh')}</button></div>
+    {scoped && <>
+      <p className="cx-muted cx-small">{initialNode ? t('本机收到的操作请求，来自 ' + displayName(initialNode), 'Operations on this device from ' + displayName(initialNode)) : t('本机收到的操作请求', 'Operations on this device from peers')}</p>
+      <div className="cb-filters">
+        {['', 'browser', 'computer', 'desktop', 'terminals', 'exec', 'port_forward'].map(cap =>
+          <button key={cap} className="cx-btn small" aria-pressed={cap === capability} onClick={() => setCapability(cap)}>{cap === 'browser' ? 'Browser Use' : cap ? capabilityName(cap, t) : t('全部', 'All')}</button>)}
+      </div>
+    </>}
     <form className="cx-access-search" role="search" onSubmit={event => { event.preventDefault(); setQ(search.trim()); }}>
       <input type="search" aria-label={t('搜索记录', 'Search the log')} placeholder={t('搜索命令、文件、设备或原因', 'Search commands, files, devices or reasons')} value={search} onChange={event => { setSearch(event.target.value); if (!event.target.value) setQ(''); }} />
       <button className="cx-btn small" type="submit">{t('搜索', 'Search')}</button>
     </form>
-    <div className="cx-access-filters"><label className="cx-field">{t('设备', 'Device')}<select value={node} onChange={event => setNode(event.target.value)}><option value="">{t('全部设备', 'All devices')}</option>{access?.peers.map(peer => <option key={peer.node} value={peer.node}>{displayName(peer.node)}</option>)}</select></label>
-      <label className="cx-field">{t('能力', 'Capability')}<select value={capability} onChange={event => setCapability(event.target.value)}><option value="">{t('全部能力', 'All capabilities')}</option>{capabilities.map(cap => <option key={cap} value={cap}>{capabilityName(cap, t)}</option>)}</select></label>
+    <div className="cx-access-filters"><label className="cx-field" hidden={scoped && !!initialNode}>{t('设备', 'Device')}<select value={node} onChange={event => setNode(event.target.value)}><option value="">{t('全部设备', 'All devices')}</option>{access?.peers.map(peer => <option key={peer.node} value={peer.node}>{displayName(peer.node)}</option>)}</select></label>
+      <label hidden={scoped} className="cx-field">{t('能力', 'Capability')}<select value={capability} onChange={event => setCapability(event.target.value)}><option value="">{t('全部能力', 'All capabilities')}</option>{capabilities.map(cap => <option key={cap} value={cap}>{capabilityName(cap, t)}</option>)}</select></label>
       <label className="cx-field">{t('类型', 'Type')}<select value={kind} onChange={event => setKind(event.target.value)}><option value="">{t('全部记录', 'Everything')}</option><option value="operations">{t('远程操作', 'Remote operations')}</option><option value="access">{t('批准与设置', 'Approvals & settings')}</option></select></label>
       <label className="cx-field">{t('风险', 'Risk')}<select value={risk} onChange={event => setRisk(event.target.value)}><option value="">{t('全部风险', 'Any risk')}</option><option value="danger">{t('高风险', 'High risk')}</option><option value="change">{t('修改', 'Changes')}</option><option value="read">{t('只读', 'Read only')}</option></select></label>
       <label className="cx-field">{t('结果', 'Result')}<select value={result} onChange={event => setResult(event.target.value)}><option value="">{t('全部结果', 'Any result')}</option><option value="ok">{t('已完成', 'Done')}</option><option value="failed">{t('失败', 'Failed')}</option><option value="blocked">{t('被阻止或拒绝', 'Blocked or denied')}</option><option value="approved">{t('已批准', 'Approved')}</option></select></label></div>
-    <p className="cx-muted">{t('其他设备在本机做的每个操作都记在这里，由本机保存并逐条校验，无法被对方修改。命令中的密码、令牌等敏感内容会被隐藏。点「详情」查看完整参数、结果和审核依据。', 'Every operation another device performs here is recorded and chained on this device; the other device cannot change it. Passwords, tokens and similar values are hidden. Open Details for the full arguments, result and why it was allowed.')}</p>
+    <p hidden={scoped} className="cx-muted">{t('其他设备在本机做的每个操作都记在这里，由本机保存并逐条校验，无法被对方修改。命令中的密码、令牌等敏感内容会被隐藏。点「详情」查看完整参数、结果和审核依据。', 'Every operation another device performs here is recorded and chained on this device; the other device cannot change it. Passwords, tokens and similar values are hidden. Open Details for the full arguments, result and why it was allowed.')}</p>
     {error && <Alert>{error}</Alert>}
     {data && <><p role="status"><Pill tone={data.verified ? 'good' : 'bad'}>{data.verified ? t('记录完整', 'Log verified') : t('记录可能被篡改（第 ' + data.broken_index + ' 条）', 'Log may have been tampered with (entry ' + data.broken_index + ')')}</Pill></p>
+      {scoped && kind === 'operations' && shown.length > 0 && <ActivitySummary entries={shown} />}
       <ul className="cx-access-log">{shown.map(entry => <LogEntry key={entry.index} entry={entry} who={who(entry)} open={() => setOpen(entry)} />)}</ul>
       {!shown.length && <p className="cx-muted">{t('暂无记录', 'No entries')}</p>}
       {more && <button className="cx-btn" disabled={busy} onClick={() => void load(data.next_before ?? data.entries.at(-1)?.index)}>{t('更早记录', 'Older entries')}</button>}

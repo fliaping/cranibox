@@ -43,6 +43,33 @@ async function viewer(page: Page, status: Record<string, unknown>, race = false)
   return { changes, errors };
 }
 
+for (const platform of ['windows', 'linux', 'macos']) {
+  test(platform + ' offers focused window moves across displays', async ({ page }) => {
+    const primary = { ...virtual, id: 'primary', name: 'Main', isVirtual: false };
+    const { errors } = await viewer(page, { platform, displays: [virtual, primary], connections: 1 });
+    await page.locator('#displayButton').evaluate(b => b.click());
+    if (platform === 'macos') {
+      await expect(page.getByText('Bring focused window here')).toHaveCount(1);
+    } else {
+      await expect(page.getByText('Move window to previous display')).toHaveCount(1);
+      await expect(page.getByText('Move window to next display')).toHaveCount(1);
+      const keys = await page.evaluate(async base => {
+        const { installInput } = await import(base + 'input.js');
+        const keys: string[] = [];
+        const input = installInput({ stage: document.createElement('div'), zoom: {}, touchViewer: false,
+          softKeyboard: document.createElement('textarea'), send: (event: any) => {
+            if (event.type === 'key') keys.push(event.action + ' ' + event.code);
+            return true;
+          } });
+        input.moveWindow('right');
+        return keys;
+      }, base);
+      expect(keys).toEqual(['down MetaLeft','down ShiftLeft','down ArrowRight','up ArrowRight','up ShiftLeft','up MetaLeft']);
+    }
+    expect(errors).toEqual([]);
+  });
+}
+
 for (const platform of ['macos', 'windows', 'linux']) {
   test(platform + ' creates one display for the viewer window before making an offer', async ({ page }) => {
     const { changes, errors } = await viewer(page, { platform, virtualDisplayDriverInstalled: true });
@@ -128,7 +155,37 @@ test('KWin uses the viewport in even pixels on Retina for an added output', asyn
   expect(changes).toEqual([{width: 1366, height: 768, hiDPI: false, ifEmpty: true}]);
 });
 
-test('KWin primary renegotiates once without creating or deleting a Portal display', async ({ page }) => {
+test('a stalled KWin decoder asks for a frame before reconnecting and ignores hidden tabs', async ({ page }) => {
+  await viewer(page, { platform: 'linux', kwinVirtual: true, displays: [virtual] });
+  const events = await page.evaluate(async base => {
+    const { createPresentationWatchdog } = await import(base + 'presentation-watchdog.js');
+    const events: string[] = [];
+    let visible = true;
+    let tick: () => Promise<void>;
+    const original = window.setInterval;
+    window.setInterval = ((fn: () => Promise<void>) => { tick = fn; return -1; }) as typeof window.setInterval;
+    const watchdog = createPresentationWatchdog({
+      video: { paused: false, srcObject: {}, requestVideoFrameCallback: () => 1 },
+      isSessionActive: () => true,
+      getVisibilityState: () => visible ? 'visible' : 'hidden',
+      expectContinuousFrames: true,
+      readDiag: async () => ({ framesDecoded: 10 }),
+      onRequestKeyframe: () => events.push('keyframe'),
+      onReconnect: () => events.push('reconnect'),
+    });
+    try { watchdog.start(); } finally { window.setInterval = original; }
+    await tick!(); await tick!();
+    visible = false;
+    await tick!(); await tick!();
+    visible = true;
+    await tick!(); await tick!(); await tick!();
+    watchdog.stop();
+    return events;
+  }, base);
+  expect(events).toEqual(['keyframe', 'keyframe', 'reconnect']);
+});
+
+test('KWin primary resizes the active stream without disconnecting or taking over a shared display', async ({ page }) => {
   const primary = { ...virtual, id: 'Virtual-0', isVirtual: false, resizeOnOffer: true };
   const { changes } = await viewer(page, { platform: 'linux', kwinVirtual: true, displays: [primary] });
   await expect(page).toHaveURL(base + 'display/Virtual-0');
@@ -139,8 +196,12 @@ test('KWin primary renegotiates once without creating or deleting a Portal displ
     const state = {platform:'linux', kwinVirtual:true, connections:1, sessions:[{id:'one'}], displays:[primary]};
     const schedule = virtualResizeController({
       current: () => ({id: primary.id, sessionID:'one', generation:1}), delay:10,
-      request: async (path: string) => { if (path !== '/api/status') events.push(path); return state; },
-      changed: (output: {reconnectRequired: boolean}) => events.push(output.reconnectRequired ? 'connect' : 'unexpected'),
+      request: async (path: string, method: string, body: Record<string, number>) => {
+        if (path === '/api/status') return state;
+        events.push([method, path, body.desktopWidth, body.desktopHeight].join(' '));
+        return { desktopResized: true };
+      },
+      changed: (output: {reconnectRequired?: boolean}) => events.push(output.reconnectRequired ? 'connect' : 'resized'),
       failed: () => events.push('failed'),
     });
     const tick = () => new Promise(resolve => setTimeout(resolve, 70));
@@ -151,7 +212,7 @@ test('KWin primary renegotiates once without creating or deleting a Portal displ
     schedule(); await tick();
     return events;
   }, {base, primary});
-  expect(events).toEqual(['connect']);
+  expect(events).toEqual(['POST /api/sessions/one/stream 1200 750', 'resized']);
 });
 
 for (const platform of ['macos', 'windows']) {

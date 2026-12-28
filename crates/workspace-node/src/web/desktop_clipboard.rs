@@ -164,14 +164,23 @@ async fn handle_pull_files(page: &Page, body: Value, cancel: CancellationToken) 
         manual: bool,
     }
     let req: PullFilesReq = serde_json::from_value(body)?;
-    ensure!(!req.files.is_empty() && req.files.len() <= 32, "Invalid remote file list");
+    ensure!(
+        !req.files.is_empty() && req.files.len() <= 32,
+        "Invalid remote file list"
+    );
     let cap = if req.manual {
         MANUAL_PULL_MAX_BYTES
     } else {
         AUTO_PULL_MAX_BYTES
     };
-    let declared_total: u64 = req.files.iter().fold(0u64, |acc, f| acc.saturating_add(f.size));
-    ensure!(declared_total <= cap, "Files exceed clipboard sync size limit");
+    let declared_total: u64 = req
+        .files
+        .iter()
+        .fold(0u64, |acc, f| acc.saturating_add(f.size));
+    ensure!(
+        declared_total <= cap,
+        "Files exceed clipboard sync size limit"
+    );
 
     let root = std::env::temp_dir().join("cranibox-clipboard");
     let _ = tokio::task::spawn_blocking({
@@ -262,12 +271,14 @@ async fn handle_push(page: &Page, body: Value, cancel: CancellationToken) -> Res
             let uploaded = page
                 .remote_upload(headers, Body::from(png), cancel.clone())
                 .await?;
-            let stored = uploaded["path"]
-                .as_str()
-                .unwrap_or(&filename)
-                .to_owned();
-            page.remote_json("POST", "/api/clipboard", Some(json!({ "files": [stored] })), cancel)
-                .await?;
+            let stored = uploaded["path"].as_str().unwrap_or(&filename).to_owned();
+            page.remote_json(
+                "POST",
+                "/api/clipboard",
+                Some(json!({ "files": [stored] })),
+                cancel,
+            )
+            .await?;
             page.set_clipboard_seq(snap.seq.clone()).await;
             Ok(json!({ "ok": true, "kind": "image", "seq": snap.seq }))
         }
@@ -371,9 +382,15 @@ fn collect_local_entries(roots: &[PathBuf]) -> Result<UploadPlan> {
             format!("{rel_prefix}/{name}")
         };
         if meta.is_file() {
-            ensure!(entries.len() < PUSH_FILES_MAX_COUNT, "Too many files in clipboard (max 64)");
+            ensure!(
+                entries.len() < PUSH_FILES_MAX_COUNT,
+                "Too many files in clipboard (max 64)"
+            );
             *total_bytes = total_bytes.saturating_add(meta.len());
-            ensure!(*total_bytes <= PUSH_FILES_MAX_BYTES, "Clipboard files exceed 512 MiB limit");
+            ensure!(
+                *total_bytes <= PUSH_FILES_MAX_BYTES,
+                "Clipboard files exceed 512 MiB limit"
+            );
             entries.push(UploadEntry {
                 disk_path: path.to_path_buf(),
                 name,
@@ -383,13 +400,14 @@ fn collect_local_entries(roots: &[PathBuf]) -> Result<UploadPlan> {
             });
         } else if meta.is_dir() {
             let mut children = Vec::new();
-            for item in std::fs::read_dir(path)? {
-                if let Ok(item) = item {
-                    children.push(item.path());
-                }
+            for item in std::fs::read_dir(path)?.flatten() {
+                children.push(item.path());
             }
             if children.is_empty() {
-                ensure!(entries.len() < PUSH_FILES_MAX_COUNT, "Too many entries in clipboard (max 64)");
+                ensure!(
+                    entries.len() < PUSH_FILES_MAX_COUNT,
+                    "Too many entries in clipboard (max 64)"
+                );
                 entries.push(UploadEntry {
                     disk_path: path.to_path_buf(),
                     name,
@@ -417,9 +435,15 @@ fn collect_local_entries(roots: &[PathBuf]) -> Result<UploadPlan> {
             continue;
         };
         if meta.is_file() {
-            ensure!(entries.len() < PUSH_FILES_MAX_COUNT, "Too many files in clipboard (max 64)");
+            ensure!(
+                entries.len() < PUSH_FILES_MAX_COUNT,
+                "Too many files in clipboard (max 64)"
+            );
             total_bytes = total_bytes.saturating_add(meta.len());
-            ensure!(total_bytes <= PUSH_FILES_MAX_BYTES, "Clipboard files exceed 512 MiB limit");
+            ensure!(
+                total_bytes <= PUSH_FILES_MAX_BYTES,
+                "Clipboard files exceed 512 MiB limit"
+            );
             entries.push(UploadEntry {
                 disk_path: root.clone(),
                 name: name.to_owned(),
@@ -511,6 +535,9 @@ mod tests {
     #[test]
     fn header_percent_encoding_preserves_utf8_names() {
         assert_eq!(percent_encode_header("report-1.pdf"), "report-1.pdf");
-        assert_eq!(percent_encode_header("报告 1.png"), "%E6%8A%A5%E5%91%8A%201.png");
+        assert_eq!(
+            percent_encode_header("报告 1.png"),
+            "%E6%8A%A5%E5%91%8A%201.png"
+        );
     }
 }

@@ -17,9 +17,10 @@ pub enum Capability {
     Activity,
     Llm,
     Vault,
+    PortForward,
 }
 impl Capability {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Messages,
         Self::Terminals,
         Self::Exec,
@@ -32,6 +33,7 @@ impl Capability {
         Self::Activity,
         Self::Llm,
         Self::Vault,
+        Self::PortForward,
     ];
     pub fn requires_approval(self) -> bool {
         matches!(self, Self::Update | Self::Llm | Self::Vault)

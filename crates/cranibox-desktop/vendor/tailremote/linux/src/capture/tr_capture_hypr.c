@@ -567,6 +567,12 @@ void tr_capture_set_kwin_size(tr_capture_t *cap, uint32_t width, uint32_t height
     cap->kwin_height = height;
 }
 
+tr_capture_pw_t *tr_capture_kwin_stream_ref(tr_capture_t *cap) {
+    if (!cap || !cap->use_portal || cap->portal_is_virtual ||
+        strcmp(cap->display_id, "Virtual-0") || !tr_capture_kwin_virtual()) return NULL;
+    return tr_capture_pw_ref(cap->pw_cap);
+}
+
 void tr_capture_set_show_cursor(tr_capture_t *cap, bool show) {
     if (!cap) {
         return;

@@ -1,6 +1,7 @@
 #include "tr_host_internal.h"
 #include "capture/drm/tr_capture_hdr_display.h"
 #include "capture/tr_portal_session.h"
+#include "capture/tr_capture_pipewire.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -327,6 +328,30 @@ void tr_host_handle_session_routes(tr_host_t *host, tailhttp_conn_t *conn,
         }
         tr_capture_t *cap = NULL;
         bool show_cursor = false;
+        const tr_jv_t *dw = tr_jv_get(body, "desktopWidth");
+        const tr_jv_t *dh = tr_jv_get(body, "desktopHeight");
+        int64_t requested_w = tr_jv_i64(dw, 0), requested_h = tr_jv_i64(dh, 0);
+        tr_capture_pw_t *kwin_stream = NULL;
+        if (dw || dh) {
+            if (!tr_jv_is_int(dw) || !tr_jv_is_int(dh) || requested_w < 640 || requested_w > 8192 ||
+                requested_h < 480 || requested_h > 8192 || (requested_w & 1) || (requested_h & 1)) {
+                pthread_mutex_unlock(&host->mu);
+                tr_json_free(body);
+                tailhttp_send_error(conn, 400, "Invalid desktop size", NULL, false);
+                return;
+            }
+            bool exclusive = !host->pending_offers && atomic_load(&s->connected);
+            for (int i = 0; i < TR_MAX_SESSIONS; ++i) {
+                if (host->sessions[i] && host->sessions[i] != s) exclusive = false;
+            }
+            if (exclusive) kwin_stream = tr_capture_kwin_stream_ref(s->cap);
+            if (!kwin_stream) {
+                pthread_mutex_unlock(&host->mu);
+                tr_json_free(body);
+                tailhttp_send_error(conn, 409, "Desktop is not an exclusive KWin output", NULL, false);
+                return;
+            }
+        }
         if (has_fps || has_bitrate || has_cursor || update_size) {
             pthread_mutex_lock(&s->media_mu);
             if (update_size) {
@@ -352,13 +377,23 @@ void tr_host_handle_session_routes(tr_host_t *host, tailhttp_conn_t *conn,
         if (cap) {
             if (has_cursor) tr_capture_set_show_cursor(cap, show_cursor);
             if (has_fps) tr_capture_set_fps(cap, new_fps);
-            if (update_size) tr_capture_request_settle(cap);
+            if (update_size && !kwin_stream) tr_capture_request_settle(cap);
         }
         if (has_bitrate && s->rtc) {
             tailrtc_set_bitrate_limits(s->rtc, 300000u, new_cap);
         }
         pthread_mutex_unlock(&host->mu);
         tr_json_free(body);
+        if (kwin_stream) {
+            // Never wait on PipeWire while holding the host/session locks. A
+            // concurrent disconnect stops the stream and wakes the size waiter.
+            bool applied = tr_capture_pw_set_size(kwin_stream, (uint32_t)requested_w,
+                                                  (uint32_t)requested_h, 0, 1500);
+            tr_capture_pw_unref(kwin_stream);
+            const char *result = applied ? "{\"desktopResized\":true}" : "{\"desktopResized\":false}";
+            tailhttp_send_json(conn, 200, result, strlen(result), NULL);
+            return;
+        }
         const char *json = update_size ? "{\"maxSizeApplied\":true}" : "{}";
         tailhttp_send_json(conn, 200, json, strlen(json), NULL);
         return;

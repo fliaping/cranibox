@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,11 +77,13 @@ fun PhoneScreen(onPreview: () -> Unit, snackbar: SnackbarHostState, model: Phone
     val status by model.app.status.collectAsState()
     val phone by model.app.adb.state.collectAsState()
     val busy by model.app.adb.busy.collectAsState()
+    val paired by model.app.adb.paired.collectAsState()
     val connected by model.app.phone.connected.collectAsState()
     val paused by model.paused.collectAsState()
     var code by remember { mutableStateOf("") }
     var pairPort by remember { mutableStateOf("") }
     var connectPort by remember { mutableStateOf("") }
+    var managePairing by remember(paired) { mutableStateOf(false) }
     val nodeOn = status == "节点运行中" || status.endsWith("…")
     fun service(action: String? = null, pairCode: String? = null, port: Int? = null) {
         context.startForegroundService(Intent(context, NodeService::class.java).apply {
@@ -94,6 +97,11 @@ fun PhoneScreen(onPreview: () -> Unit, snackbar: SnackbarHostState, model: Phone
         if (value.isEmpty()) return null
         val port = value.toIntOrNull()
         return port?.takeIf { it in 1..65535 }
+    }
+    // Retry once when the owner visits this tab. Losing the connection or forgetting
+    // a pairing should never create a background retry loop.
+    LaunchedEffect(nodeOn, paused) {
+        if (nodeOn && paired && !connected && !paused && !busy) service(NodeService.CONNECT)
     }
     Column(Modifier.fillMaxSize()) {
         TopAppBar(title = { Text(stringResource(R.string.tab_phone)) })
@@ -119,12 +127,13 @@ fun PhoneScreen(onPreview: () -> Unit, snackbar: SnackbarHostState, model: Phone
                 }
             }
             Card(colors = CardDefaults.cardColors(containerColor = if (paused) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainer)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(if (paused) "Agent 已暂停" else if (connected) "Agent 控制已就绪" else "Agent 控制尚未就绪", style = MaterialTheme.typography.titleMedium)
                     Text(
                         if (paused) "远端 Agent 无法操作这台手机，需在本机恢复。"
                         else if (!nodeOn) "先启动节点，再连接手机控制。"
-                        else if (!connected) "完成下方的无线调试配对后，仍需节点授权与租约。"
+                        else if (!connected && paired) "已配对，请保持系统无线调试开启。"
+                        else if (!connected) "请在下方完成无线调试配对。"
                         else "通知栏也可随时停止。",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -134,21 +143,40 @@ fun PhoneScreen(onPreview: () -> Unit, snackbar: SnackbarHostState, model: Phone
                 }
             }
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(R.string.preview_title), style = MaterialTheme.typography.titleMedium)
-                    Text(stringResource(R.string.preview_readonly), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    AndroidView(
-                        factory = { AgentScreenView(it) },
-                        modifier = Modifier.fillMaxWidth().height(220.dp),
-                    )
-                    FilledTonalButton(onClick = onPreview, modifier = Modifier.fillMaxWidth()) { Text("查看完整画面") }
+                    if (connected) {
+                        val hasFrame by model.app.phone.hasFrame.collectAsState(model.app.phone.frames.value != null)
+                        if (!hasFrame) {
+                            Text(stringResource(R.string.preview_waiting))
+                        } else {
+                            Text(stringResource(R.string.preview_readonly), style = MaterialTheme.typography.bodySmall)
+                            AndroidView(factory = { AgentScreenView(it) }, modifier = Modifier.fillMaxWidth().height(220.dp))
+                        }
+                        FilledTonalButton(onClick = onPreview, modifier = Modifier.fillMaxWidth()) {
+                            Text(stringResource(if (!hasFrame && !paused) R.string.preview_launch else R.string.preview_full))
+                        }
+                    } else {
+                        Text(phone, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        if (paired && nodeOn) {
+                            FilledTonalButton(onClick = { service(NodeService.CONNECT) }, enabled = !busy && !paused) {
+                                Text(stringResource(R.string.preview_reconnect))
+                            }
+                        }
+                    }
                 }
             }
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) pairing@{
                     Text(stringResource(R.string.wireless_pair), style = MaterialTheme.typography.titleMedium)
-                    Text(phone, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (paired) {
+                        Text(stringResource(if (connected) R.string.wireless_connected else R.string.wireless_paired))
+                        TextButton(onClick = { managePairing = !managePairing }) {
+                            Text(stringResource(if (managePairing) R.string.wireless_collapse else R.string.wireless_manage))
+                        }
+                        if (!managePairing) return@pairing
+                    }
                     Text(stringResource(R.string.wireless_step1), style = MaterialTheme.typography.titleSmall)
                     Text(stringResource(R.string.wireless_step1_hint), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     FilledTonalButton(onClick = {

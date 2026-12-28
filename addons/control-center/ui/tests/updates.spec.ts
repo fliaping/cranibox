@@ -69,11 +69,20 @@ test('self managed: channels, progress, restart failures and confirmed target ve
     await page.clock.runFor(2000);
     await expect(panel).toContainText(text);
   }
+  // A restart poll reads both the individual update and the device status. The
+  // next timer is armed only after the second response, even when it fails.
+  async function restartPoll(status: number) {
+    const response = page.waitForResponse(res => new URL(res.url()).pathname === '/api/v1/app/update');
+    await page.clock.runFor(2000);
+    const result = await response;
+    expect(result.status()).toBe(status);
+    await result.finished();
+  }
   model.data.status!.phase = 'activated';
-  await page.clock.runFor(2000);
+  await restartPoll(200);
   await expect(panel).toContainText('Restarting…');
   model.offline = true;
-  await page.clock.runFor(2000);
+  await restartPoll(502);
   await expect(panel).toContainText('Restarting…');
   await expect(panel.getByRole('alert')).toHaveCount(0);
   model.offline = false; model.missing = true;
@@ -87,7 +96,8 @@ test('self managed: channels, progress, restart failures and confirmed target ve
   Object.assign(model.data.runtime, { can_update: true, reasons: [] });
   await expect(panel.getByText('Updated', { exact: true })).toHaveCount(0);
   model.data.runtime.state = 'confirmed'; model.data.runtime.version = '1.1.0';
-  await page.clock.runFor(2000);
+  await restartPoll(200);
+  await expect(panel).toContainText('Confirmed');
   await expect(panel.getByText('Updated', { exact: true })).toHaveCount(0);
   model.data.runtime.version = '1.2.0';
   await page.clock.runFor(2000);

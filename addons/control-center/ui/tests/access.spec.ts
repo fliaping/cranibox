@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 const remote = 'node-1a43abcdef0123456789abcdef012345';
-const caps = ['messages', 'terminals', 'exec', 'projects', 'desktop', 'computer', 'browser', 'update', 'spaces', 'activity', 'llm', 'vault'];
+const caps = ['messages', 'terminals', 'exec', 'projects', 'desktop', 'computer', 'browser', 'update', 'spaces', 'activity', 'llm', 'vault', 'port_forward'];
 const modes = () => Object.fromEntries(caps.map(cap => [cap, 'ask']));
 const request = (id: string, capability = 'terminals') => ({ id, from: remote, name: 'Design Mac', capability, state: 'pending', created_at: Math.floor(Date.now() / 1000), expires_at: Math.floor(Date.now() / 1000) + 120, path: { text: 'UNTRUSTED REQUESTER TEXT' } });
 async function mockAccess(page: Page) {
@@ -115,14 +115,16 @@ for (const lang of ['en', 'zh-cn']) for (const width of [375, 1280]) {
     await expect(group.getByRole('alert')).toContainText(zh ? '无需询问' : 'without asking');
     await group.getByText(zh ? '高级' : 'Advanced', { exact: true }).click();
     await group.getByRole('group', { name: zh ? '执行命令' : 'Run commands', exact: true }).getByRole('button', { name: zh ? '关闭' : 'Off', exact: true }).click();
-    for (const name of [zh ? '远程更新' : 'Remote updates', zh ? '模型与账号' : 'Models & accounts']) {
-      const risky = page.getByRole('region', { name, exact: true });
+    const forwarding = page.getByRole('region', { name: zh ? '端口转发' : 'Port forwarding', exact: true });
+    await forwarding.getByRole('button', { name: zh ? '关闭' : 'Off', exact: true }).click();
+    {
+      const risky = page.getByRole('region', { name: zh ? '远程更新' : 'Remote updates', exact: true });
       await risky.getByRole('button', { name: zh ? '允许' : 'Allow', exact: true }).first().click();
       await expect(risky.getByRole('alert')).toContainText(zh ? '仍需逐次批准' : 'each time');
     }
     await page.getByRole('button', { name: zh ? '保存' : 'Save', exact: true }).click();
     await expect(page.getByRole('status').filter({ hasText: zh ? '已保存' : 'Saved' })).toBeVisible();
-    expect(state.saved[0]).toMatchObject({ terminals: 'allow', exec: 'off', projects: 'allow', update: 'allow', llm: 'allow', vault: 'allow' });
+    expect(state.saved[0]).toMatchObject({ terminals: 'allow', exec: 'off', projects: 'ask', update: 'allow', llm: 'ask', vault: 'ask', port_forward: 'off' });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 }
@@ -200,7 +202,7 @@ for (const outcome of ['approved', 'denied', 'expired', 'off']) {
     const state = await mockAccess(page); state.blocked = outcome === 'off' ? 'off' : 'ask';
     await openDevice(page, 'browser');
     await page.getByRole('button', { name: 'Check target browser', exact: true }).click();
-    const status = page.locator('.direct-grant-form .cx-access-banner');
+    const status = page.getByRole('region', { name: 'Target browser' }).locator('.cx-access-banner');
     if (outcome === 'off') {
       await expect(status).toContainText('This capability is off'); await expect(status).toContainText('Open Design Mac → Access');
     } else {
@@ -274,10 +276,10 @@ test('Chinese requester waits and retries after approval', async ({ page }) => {
   const state = await mockAccess(page); state.blocked = 'ask';
   await openDevice(page, 'browser', 'zh-cn');
   await page.getByRole('button', { name: '检查目标浏览器', exact: true }).click();
-  await expect(page.locator('.direct-grant-form')).toContainText('等待 Design Mac 上的批准…');
+  await expect(page.getByRole('region', { name: '目标浏览器' })).toContainText('等待 Design Mac 上的批准…');
   state.approval = 'approved';
   await expect.poll(() => state.actions.length).toBe(2);
-  await expect(page.locator('.direct-grant-form .cx-access-banner')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: '目标浏览器' }).locator('.cx-access-banner')).toHaveCount(0);
 });
 
 test('standalone terminal keeps the active session bar above its content', async ({ page }) => {
@@ -330,7 +332,8 @@ test('operation log shows redacted operations, outcomes and filters by type', as
     { index: 1, at, event: 'operation', from: remote, name: 'Design Mac', capability: 'spaces', basis: 'allow', result: 'ok', status: 200, transport: 'bearer', operation: { kind: 'spaces.list', risk: 'read', summary: '' } },
   ];
   await page.route('**/api/v1/app/access/audit**', route => route.fulfill({ json: { verified: true, broken_index: null, entries } }));
-  await openDevice(page, 'access', 'zh-cn');
+  await openDevice(page, 'activity', 'zh-cn');
+  await page.getByLabel('类型').selectOption('');
   const log = page.getByRole('region', { name: '操作记录' }).or(page.locator('.cx-card').filter({ has: page.getByRole('heading', { name: '操作记录' }) })).first();
   const items = log.locator('.cx-access-log li');
   await expect(items).toHaveCount(5);
@@ -403,8 +406,8 @@ test('access can be granted for a while ahead of time and shows when it ends', a
   await dialog.getByRole('button', { name: '今天', exact: true }).click();
   await dialog.getByRole('button', { name: '授权', exact: true }).click();
   await expect(dialog).toHaveCount(0);
-  expect(state.grants).toEqual([{ node: remote, capabilities: ['terminals', 'projects'], scope: 'today' }]);
-  await expect(page.locator('.cx-access-grants li')).toHaveCount(2);
+  expect(state.grants).toEqual([{ node: remote, capabilities: ['terminals'], scope: 'today' }]);
+  await expect(page.locator('.cx-access-grants li')).toHaveCount(1);
   await expect(page.locator('.cx-access-grants')).toContainText('有效至');
 });
 
@@ -462,14 +465,13 @@ test('this device lists what each paired device may do, with defaults for one no
   await expect(page.locator('.cx-access-list').getByRole('combobox', { name: '访问级别' })).toBeVisible();
   await page.goto('/?lang=zh-cn#/app/device/' + fresh + '/access');
   await openSections(page);
-  const messages = page.getByRole('region', { name: '消息与任务', exact: true });
-  await expect(messages.getByRole('button', { name: '允许', exact: true }).first()).toHaveAttribute('aria-pressed', 'true');
-  const models = page.getByRole('region', { name: '模型与账号', exact: true });
-  await expect(models.getByRole('button', { name: '关闭', exact: true }).first()).toHaveAttribute('aria-pressed', 'true');
-  await models.getByRole('button', { name: '询问', exact: true }).first().click();
+  await expect(page.getByRole('radio', { name: /仅消息/ })).toBeChecked();
+  const ports = page.getByRole('region', { name: '端口转发', exact: true });
+  await expect(ports.getByRole('button', { name: '关闭', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await ports.getByRole('button', { name: '询问', exact: true }).click();
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await expect.poll(() => saves.length).toBe(1);
-  expect(saves[0]).toMatchObject({ messages: 'allow', exec: 'off', llm: 'ask', vault: 'ask' });
+  expect(saves[0]).toMatchObject({ messages: 'allow', exec: 'off', llm: 'off', vault: 'off', port_forward: 'ask' });
 });
 test('a refused call says what was attempted and links to the setting that blocked it', async ({ page }) => {
   await mockAccess(page);
@@ -491,47 +493,42 @@ function waitingOn(id: string, once = false) {
   const now = Math.floor(Date.now() / 1000);
   return { request: { ...request(id, 'exec'), from: 'node-agent', name: 'Build agent', operation: { kind: once ? 'exec.run' : 'terminal.open', risk: once ? 'destructive' : 'change', summary: once ? 'rm -rf ./build' : 'open a shell' } }, op_hash: 'hash-' + id, once_only: once, challenge: 'c-' + id, challenge_expires_at: now + 90 };
 }
-test('requests on my other devices are approved here with the recovery passphrase', async ({ page }) => {
+test('requests on other devices are signed by the verified owner and respect one-time scope', async ({ page }) => {
   const state = await mockAccess(page);
   state.remote = { devices: [{ node: laptop, name: 'Work Laptop', online: true, requests: [waitingOn('r1'), waitingOn('r2', true)] }, { node: 'node-off', name: 'Old PC', online: false, error: 'unreachable', requests: [] }], approver: { recovery: true, recovery_kind: 'passphrase', remote_enabled: true, owner_device: true, attempts: 5 } };
-  state.remoteAnswers.push({ status: 401, json: { error: 'wrong_code', left: 4 } });
+  state.remoteAnswers.push({ status: 409, json: { error: 'operation_mismatch' } });
   await page.goto('/?lang=zh-cn#/app/devices');
   await expect(page.getByRole('status').filter({ hasText: '你的其他设备上有 2 个请求等你批准' })).toBeVisible();
   await page.getByRole('link', { name: '去处理', exact: true }).click();
+  await page.getByRole('link', { name: /其他设备的请求/ }).click();
   await expect(page.getByRole('heading', { name: '其他设备上的请求', exact: true })).toBeVisible();
   await expect(page.getByText('连不上', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '查看并决定', exact: true }).first().click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog).toContainText('在另一台设备上批准，需要输入你的 Cranibox 恢复口令');
-  await expect(dialog).toContainText('不会发送出去，也不会保存');
-  await expect(dialog.getByRole('button', { name: '允许 1 小时', exact: true })).toBeDisabled();
-  const code = dialog.getByLabel(/需要输入你的 Cranibox 恢复口令/);
-  await code.fill('wrong passphrase');
+  await expect(dialog).toContainText('本机已认证的设备密钥');
   await dialog.getByRole('button', { name: '允许本次', exact: true }).click();
-  await expect(dialog.getByRole('alert')).toContainText('还可以再试 4 次');
-  await expect(code).toHaveValue('');
-  await code.fill('correct horse battery staple');
+  await expect(dialog.getByRole('alert')).toContainText('请求内容在你查看后发生了变化');
   await dialog.getByRole('button', { name: '允许 1 小时', exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole('status').filter({ hasText: '已在「Work Laptop」上批准' })).toBeVisible();
-  expect(state.remoteDecisions[1]).toEqual({ node: laptop, request: 'r1', op_hash: 'hash-r1', decision: 'approve', scope: '1h', auth: { code: 'correct horse battery staple' } });
+  expect(state.remoteDecisions[1]).toEqual({ node: laptop, request: 'r1', op_hash: 'hash-r1', decision: 'approve', scope: '1h' });
   await page.getByRole('button', { name: '查看并决定', exact: true }).first().click();
   await expect(dialog).toContainText('只能「允许这一次」');
   await expect(dialog.getByRole('button', { name: '允许 1 小时', exact: true })).toHaveCount(0);
   state.remoteAnswers.push({ status: 423, json: { error: 'locked', until: Math.floor(Date.now() / 1000) + 300 } });
-  await code.fill('another guess');
   await dialog.getByRole('button', { name: '允许这一次', exact: true }).click();
   await expect(dialog.getByRole('alert').last()).toContainText('仍可以在那台设备上直接处理');
   await dialog.getByRole('button', { name: '取消', exact: true }).click();
-  await page.getByLabel('允许我的其他设备批准本机上的请求').uncheck();
+  await page.getByLabel('允许我的其他已认证设备批准本机上的请求').uncheck();
   await expect.poll(() => state.approverSaves).toEqual([{ remote_enabled: false }]);
 });
-test('without a recovery passphrase the page explains how to set one', async ({ page }) => {
+test('a verified owner device can review requests without a recovery passphrase', async ({ page }) => {
   const state = await mockAccess(page);
   state.remote = { devices: [{ node: laptop, name: 'Work Laptop', online: true, requests: [waitingOn('r1')] }], approver: { recovery: false, recovery_kind: null, remote_enabled: true, owner_device: true, attempts: 5 } };
   await page.goto('/?lang=zh-cn#/app/approvals');
-  await expect(page.getByRole('link', { name: '去设置', exact: true })).toHaveAttribute('href', /identity/);
-  await expect(page.getByRole('button', { name: '查看并决定', exact: true })).toBeDisabled();
+  await page.getByRole('button', { name: '查看并决定', exact: true }).click();
+  await expect(page.getByRole('dialog')).toContainText('本机已认证的设备密钥');
+  await expect(page.getByRole('dialog').getByRole('button', { name: '允许本次' })).toBeEnabled();
 });
 test('Jev strictness has presets, checked advanced numbers and a reset', async ({ page }) => {
   const state = await mockAccess(page);

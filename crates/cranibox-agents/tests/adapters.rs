@@ -12,6 +12,30 @@ fn fixture() -> (tempfile::TempDir, Env, ModelPick) {
     (root, env, pick)
 }
 #[test]
+#[cfg(unix)]
+fn gui_inventory_detects_executable_dsh_in_nvm_and_legacy_name() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_root, env, _) = fixture();
+    let bin = env.home.join(".nvm/versions/node/v22.0.0/bin");
+    fs::create_dir_all(&bin).unwrap();
+    let mut env = environment(env.home, env.data);
+    env.path.retain(|p| p.starts_with(&env.home));
+    let dsh = bin.join("dsh");
+    fs::write(&dsh, b"").unwrap();
+    assert!(installed_commands(&env).is_empty());
+    fs::set_permissions(&dsh, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(installed_commands(&env), ["dsh"]);
+    assert!(
+        adapter(AgentId::DeepseekHarness)
+            .unwrap()
+            .detect(&env)
+            .installed
+    );
+    fs::rename(dsh, bin.join("deepseek-harness")).unwrap();
+    assert_eq!(installed_commands(&env), ["deepseek-harness"]);
+}
+
+#[test]
 fn all_six_round_trip_and_detect_drift() {
     for adapter in registry() {
         let (_root, env, pick) = fixture();

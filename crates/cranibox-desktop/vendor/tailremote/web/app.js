@@ -250,9 +250,15 @@ async function startViewer() {
       if (!(display?.isVirtual || display?.resizeOnOffer) || !active?.id || active.pc?.connectionState !== 'connected' ||
           document.hidden || window.innerWidth < 240 || window.innerHeight < 240 ||
           document.activeElement === $('softKeyboard') || !prefs?.followWindow || prefs.view === 'actual') return null;
-      return { id: display.id, sessionID: active.id, generation: selectionGeneration };
+      return { id: display.id, sessionID: active.id, generation: selectionGeneration,
+        touchViewer, dataSaver: Boolean(prefs.dataSaver) };
     },
-    changed(updated) {
+    changed(updated, liveResize) {
+      if (liveResize) {
+        const active = getCurrent();
+        active.desktopTarget = liveResize.target;
+        active.offerMaxSize = liveResize.maxSize;
+      }
       host.displays = host.displays.map(d => d.id === display.id ? updated : d);
       setDisplay(updated);
       refreshBadges();

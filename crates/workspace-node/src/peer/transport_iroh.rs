@@ -207,7 +207,7 @@ struct Shared {
     migrate_tried: Mutex<HashMap<String, Instant>>,
     config_cache: Mutex<Option<(ConfigStamp, Config)>>,
     hops: Mutex<HashMap<String, (String, u32)>>,
-    direct_checked: Mutex<HashMap<String, Instant>>,
+    direct_probes: Mutex<HashMap<String, super::routing::DirectProbe>>,
 }
 
 impl Shared {
@@ -298,14 +298,26 @@ impl Shared {
         for (node, target, via) in &forwards {
             let previous = self.hops.lock().unwrap().get(node).cloned();
             let own = direct.get(node).cloned().flatten();
-            // Without a connection, try the direct path first; a hop is only for a
-            // device this one has been unable to reach for a while.
-            let checked = self.direct_checked.lock().unwrap().get(node).copied();
-            let waited = checked.is_some_and(|at| at.elapsed() >= Duration::from_secs(20));
-            let choice = if !settings.use_devices
-                || !owners.contains(node)
-                || (own.is_none() && previous.is_none() && !waited)
-            {
+            let direct_ok = own
+                .as_ref()
+                .is_some_and(|p| p.kind == cranibox_net::PathKind::Direct);
+            let (allow_hop, due) = {
+                let mut probes = self.direct_probes.lock().unwrap();
+                if direct_ok || !settings.use_devices || !owners.contains(node) {
+                    probes.remove(node);
+                    (false, false)
+                } else {
+                    let at = Instant::now();
+                    let probe = probes
+                        .entry(node.clone())
+                        .or_insert_with(|| super::routing::DirectProbe::new(at));
+                    (
+                        previous.is_some() || probe.allow_hop(at, own.as_ref()),
+                        probe.due(at),
+                    )
+                }
+            };
+            let choice = if !allow_hop {
                 None
             } else {
                 let candidates: Vec<_> = forwards
@@ -329,27 +341,12 @@ impl Shared {
             };
             // Keep (re)trying the direct path while it is missing or a hop is in use, so
             // a hole punch or a recovered relay takes over again.
-            let direct_ok = own
-                .as_ref()
-                .is_some_and(|p| p.kind == cranibox_contracts::net::PathKind::Direct);
-            let due = checked.is_none_or(|at| at.elapsed() >= Duration::from_secs(60));
-            if owners.contains(node)
-                && settings.use_devices
-                && !direct_ok
-                && (own.is_none() || choice.is_some())
-                && due
-            {
-                self.direct_checked
-                    .lock()
-                    .unwrap()
-                    .insert(node.clone(), Instant::now());
+            if due && (own.is_none() || choice.is_some()) {
                 let (iroh, target) = (self.node.clone(), target.clone());
                 tokio::spawn(async move {
-                    let _ = tokio::time::timeout(
-                        Duration::from_secs(20),
-                        iroh.lane_connection(&target, cranibox_net::Lane::Forward),
-                    )
-                    .await;
+                    let _ =
+                        tokio::time::timeout(Duration::from_secs(20), iroh.probe_forward(&target))
+                            .await;
                 });
             }
             let hop_addr = choice.as_ref().and_then(|(through, _)| {
@@ -366,7 +363,7 @@ impl Shared {
                     Some((through, cost)) => {
                         eprintln!("iroh: reaching {node} through {through} (~{cost} ms)")
                     }
-                    None => eprintln!("iroh: reaching {node} directly again"),
+                    None => eprintln!("iroh: reaching {node} without a device hop"),
                 }
             }
             match choice {
@@ -377,6 +374,8 @@ impl Shared {
     }
 
     async fn drop_forward(&self, node: &str) {
+        self.direct_probes.lock().unwrap().remove(node);
+        self.hops.lock().unwrap().remove(node);
         if let Some((forward, lease)) = self.forwards.lock().await.remove(node) {
             self.node.drop_peer(&forward.target().id).await;
             drop(forward);
@@ -920,7 +919,7 @@ impl Service {
             forwards: Default::default(),
             migrate_tried: Default::default(),
             hops: Default::default(),
-            direct_checked: Default::default(),
+            direct_probes: Default::default(),
             config_cache: Default::default(),
         });
         live_transports()
@@ -1122,10 +1121,8 @@ impl Handle {
             .await
             .get(node)
             .map(|(forward, _)| forward.target().id)?;
-        if let Some((via, cost)) = self.shared.hops.lock().unwrap().get(node).cloned() {
-            return Some(super::routing::hop_path(&via, cost));
-        }
-        self.shared.node.pool_path(&id).await
+        let own = self.shared.node.pool_path(&id).await;
+        super::routing::effective_path(own, self.shared.hops.lock().unwrap().get(node))
     }
     pub async fn status(&self) -> Value {
         let targets: Vec<_> = self

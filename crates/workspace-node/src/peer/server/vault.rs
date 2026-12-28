@@ -41,10 +41,12 @@ pub(super) async fn authorize_owner_channel(
             "owner roster membership required",
         ));
     }
-    let service = app
-        .models()
-        .await
-        .map_err(|_| failure(StatusCode::SERVICE_UNAVAILABLE, "identity service unavailable"))?;
+    let service = app.models().await.map_err(|_| {
+        failure(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "identity service unavailable",
+        )
+    })?;
     if !service.roster.is_owner_node(&app.node) || !service.roster.is_owner_node(&caller.node) {
         return Err(failure(
             StatusCode::FORBIDDEN,
@@ -87,14 +89,15 @@ async fn handle(
         Ok(v) => v,
         Err(_) => return bad().into_response(),
     };
-    let result: Result<Value, Failure> = serde_json::from_value(value)
-        .map_err(|_| bad())
-        .and_then(|r| {
-            service
-                .install_roster(r)
-                .map(|_| json!({}))
-                .map_err(|_| bad())
-        });
+    let result: Result<Value, Failure> =
+        serde_json::from_value(value)
+            .map_err(|_| bad())
+            .and_then(|r| {
+                service
+                    .install_roster(r)
+                    .map(|_| json!({}))
+                    .map_err(|_| bad())
+            });
     match result {
         Ok(v) => Json(v).into_response(),
         Err(e) => e.into_response(),

@@ -36,7 +36,7 @@ python3 -m unittest discover -s tests -p 'test_node_peers.py' -v
 
 # UI
 npm ci --prefix addons/control-center/ui
-npm test --prefix addons/control-center/ui          # Playwright
+npm run test:studio --prefix addons/control-center/ui # Playwright
 node scripts/build-control-center-ui.cjs            # regenerate the embedded UI bundle
 ```
 
@@ -51,8 +51,8 @@ Run a node from source with `cargo run -p cranibox -- --help`. Use a separate co
 The server/desktop workflow targets a warm-cache wall time under 20 minutes. CLI
 and desktop packaging run independently; the CLI producer also runs the real
 self-update test before its job succeeds. Static/desktop checks and native Rust
-tests run in separate platform matrices. Linux integration tests run in four
-isolated jobs (`ui`, `projects`, `tasks`, `devices`), with each suite sequential
+tests run in separate platform matrices. Linux integration tests run in two
+isolated jobs (`ui` and `devices`), with each suite sequential
 inside its job so tests that spawn nodes do not compete on the same runner.
 All of these jobs, Wayland, and the resource measurement gate publication.
 

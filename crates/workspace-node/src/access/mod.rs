@@ -155,6 +155,7 @@ fn owner_mode(capability: Capability) -> Mode {
             Mode::Allow
         }
         Computer | Update | Llm | Vault => Mode::Ask,
+        PortForward => Mode::Off,
     }
 }
 /// What an owner device that joins later starts with: the same, and its accounts sync
@@ -169,7 +170,8 @@ fn joined_mode(capability: Capability) -> Mode {
 /// The mode a grant implies: its capabilities allowed (remote updates are never part of a
 /// grant), everything else off.
 fn grant_mode(p: &Permissions, capability: Capability) -> Mode {
-    if capability != Capability::Update && granted(p, capability) {
+    if !matches!(capability, Capability::Update | Capability::PortForward) && granted(p, capability)
+    {
         Mode::Allow
     } else {
         Mode::Off
@@ -191,6 +193,8 @@ pub fn granted(p: &Permissions, capability: Capability) -> bool {
         // Legacy update admission is verified roster membership, checked by the handler.
         // Do not re-sign existing transport grants merely to add the target policy layer.
         Capability::Update => true,
+        // Forwarding is a separate target-side opt-in, never implied by an older grant.
+        Capability::PortForward => true,
     }
 }
 impl Store {
@@ -1039,7 +1043,7 @@ impl Store {
         let session = self.transaction(now(), |state| {
             let decision = Self::decision(state, node, capability, key, once)
                 .context("access changed before session start")?;
-            if capability != Capability::Desktop
+            if !matches!(capability, Capability::Desktop | Capability::PortForward)
                 && state
                     .approvals
                     .get(&decision.basis)
@@ -1143,7 +1147,8 @@ impl Store {
     }
     /// A remote restart must not cut off interactive work or the operator's only console.
     pub(crate) async fn update_busy(&self) -> Result<bool> {
-        self.update_busy_for_host(cranibox_desktop::windows_service_mode()).await
+        self.update_busy_for_host(cranibox_desktop::windows_service_mode())
+            .await
     }
 
     async fn update_busy_for_host(&self, console_service: bool) -> Result<bool> {

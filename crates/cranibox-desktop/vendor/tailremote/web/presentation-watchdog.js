@@ -5,6 +5,7 @@ export function createPresentationWatchdog({
   video,
   isSessionActive,
   isSuppressed = () => false,
+  expectContinuousFrames = false,
   readDiag,
   onResumeVideo,
   onRequestKeyframe,
@@ -109,7 +110,19 @@ export function createPresentationWatchdog({
         stage = 0;
         return;
       }
-      if (deltaDecoded >= minDecodedDelta && deltaPresented === 0) {
+      // Only the dedicated KWin output promises frames on an idle desktop.
+      // Give a stalled decoder a keyframe before replacing a live connection.
+      if (expectContinuousFrames && afterDecoded > 0 && deltaDecoded === 0) {
+        if (stage === 0) {
+          stage = 1;
+          onRequestKeyframe?.();
+        } else {
+          stop();
+          onReconnect?.();
+        }
+        return;
+      }
+      if (deltaDecoded >= (expectContinuousFrames ? 1 : minDecodedDelta) && deltaPresented === 0) {
         if (stage === 0) {
           stage = 1;
           const activeStream = video.srcObject;

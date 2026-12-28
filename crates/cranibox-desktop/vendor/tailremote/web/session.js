@@ -498,6 +498,7 @@ export function initSession({
       session.stopJb = jb.stop;
       const presentationWatchdog = createPresentationWatchdog({
         video,
+        expectContinuousFrames: Boolean(host.kwinVirtual),
         isSessionActive: () => current === session && session.pc?.connectionState === 'connected',
         isSuppressed: () => Boolean(suppressAutoReconnect),
         readDiag: () => readSessionVideoDiag(pc),
@@ -586,7 +587,14 @@ export function initSession({
         transceiver.setCodecPreferences(sortVideoCodecs(localCodecs, preferred, autoHEVC, preferHdr));
       }
       if (prefs.audio) pc.addTransceiver('audio', { direction: 'recvonly' });
-      const offerMeta = await setViewerOffer(pc, streamGeometry, offerFps, effectiveCodec, preferHdr, requestFps);
+      // KWin keeps the same connection through resizes. Probe the decoder for
+      // a full-size window now, while still capturing the requested size only.
+      const maxSize = resolveOfferMaxSize(touchViewer, streamGeometry, Boolean(prefs.dataSaver));
+      const probeGeometry = negotiated ? {
+        pixelWidth: Math.max(streamGeometry.pixelWidth, maxSize?.maxWidth || 0, 1920),
+        pixelHeight: Math.max(streamGeometry.pixelHeight, maxSize?.maxHeight || 0, 1080),
+      } : streamGeometry;
+      const offerMeta = await setViewerOffer(pc, probeGeometry, offerFps, effectiveCodec, preferHdr, requestFps);
       // The browser connects to the private UDP candidate in the host answer.
       if (generation !== version) return;
       session.preferHdr = Boolean(offerMeta.hdr);
@@ -617,7 +625,6 @@ export function initSession({
       else if (hevcAutoFallback && prefs.codec === 'auto') request.preferredCodec = 'H264';
       if (offerMeta?.hevcLevel) request.hevcLevel = offerMeta.hevcLevel;
       if (switchDirection) request.switchDirection = true;
-      const maxSize = resolveOfferMaxSize(touchViewer, streamGeometry, Boolean(prefs.dataSaver));
       if (maxSize) {
         request.maxWidth = maxSize.maxWidth;
         request.maxHeight = maxSize.maxHeight;

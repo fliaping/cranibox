@@ -42,7 +42,9 @@ pub fn is_service_session() -> bool {
 }
 
 #[cfg(windows)]
-pub use agent_workspace_pty::windows_session::{active_user_session, owner_profile_dir};
+pub use agent_workspace_pty::windows_session::{
+    active_user_session, owner_profile_dir, restore_owner_tray,
+};
 #[cfg(windows)]
 pub use native::{execute_as_user, is_service_session, run_exec_worker};
 

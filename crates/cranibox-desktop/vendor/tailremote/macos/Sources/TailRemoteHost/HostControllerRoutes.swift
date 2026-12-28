@@ -406,6 +406,48 @@ extension HostController {
         return [:] as [String: String]
     }
 
+    func moveFocusedWindow(_ req: HostRequest) async throws -> Any {
+        let path = req.path.split(separator: "/")
+        guard path.count == 4, let id = displays.resolve(String(path[2])),
+              let session = try JSONObject.decode(req.body)["sessionID"] as? String,
+              media.views(id, sessionID: session) else {
+            throw PlatformError("A session on this display is required.", status: 403)
+        }
+        try authorizeSessionAccess(req, sessionID: session)
+        try await Self.placeWindow(on: id)
+        return ["moved": true]
+    }
+
+    @MainActor
+    private static func placeWindow(on id: CGDirectDisplayID) throws {
+        let unavailable = PlatformError("Select a movable window.", status: 409)
+        guard AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication,
+              let screen = NSScreen.screens.first(where: {
+                  ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == id
+              }) else { throw unavailable }
+        let process = AXUIElementCreateApplication(app.processIdentifier)
+        var focused: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(process, kAXFocusedWindowAttribute as CFString, &focused) == .success,
+              let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { throw unavailable }
+        let window = focused as! AXUIElement
+        // NSScreen uses a bottom-left origin. Accessibility uses the main screen's top-left.
+        let visible = screen.visibleFrame
+        let top = CGDisplayBounds(CGMainDisplayID()).height - visible.maxY
+        var point = CGPoint(x: visible.minX, y: top)
+        var value: CFTypeRef?
+        var size = CGSize.zero
+        if AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &value) == .success,
+           let value, CFGetTypeID(value) == AXValueGetTypeID(),
+           AXValueGetValue(value as! AXValue, .cgSize, &size) {
+            point.x += max(0, (visible.width - size.width) / 2)
+            point.y += max(0, (visible.height - size.height) / 2)
+        }
+        guard let position = AXValueCreate(.cgPoint, &point),
+              AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, position) == .success else {
+            throw unavailable
+        }
+    }
+
     @inline(never)
     func handleDisplayModePost(_ req: HostRequest) async throws -> Any {
         let path = req.path.split(separator: "/")

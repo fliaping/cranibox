@@ -10,7 +10,10 @@ const FILES: &[(&str, &[u8])] = &[
         "clipboard-data.js",
         include_bytes!("../vendor/tailremote/web/clipboard-data.js"),
     ),
-    ("codec.js", include_bytes!("../vendor/tailremote/web/codec.js")),
+    (
+        "codec.js",
+        include_bytes!("../vendor/tailremote/web/codec.js"),
+    ),
     (
         "display-mode.js",
         include_bytes!("../vendor/tailremote/web/display-mode.js"),
@@ -19,7 +22,10 @@ const FILES: &[(&str, &[u8])] = &[
         "display-switcher.js",
         include_bytes!("../vendor/tailremote/web/display-switcher.js"),
     ),
-    ("i18n.js", include_bytes!("../vendor/tailremote/web/i18n.js")),
+    (
+        "i18n.js",
+        include_bytes!("../vendor/tailremote/web/i18n.js"),
+    ),
     (
         "i18n/de.json",
         include_bytes!("../vendor/tailremote/web/i18n/de.json"),
@@ -56,7 +62,10 @@ const FILES: &[(&str, &[u8])] = &[
         "icon-180.png",
         include_bytes!("../vendor/tailremote/web/icon-180.png"),
     ),
-    ("icon.svg", include_bytes!("../vendor/tailremote/web/icon.svg")),
+    (
+        "icon.svg",
+        include_bytes!("../vendor/tailremote/web/icon.svg"),
+    ),
     (
         "index.html",
         include_bytes!("../vendor/tailremote/web/index.html"),
@@ -73,7 +82,10 @@ const FILES: &[(&str, &[u8])] = &[
         "input-touch.js",
         include_bytes!("../vendor/tailremote/web/input-touch.js"),
     ),
-    ("input.js", include_bytes!("../vendor/tailremote/web/input.js")),
+    (
+        "input.js",
+        include_bytes!("../vendor/tailremote/web/input.js"),
+    ),
     (
         "mobile-ui.js",
         include_bytes!("../vendor/tailremote/web/mobile-ui.js"),
@@ -122,7 +134,10 @@ const FILES: &[(&str, &[u8])] = &[
         "viewer.webmanifest",
         include_bytes!("../vendor/tailremote/web/viewer.webmanifest"),
     ),
-    ("zoom.js", include_bytes!("../vendor/tailremote/web/zoom.js")),
+    (
+        "zoom.js",
+        include_bytes!("../vendor/tailremote/web/zoom.js"),
+    ),
 ];
 
 pub fn materialize(base_dir: &Path) -> Result<PathBuf> {

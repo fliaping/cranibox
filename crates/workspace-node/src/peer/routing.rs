@@ -6,7 +6,11 @@
 use anyhow::Result;
 use cranibox_contracts::net::{PathInfo, PathKind};
 use serde::{Deserialize, Serialize};
-use std::{io::Read, path::Path};
+use std::{
+    io::Read,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 /// Saved in `routing.json` beside `peers.json`; both on by default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +59,40 @@ const MIN_GAIN: u32 = 10;
 /// Another device's measurement older than this is not trusted for routing.
 pub const FRESH_MS: u64 = 120_000;
 
+/// A relay often connects first while iroh is still checking IP paths. Keep
+/// the initial grace period separate from the periodic retry deadline so a
+/// background check never knocks a working hop out of service.
+pub(super) struct DirectProbe {
+    since: Instant,
+    next: Instant,
+}
+
+impl DirectProbe {
+    pub(super) fn new(now: Instant) -> Self {
+        Self {
+            since: now,
+            next: now,
+        }
+    }
+
+    pub(super) fn due(&mut self, now: Instant) -> bool {
+        if now < self.next {
+            return false;
+        }
+        self.next = now + Duration::from_secs(60);
+        true
+    }
+
+    pub(super) fn allow_hop(&self, now: Instant, path: Option<&PathInfo>) -> bool {
+        let grace = match path.map(|p| p.kind) {
+            Some(PathKind::Direct) => return false,
+            Some(PathKind::Relay) => Duration::from_secs(5),
+            _ => Duration::from_secs(20),
+        };
+        now.duration_since(self.since) >= grace
+    }
+}
+
 /// One candidate device to go through: this device's path to it and its measured
 /// path to the target.
 #[derive(Clone, Debug)]
@@ -79,31 +117,44 @@ pub fn choose(
     if direct.is_some_and(|p| p.kind == PathKind::Direct) {
         return None;
     }
+    let relay_rtt = direct
+        .filter(|p| p.kind == PathKind::Relay)
+        .and_then(|p| p.rtt_ms);
     let mut costs: Vec<(String, u32)> = candidates
         .iter()
         .filter_map(|c| {
-            Some((
-                c.node.clone(),
-                direct_rtt(&c.to_via)? + direct_rtt(&c.via_to_target)? + HOP_COST,
-            ))
+            let cost = direct_rtt(&c.to_via)?
+                .checked_add(direct_rtt(&c.via_to_target)?)?
+                .checked_add(HOP_COST)?;
+            Some((c.node.clone(), cost))
+        })
+        // A previous hop has to qualify too, even when it is the only candidate.
+        .filter(|&(_, cost)| {
+            relay_rtt.is_none_or(|relay| {
+                cost <= relay.saturating_sub(MIN_GAIN)
+                    && u64::from(cost) * 4 <= u64::from(relay) * 3
+            })
         })
         .collect();
     costs.sort_by_key(|(_, cost)| *cost);
     let (best, cost) = costs.first().cloned()?;
     // Stay with the current device while it still works and is not clearly worse.
     if let Some(kept) = current.and_then(|c| costs.iter().find(|(node, _)| node == c))
-        && kept.1 <= cost + cost / 5 + 5
+        && kept.1 <= cost.saturating_add(cost / 5 + 5)
     {
         return Some(kept.clone());
     }
-    match direct
-        .filter(|p| p.kind == PathKind::Relay)
-        .and_then(|p| p.rtt_ms)
-    {
-        Some(relay) if cost + MIN_GAIN <= relay && cost * 4 <= relay * 3 => Some((best, cost)),
-        Some(_) => None,
-        // Not connected (or the relay path is not measured yet): a working hop helps.
-        None => Some((best, cost)),
+    Some((best, cost))
+}
+
+pub(super) fn effective_path(
+    own: Option<PathInfo>,
+    hop: Option<&(String, u32)>,
+) -> Option<PathInfo> {
+    match (own, hop) {
+        (Some(path), _) if path.kind == PathKind::Direct => Some(path),
+        (_, Some((via, cost))) => Some(hop_path(via, *cost)),
+        (path, None) => path,
     }
 }
 
@@ -134,6 +185,38 @@ mod tests {
             to_via: path(PathKind::Direct, a),
             via_to_target: path(PathKind::Direct, b),
         }
+    }
+
+    #[test]
+    fn a_temporary_relay_gets_time_to_upgrade_but_retries_keep_a_working_hop() {
+        let start = Instant::now();
+        let mut probe = DirectProbe::new(start);
+        let relay = path(PathKind::Relay, 500);
+        assert!(probe.due(start));
+        assert!(!probe.allow_hop(start, relay.as_ref()));
+        let after = |secs| start + Duration::from_secs(secs);
+        assert!(probe.allow_hop(after(5), relay.as_ref()));
+        assert!(!probe.allow_hop(after(19), None));
+        assert!(probe.allow_hop(after(20), None));
+        assert!(!probe.due(after(59)));
+        assert!(probe.due(after(60)));
+        assert!(probe.allow_hop(after(60), None));
+        assert!(!probe.allow_hop(after(60), path(PathKind::Direct, 300).as_ref()));
+    }
+
+    #[test]
+    fn a_cached_hop_cannot_mask_a_direct_path_or_outlive_its_latency_advantage() {
+        let hop = ("via".to_string(), 65);
+        let c = [candidate("via", 1, 62)];
+        let direct = path(PathKind::Direct, 150);
+        assert_eq!(choose(direct.as_ref(), &c, Some("via")), None);
+        assert_eq!(effective_path(direct.clone(), Some(&hop)), direct);
+        let relay = path(PathKind::Relay, 500);
+        assert_eq!(effective_path(relay, Some(&hop)), Some(hop_path("via", 65)));
+        assert_eq!(
+            choose(path(PathKind::Relay, 70).as_ref(), &c, Some("via")),
+            None
+        );
     }
 
     #[test]

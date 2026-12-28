@@ -19,6 +19,8 @@ import com.cranibox.android.shell.ShellClient
 import com.cranibox.android.shell.ShellProtocol
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -38,6 +40,7 @@ class AndroidPhone(private val app: NodeApp) : PhoneControl {
     private val previewFrames = MutableStateFlow<Bitmap?>(null)
     // Published bitmaps are immutable snapshots. Never recycle them while a View may draw them.
     val frames = previewFrames.asStateFlow()
+    val hasFrame = frames.map { it != null }.distinctUntilChanged()
     @Volatile var displayWidth: Int = 0
         private set
     @Volatile var displayHeight: Int = 0

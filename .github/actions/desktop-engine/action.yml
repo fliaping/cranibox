@@ -1,0 +1,20 @@
+name: Native desktop engine
+description: Prepare the embedded host and fail builds that would fall back to a stub
+runs:
+  using: composite
+  steps:
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update -o APT::Update::Error-Mode=any
+        sudo apt-get install -y --no-install-recommends cmake pkg-config libwayland-dev libwayland-bin wayland-protocols libdrm-dev libssl-dev libpam0g-dev libpipewire-0.3-dev libsystemd-dev libei-dev
+    - if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        brew list --versions mbedtls@3 || brew install mbedtls@3
+        grep -q '^#define MBEDTLS_SSL_DTLS_SRTP' "$(brew --prefix mbedtls@3)/include/mbedtls/mbedtls_config.h"
+    - if: runner.os == 'Windows'
+      shell: pwsh
+      run: python scripts/release/windows-tailremote.py
+    - shell: bash
+      run: echo 'CRANIBOX_REQUIRE_NATIVE_DESKTOP=1' >> "$GITHUB_ENV"

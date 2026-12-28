@@ -1,6 +1,15 @@
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");
+        #[cfg(feature = "desktop")]
+        {
+            println!("cargo:rerun-if-changed=src/notifications.m");
+            cc::Build::new()
+                .file("src/notifications.m")
+                .flags(["-fobjc-arc", "-fblocks"])
+                .compile("cranibox_notifications");
+            println!("cargo:rustc-link-lib=framework=UserNotifications");
+        }
     }
     #[cfg(feature = "desktop")]
     {

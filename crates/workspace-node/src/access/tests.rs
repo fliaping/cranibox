@@ -569,12 +569,11 @@ fn migration_preserves_direct_decisions_and_roster_members() {
     for capability in Capability::ALL {
         assert_eq!(
             paired.capabilities[&capability],
-            if matches!(
+            if capability == Capability::PortForward {
+                Mode::Off
+            } else if matches!(
                 capability,
-                Capability::Computer
-                    | Capability::Update
-                    | Capability::Llm
-                    | Capability::Vault
+                Capability::Computer | Capability::Update | Capability::Llm | Capability::Vault
             ) {
                 Mode::Ask
             } else {
@@ -718,8 +717,16 @@ fn own_devices_that_join_later_start_reviewed_and_saved_modes_stay() {
         store.authorize(&first_id, Capability::Llm, "use"),
         Err(Denied::ApprovalRequired { .. })
     ));
-    assert!(store.authorize(&first_id, Capability::Terminals, "one").is_ok());
-    assert!(store.authorize(&first_id, Capability::Desktop, "one").is_ok());
+    assert!(
+        store
+            .authorize(&first_id, Capability::Terminals, "one")
+            .is_ok()
+    );
+    assert!(
+        store
+            .authorize(&first_id, Capability::Desktop, "one")
+            .is_ok()
+    );
     assert!(matches!(
         store.authorize(&first_id, Capability::Computer, "one"),
         Err(Denied::ApprovalRequired { .. })

@@ -10,6 +10,11 @@ fn main() {
     println!("cargo:rerun-if-env-changed=TAILRTC_MBEDTLS_PREFIX");
     println!("cargo:rerun-if-env-changed=CRANIBOX_DISABLE_TAILREMOTE_NATIVE");
 
+    println!("cargo:rerun-if-env-changed=CRANIBOX_REQUIRE_NATIVE_DESKTOP");
+    println!("cargo:rustc-check-cfg=cfg(require_native_desktop)");
+    if env::var_os("CRANIBOX_REQUIRE_NATIVE_DESKTOP").is_some() {
+        println!("cargo:rustc-cfg=require_native_desktop");
+    }
     if env::var_os("CARGO_FEATURE_TAILREMOTE_NATIVE").is_none()
         || env::var_os("CRANIBOX_DISABLE_TAILREMOTE_NATIVE").is_some()
     {
@@ -218,7 +223,14 @@ fn build_linux(vendor_dir: &Path, out_dir: &Path, profile: &str) {
     // PAM is loaded dynamically. Its pkg-config metadata may require unrelated
     // private build dependencies, while only the headers are needed here.
     let has_pam = Command::new("cc")
-        .args(["-E", "-include", "security/pam_appl.h", "-x", "c", "/dev/null"])
+        .args([
+            "-E",
+            "-include",
+            "security/pam_appl.h",
+            "-x",
+            "c",
+            "/dev/null",
+        ])
         .output()
         .is_ok_and(|result| result.status.success());
     if !has_wayland || !has_scanner || !has_cmake || !has_pam {
@@ -270,10 +282,12 @@ fn build_linux(vendor_dir: &Path, out_dir: &Path, profile: &str) {
     for sys in ["wayland-client", "ssl", "crypto", "pthread", "dl", "m"] {
         println!("cargo:rustc-link-lib={sys}");
     }
-    let available = |package: &str| Command::new("pkg-config")
-        .args(["--exists", package])
-        .status()
-        .is_ok_and(|s| s.success());
+    let available = |package: &str| {
+        Command::new("pkg-config")
+            .args(["--exists", package])
+            .status()
+            .is_ok_and(|s| s.success())
+    };
     let pipewire = available("libpipewire-0.3");
     let systemd = available("libsystemd");
     if pipewire {

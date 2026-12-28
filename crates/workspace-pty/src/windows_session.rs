@@ -114,8 +114,11 @@ mod native {
         }
 
         fn find() -> Option<Self> {
-            let owner = read_registry_owner_profile();
-            let lookup = |id| Self::for_session(id, owner.as_deref());
+            Self::find_for_owner(read_registry_owner_profile().as_deref())
+        }
+
+        fn find_for_owner(owner: Option<&Path>) -> Option<Self> {
+            let lookup = |id| Self::for_session(id, owner);
             if let Some(user) = lookup(unsafe { WTSGetActiveConsoleSessionId() }) {
                 return Some(user);
             }
@@ -143,6 +146,7 @@ mod native {
             Self::find().context("Sign in to Windows on the CraniBox desktop before running commands or opening a terminal.")
         }
 
+        #[cfg(not(test))]
         pub(crate) fn start_terminal(&self, state: &Path) -> Result<()> {
             self.launch(&[
                 "terminal-host".to_owned(),
@@ -163,6 +167,14 @@ mod native {
         }
 
         fn launch(&self, args: &[String]) -> Result<(OwnedHandle, u32)> {
+            self.launch_on_desktop(args, None)
+        }
+
+        fn launch_on_desktop(
+            &self,
+            args: &[String],
+            desktop: Option<&str>,
+        ) -> Result<(OwnedHandle, u32)> {
             let exe = std::env::current_exe()?;
             let command = build_windows_command_line(&exe.to_string_lossy(), args);
             let mut command: Vec<u16> = command.encode_utf16().chain([0]).collect();
@@ -176,8 +188,15 @@ mod native {
                 "create Windows user environment: {}",
                 std::io::Error::last_os_error()
             );
-            let mut startup = STARTUPINFOW::default();
-            startup.cb = size_of::<STARTUPINFOW>() as u32;
+            let mut startup = STARTUPINFOW {
+                cb: size_of::<STARTUPINFOW>() as u32,
+                ..Default::default()
+            };
+            let mut desktop =
+                desktop.map(|name| name.encode_utf16().chain([0]).collect::<Vec<_>>());
+            if let Some(desktop) = desktop.as_mut() {
+                startup.lpDesktop = desktop.as_mut_ptr();
+            }
             let mut process = PROCESS_INFORMATION::default();
             // The managed runtime's Job explicitly allows breakaway. Windows forbids
             // both inheriting its handles and joining its Job across sessions.
@@ -214,6 +233,20 @@ mod native {
                 process.dwProcessId,
             ))
         }
+    }
+
+    /// Machine updates run in Session 0. Only the signed-in owner may receive
+    /// the new tray. At the login screen HKLM Run will start it on sign-in.
+    pub fn restore_owner_tray() -> Result<Option<u32>> {
+        let Some(owner) = read_registry_owner_profile() else {
+            return Ok(None);
+        };
+        let Some(user) = SignedInUser::find_for_owner(Some(&owner)) else {
+            return Ok(None);
+        };
+        let (_, pid) =
+            user.launch_on_desktop(&["--background".into()], Some(r"winsta0\default"))?;
+        Ok(Some(pid))
     }
 
     pub fn active_user_session() -> Option<u32> {
@@ -255,10 +288,10 @@ mod native {
                 &mut bytes,
             )
         };
-        if rc != 0 || bytes < 2 || bytes > 65536 {
+        if rc != 0 || !(2..=65536).contains(&bytes) {
             return None;
         }
-        let mut buf = vec![0u16; (bytes as usize + 1) / 2];
+        let mut buf = vec![0u16; (bytes as usize).div_ceil(2)];
         let rc = unsafe {
             RegGetValueW(
                 HKEY_LOCAL_MACHINE,

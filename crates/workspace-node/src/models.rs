@@ -380,19 +380,23 @@ impl Models {
                 .map(|peer| peer.node_id.clone())
                 .collect()
         };
-        let results = stream::iter(peers.into_iter().filter(|p| roster_due.contains(&p.node_id)))
-            .map(|peer| async move {
-                let ok = tokio::time::timeout(
-                    std::time::Duration::from_secs(5),
-                    self.exchange_roster(&peer.node_id),
-                )
-                .await
-                .is_ok_and(|result| result.is_ok());
-                (peer.node_id, ok)
-            })
-            .buffer_unordered(16)
-            .collect::<Vec<_>>()
-            .await;
+        let results = stream::iter(
+            peers
+                .into_iter()
+                .filter(|p| roster_due.contains(&p.node_id)),
+        )
+        .map(|peer| async move {
+            let ok = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                self.exchange_roster(&peer.node_id),
+            )
+            .await
+            .is_ok_and(|result| result.is_ok());
+            (peer.node_id, ok)
+        })
+        .buffer_unordered(16)
+        .collect::<Vec<_>>()
+        .await;
         if let Some(digest) = roster_digest {
             let mut synced = self.roster_synced.lock().unwrap_or_else(|e| e.into_inner());
             let now = std::time::Instant::now();

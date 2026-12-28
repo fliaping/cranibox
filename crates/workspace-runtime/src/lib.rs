@@ -1,6 +1,8 @@
 #[cfg(feature = "client")]
 pub mod client;
 pub mod config;
+#[cfg(feature = "client")]
+pub mod forward;
 pub mod journal;
 #[cfg(feature = "client")]
 pub mod peers;

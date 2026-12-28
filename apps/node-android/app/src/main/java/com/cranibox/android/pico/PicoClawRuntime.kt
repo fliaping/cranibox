@@ -38,7 +38,7 @@ class PicoClawRuntime(private val app: NodeApp) {
     )
 
     fun loadSettings(): PicoClawConfig.ModelSettings = PicoClawConfig.ModelSettings(
-        useLocalGateway = prefs.getBoolean("useLocalGateway", true),
+        useLocalGateway = prefs.getBoolean("useLocalGateway", PicoClawConfig.ModelSettings().useLocalGateway),
         customApiBase = prefs.getString("customApiBase", "").orEmpty(),
         customApiKey = prefs.getString("customApiKey", "").orEmpty(),
         customModel = prefs.getString("customModel", "gpt-4o-mini").orEmpty().ifBlank { "gpt-4o-mini" },

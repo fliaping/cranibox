@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { request } from "../workspace";
-import { inShell } from "./shell";
+import { inAndroidApp, inShell, shellCall } from "./shell";
 import { useApp } from "./store";
 
 const opening = new Set<string>();
@@ -8,22 +8,29 @@ const opening = new Set<string>();
 /** Leave the current console mounted. Only the desktop service gets a new window. */
 export function useOpenDesktop() {
   const { t, setNotice } = useApp();
-  return useCallback(async (node: string) => {
+  return useCallback(async (node: string, mode: "window" | "browser" = "window") => {
+    if (inAndroidApp()) {
+      window.location.hash = "/app/device/" + encodeURIComponent(node) + "/desktop";
+      return;
+    }
     if (opening.has(node)) return;
     opening.add(node);
     let popup: Window | null = null;
     try {
       const target = { node, local: false };
-      if (inShell()) {
+      if (inShell() && mode === "window") {
         await request("/api/desktop/page", { ...target, window: true });
-      } else {
-        // Use the click gesture before waiting for the one-time gateway URL.
-        popup = window.open("about:blank", "_blank", "popup,width=1280,height=800");
-        if (!popup) throw Error(t("请允许弹出窗口，或在设备详情中选择「在此显示」。", "Allow pop-ups or select Show here in device details."));
-        popup.opener = null;
-        const page = await request("/api/desktop/page", target) as { url: string };
-        if (!popup.closed) popup.location.replace(page.url);
+        return;
       }
+      // Reserve the tab during the click, before waiting for the one-time gateway URL.
+      if (!inShell()) {
+        popup = window.open("about:blank", "_blank", mode === "window" ? "popup,width=1280,height=800" : undefined);
+        if (!popup) throw Error(t("请允许弹出窗口后重试。", "Allow pop-ups and retry."));
+        popup.opener = null;
+      }
+      const page = await request("/api/desktop/page", target) as { url: string };
+      if (!popup) await shellCall("open_external", { url: page.url });
+      else if (!popup.closed) popup.location.replace(page.url);
     } catch (error) {
       popup?.close();
       setNotice(error instanceof Error ? error.message : String(error));

@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { sha256 } from "@noble/hashes/sha256";
 import { bytesToHex } from "@noble/hashes/utils";
 import { Zip, ZipPassThrough } from "fflate";
+import { inAndroidApp } from "./shell";
 import type { Api } from "../personal/api";
 
 export type Rights = { receive: boolean; read: boolean; write: boolean; manage: boolean };
@@ -141,8 +142,31 @@ async function upload(job: Job, w: Work, file: File) {
     advance(bytes.length);
   } while (job.done < file.size);
 }
-function save(data: BlobPart[], name: string) {
-  const url = URL.createObjectURL(new Blob(data, { type: "application/octet-stream" }));
+// WebView cannot download blob: URLs itself. The native console hands its
+// top-level page a private port and asks the user where to save each file.
+let documentPort: MessagePort | undefined;
+if (inAndroidApp()) window.addEventListener("message", event => {
+  if (event.source || event.data !== "cranibox.documents" || !event.ports[0]) return;
+  documentPort = event.ports[0];
+});
+async function save(data: BlobPart[], name: string) {
+  const blob = new Blob(data, { type: "application/octet-stream" });
+  if (inAndroidApp()) {
+    const port = documentPort;
+    if (!port) throw Error("Document picker unavailable");
+    const write = (message: string) => new Promise<void>((resolve, reject) => {
+      port.onmessage = event => event.data === "ok" ? resolve() : reject(Error(event.data));
+      port.postMessage(message);
+    });
+    await write("save:" + name);
+    for (let pos = 0; pos < blob.size; pos += block) {
+      const bytes = await blob.slice(pos, pos + block).arrayBuffer();
+      await write("data:" + encode(new Uint8Array(bytes)));
+    }
+    await write("end");
+    return;
+  }
+  const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
   link.download = name;
@@ -196,7 +220,7 @@ async function download(job: Job, w: Work) {
   }
   if (!w.folder) {
     await read(job.path, job.size, w.parts);
-    save(w.parts, name);
+    await save(w.parts, name);
     return;
   }
   const zipData: BlobPart[] = [];
@@ -232,7 +256,7 @@ async function download(job: Job, w: Work) {
   }
   stopped(job);
   zip.end();
-  save(zipData, name + ".zip");
+  await save(zipData, name + ".zip");
 }
 let running: Job | undefined;
 async function cleanup(job: Job, w: Work) {

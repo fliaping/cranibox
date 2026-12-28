@@ -14,8 +14,9 @@ import unittest
 import uuid
 
 import test_node_peers as peers
-from test_remote_desktops import DesktopServer
-from workspace_web_harness import CORE, NODE, Harness, free_port, sockets_allowed, until
+from test_remote_desktops import SelkiesServer
+from standalone_node import StandaloneNode
+from workspace_web_harness import NODE, free_port, sockets_allowed, until
 import agent_workspace_source as image
 
 PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6Bz8AAAAASUVORK5CYII='
@@ -205,8 +206,8 @@ class ComputerUseTests(unittest.TestCase):
 
     def test_desktop_viewer_and_computer_lease_share_controller_slot(self):
         self.enable(); self.start()
-        desktop = DesktopServer(); self.addCleanup(desktop.close)
-        self.cli(self.b, 'desktop', '--address', desktop.address)
+        desktop = SelkiesServer(); self.addCleanup(desktop.close)
+        self.cli(self.b, 'desktop', '--address', desktop.address, '--protocol', 'selkies')
         lease = self.acquire()
 
         def viewer():
@@ -224,10 +225,10 @@ class ComputerUseTests(unittest.TestCase):
         self.assertEqual(self.request('acquire')[0], 409)
 
 
-@unittest.skipUnless(os.name == 'posix' and all(p.exists() for p in (CORE, NODE)) and sockets_allowed(), 'requires built server and real sockets')
+@unittest.skipUnless(os.name == 'posix' and NODE.exists() and sockets_allowed(), 'requires built server and real sockets')
 class ComputerUseOwnerWebTests(unittest.TestCase):
     def test_owner_emergency_stop_does_not_wait_for_slow_provider_status(self):
-        h = Harness(unified=True)
+        h = StandaloneNode(NODE)
         self.addCleanup(h.close)
         entered, release = threading.Event(), threading.Event()
 

@@ -101,13 +101,24 @@ pub struct Page(Arc<Inner>);
 struct Inner {
     protocol: &'static str,
     source: Source,
-    idle: Mutex<Vec<SendRequest<Body>>>,
-    /// Maps remote TailRTC UDP port -> local viewer loopback UDP bridge port.
-    udp_bridges: Mutex<std::collections::HashMap<u16, u16>>,
+    idle: Mutex<Vec<(tokio::time::Instant, SendRequest<Body>)>>,
+    udp_bridges: Mutex<std::collections::HashMap<u16, Bridge>>,
     ancestors: String,
     native_clipboard: AtomicBool,
     clipboard_state: tokio::sync::Mutex<super::desktop_clipboard::BridgeState>,
     stop: CancellationToken,
+}
+
+struct Bridge {
+    session: String,
+    port: u16,
+    stop: CancellationToken,
+}
+
+impl Drop for Bridge {
+    fn drop(&mut self) {
+        self.stop.cancel();
+    }
 }
 
 impl Drop for Inner {
@@ -135,8 +146,11 @@ impl Page {
             Some(DesktopProtocol::Tailremote) => "tailremote",
             None => "unknown",
         };
-        let idle = Mutex::new(vec![handshake(stream).await?]);
-        Ok(Self(Arc::new(Inner {
+        let idle = Mutex::new(vec![(
+            tokio::time::Instant::now(),
+            handshake(stream).await?,
+        )]);
+        let inner = Arc::new(Inner {
             source,
             protocol,
             idle,
@@ -145,7 +159,26 @@ impl Page {
             native_clipboard: AtomicBool::new(false),
             clipboard_state: tokio::sync::Mutex::default(),
             stop: CancellationToken::new(),
-        })))
+        });
+        // A cookie can outlive a tab by hours. Release unused host tunnel slots
+        // even when the browser closes without sending a session DELETE.
+        let weak = Arc::downgrade(&inner);
+        tokio::spawn(async move {
+            let ttl = Duration::from_secs(2);
+            loop {
+                tokio::time::sleep(ttl).await;
+                let Some(page) = weak.upgrade() else { break };
+                page.idle
+                    .lock()
+                    .unwrap()
+                    .retain(|(at, sender)| at.elapsed() < ttl && !sender.is_closed());
+                page.udp_bridges
+                    .lock()
+                    .unwrap()
+                    .retain(|_, bridge| !bridge.stop.is_cancelled());
+            }
+        });
+        Ok(Self(inner))
     }
 
     pub fn enable_native_clipboard(&self) {
@@ -370,7 +403,7 @@ impl Page {
 
     async fn idle(&self) -> Result<SendRequest<Body>> {
         loop {
-            let Some(mut sender) = self.0.idle.lock().unwrap().pop() else {
+            let Some((_, mut sender)) = self.0.idle.lock().unwrap().pop() else {
                 break;
             };
             if !sender.is_closed()
@@ -388,7 +421,7 @@ impl Page {
     fn release(&self, sender: SendRequest<Body>) {
         let mut idle = self.0.idle.lock().unwrap();
         if idle.len() < IDLE && !sender.is_closed() && self.active() {
-            idle.push(sender);
+            idle.push((tokio::time::Instant::now(), sender));
         }
     }
 
@@ -494,6 +527,19 @@ impl Page {
                 .into_response());
         }
         let (head, incoming) = response.into_parts();
+        if parts.method == "DELETE"
+            && (head.status.is_success() || head.status == StatusCode::NOT_FOUND)
+            && let Some(id) = relative.strip_prefix("api/sessions/")
+            && !id.is_empty()
+            && !id.contains('/')
+        {
+            self.0
+                .udp_bridges
+                .lock()
+                .unwrap()
+                .retain(|_, bridge| bridge.session != id);
+            self.0.idle.lock().unwrap().clear();
+        }
         // Intercept TailRemote WebRTC SDP answers for remote peers: bridge the
         // remote TailRTC UDP socket over Cranibox's authenticated iroh tunnel and
         // rewrite ICE candidates to the viewer's loopback UDP bridge port.
@@ -511,27 +557,40 @@ impl Page {
                 && let Some(remote_udp_port) =
                     cranibox_desktop::sdp_bridge::extract_host_udp_port(&sdp)
             {
+                let session = json["sessionID"]
+                    .as_str()
+                    .or_else(|| {
+                        relative
+                            .strip_prefix("api/sessions/")?
+                            .strip_suffix("/audio")
+                    })
+                    .unwrap_or_default();
                 let existing = self
                     .0
                     .udp_bridges
                     .lock()
                     .unwrap()
                     .get(&remote_udp_port)
-                    .copied();
+                    .filter(|b| b.session == session && !b.stop.is_cancelled())
+                    .map(|b| b.port);
                 let local_udp_port = match existing {
                     Some(port) => Some(port),
                     None => match self.0.source.udp(remote_udp_port).await? {
                         Some(udp_stream) => {
+                            let stop = self.0.stop.child_token();
                             let port = cranibox_desktop::sdp_bridge::spawn_viewer_udp_bridge(
                                 udp_stream,
-                                self.0.stop.child_token(),
+                                stop.clone(),
                             )
                             .await?;
-                            self.0
-                                .udp_bridges
-                                .lock()
-                                .unwrap()
-                                .insert(remote_udp_port, port);
+                            self.0.udp_bridges.lock().unwrap().insert(
+                                remote_udp_port,
+                                Bridge {
+                                    session: session.to_owned(),
+                                    port,
+                                    stop,
+                                },
+                            );
                             Some(port)
                         }
                         None => None,

@@ -2,9 +2,9 @@
 //! The desktop app is the node core plus a window, tray and system integration. Its
 //! window shows the same loopback web interface that the CLI node serves.
 mod approvals;
-mod managed;
 #[cfg(any(windows, test))]
 mod console_handoff;
+mod managed;
 
 use cranibox_node::{
     settings,
@@ -13,7 +13,7 @@ use cranibox_node::{
 use serde_json::{Value, json};
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use tauri::{
     Manager, State,
@@ -53,7 +53,9 @@ struct TrayItems {
 
 impl TrayItems {
     fn apply_locale(&self, locale: cranibox_node_desktop::i18n::Locale) {
-        let _ = self.open.set_text(locale.text("打开 Cranibox", "Open Cranibox"));
+        let _ = self
+            .open
+            .set_text(locale.text("打开 Cranibox", "Open Cranibox"));
         let _ = self
             .pause_screen
             .set_text(locale.text("暂停共享屏幕", "Pause screen sharing"));
@@ -226,7 +228,9 @@ fn update_autostart(app: &tauri::AppHandle, enabled: bool) -> anyhow::Result<()>
         app.autolaunch().enable()?;
     } else {
         #[cfg(windows)]
-        if console_handoff::recovery("status")? { console_handoff::recovery("remove")?; }
+        if console_handoff::recovery("status")? {
+            console_handoff::recovery("remove")?;
+        }
         app.autolaunch().disable()?;
     }
     Ok(())
@@ -258,7 +262,9 @@ fn autostart_enabled(app: &tauri::AppHandle) -> anyhow::Result<bool> {
         cranibox_node_desktop::launch::Autostart::current()?.is_enabled()
     }
     #[cfg(windows)]
-    if console_handoff::recovery("status").unwrap_or(false) { return Ok(true); }
+    if console_handoff::recovery("status").unwrap_or(false) {
+        return Ok(true);
+    }
     #[cfg(not(target_os = "linux"))]
     Ok(app.autolaunch().is_enabled()?)
 }
@@ -479,11 +485,7 @@ impl Shell for NativeShell {
                     .as_str()
                     .and_then(cranibox_node_desktop::i18n::Locale::from_tag)
                     .unwrap_or_else(cranibox_node_desktop::i18n::detect_system_locale);
-                *self
-                    .state
-                    .locale
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner()) = locale;
+                *self.state.locale.lock().unwrap_or_else(|e| e.into_inner()) = locale;
                 if let Some(items) = self
                     .state
                     .tray_items
@@ -565,7 +567,11 @@ async fn quit(app: tauri::AppHandle, state: State<'_, Arc<AppState>>) -> Result<
 
 fn main() -> anyhow::Result<()> {
     #[cfg(windows)]
-    match std::env::args_os().nth(1).as_deref().and_then(|s| s.to_str()) {
+    match std::env::args_os()
+        .nth(1)
+        .as_deref()
+        .and_then(|s| s.to_str())
+    {
         Some("--windows-service") => {
             return cranibox_node_desktop::windows_service::run_service_main(VERSION);
         }
@@ -612,9 +618,9 @@ fn main() -> anyhow::Result<()> {
             let package = std::env::args_os()
                 .nth(2)
                 .ok_or_else(|| anyhow::anyhow!("Missing driver package"))?;
-            std::process::exit(cranibox_node::desktop_service::tailremote::install_display_driver(
-                &package,
-            ));
+            std::process::exit(
+                cranibox_node::desktop_service::tailremote::install_display_driver(&package),
+            );
         }
         _ => {}
     }
@@ -657,7 +663,9 @@ fn main() -> anyhow::Result<()> {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             #[cfg(windows)]
-            if args.iter().any(|arg| arg == "--background") { return; }
+            if args.iter().any(|arg| arg == "--background") {
+                return;
+            }
             #[cfg(not(windows))]
             let _ = args;
             show(app);
@@ -686,10 +694,8 @@ fn main() -> anyhow::Result<()> {
             let service_client = cranibox_node_desktop::windows_service::is_installed();
             #[cfg(not(windows))]
             let service_client = false;
-            if !service_client {
-                if let Err(error) = default_autostart(app.handle()) {
-                    eprintln!("start at login: {error:#}");
-                }
+            if !service_client && let Err(error) = default_autostart(app.handle()) {
+                eprintln!("start at login: {error:#}");
             }
             let open = MenuItem::with_id(app, "open", locale.text("打开 Cranibox", "Open Cranibox"), true, None::<&str>)?;
             let held_item = MenuItem::with_id(
@@ -925,16 +931,17 @@ fn main() -> anyhow::Result<()> {
             // device must not hold up the local status loop.
             let remote_state = setup_state.clone();
             let remote_handle = handle.clone();
+            let remote_count = Arc::new(AtomicU64::new(0));
+            let pending_on_peers = remote_count.clone();
             tauri::async_runtime::spawn(async move {
-                let mut seen = std::collections::BTreeSet::new();
+                let mut queue = approvals::RemoteQueue::default();
                 loop {
                     let locale = *remote_state.locale.lock().unwrap_or_else(|e| e.into_inner());
-                    if let Ok(view) = managed::dispatch(&remote_state, "GET", "/access/remote", Value::Null).await {
-                        approvals::remote_refresh(&remote_handle, locale, &view, &mut seen);
-                    }
+                    let view = managed::dispatch(&remote_state, "GET", "/access/remote", Value::Null).await.unwrap_or_default();
+                    pending_on_peers.store(queue.refresh(&remote_handle, locale, &view), Ordering::Relaxed);
                     tokio::select! {
                         _ = remote_state.stop.cancelled() => break,
-                        _ = tokio::time::sleep(std::time::Duration::from_secs(10)) => {},
+                        _ = tokio::time::sleep(std::time::Duration::from_secs(4)) => {},
                     }
                 }
             });
@@ -945,6 +952,8 @@ fn main() -> anyhow::Result<()> {
                 let mut seen = std::collections::BTreeSet::new();
                 let mut access_seen = std::collections::BTreeSet::new();
                 let mut previous_cards = Value::Null;
+                #[cfg(target_os = "macos")]
+                let mut previous_held = None;
                 let mut applied_locale = *status_state.locale.lock().unwrap_or_else(|e| e.into_inner());
                 loop {
                     let locale = cranibox_node_desktop::i18n::resolve(&peers_for_locale);
@@ -975,11 +984,18 @@ fn main() -> anyhow::Result<()> {
                     } else {
                         locale.text("本机服务不可用", "Unavailable")
                     };
-                    let cards = if managed { Some(cards.unwrap_or_else(|| json!([]))) } else { cards };
                     let access = managed::dispatch(&status_state, "GET", "/access", Value::Null).await.ok();
                     let pending = access.as_ref().and_then(|a| a["pending"].as_array());
-                    approvals::access_refresh(&handle, locale, pending.map_or(&[], Vec::as_slice), &mut access_seen);
-                    let held = cards.as_ref().and_then(Value::as_array).map_or(0, |v| v.len() as u64) + pending.map_or(0, |p| p.len() as u64);
+                    if let Some(pending) = pending {
+                        approvals::access_refresh(&handle, locale, pending, &mut access_seen);
+                    }
+                    let held = cards.as_ref().and_then(Value::as_array).map_or(0, |v| v.len() as u64)
+                        + pending.map_or(0, |p| p.len() as u64) + remote_count.load(Ordering::Relaxed);
+                    #[cfg(target_os = "macos")]
+                    if previous_held != Some(held) {
+                        approvals::badge(held);
+                        previous_held = Some(held);
+                    }
                     if let Some(cards) = cards && cards != previous_cards
                         && approvals::refresh(&handle, locale, &decisions, cards.as_array().map_or(&[], Vec::as_slice), &mut seen).is_ok() {
                         previous_cards = cards;

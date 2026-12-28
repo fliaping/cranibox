@@ -71,7 +71,7 @@ pub async fn run(config: LauncherConfig, stop: CancellationToken) -> Result<i32>
         let confirm_window = config.confirm_window;
         // Layout takes a filesystem lock and fsyncs the pointer before each start.
         let decision = tokio::task::spawn_blocking(move || {
-            pending_layout.begin_launch(max_attempts, confirm_window)
+            pending_layout.begin_runtime_launch(max_attempts, confirm_window)
         })
         .await
         .context("join runtime launch decision")??;

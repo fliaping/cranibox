@@ -36,21 +36,67 @@ pub fn adapter(id: AgentId) -> Option<&'static dyn AgentAdapter> {
 pub fn binary(id: AgentId) -> &'static str {
     match id {
         AgentId::ClaudeCode => "claude",
+        AgentId::DeepseekHarness => "dsh",
         _ => id.as_str(),
     }
 }
 pub fn environment(home: PathBuf, data: PathBuf) -> Env {
-    Env {
-        home,
-        data,
-        path: std::env::var_os("PATH")
-            .map(|p| {
-                std::env::split_paths(&p)
-                    .filter(|p| p.is_absolute())
-                    .collect()
-            })
-            .unwrap_or_default(),
+    let mut path: Vec<_> = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .filter(|p| p.is_absolute())
+        .collect();
+    // GUI launchers and system services often have only a system PATH.
+    for subdir in [
+        ".local/bin",
+        "bin",
+        ".bun/bin",
+        ".volta/bin",
+        ".npm-global/bin",
+        ".hermes/venv/bin",
+        ".opencode/bin",
+        ".cargo/bin",
+    ] {
+        path.push(home.join(subdir));
     }
+    #[cfg(windows)]
+    for subdir in [
+        "AppData/Roaming/npm",
+        "AppData/Local/pnpm",
+        "AppData/Local/Volta/bin",
+        "AppData/Local/Microsoft/WinGet/Links",
+        "scoop/shims",
+        ".hermes/venv/Scripts",
+        "AppData/Local/Programs/cursor/resources/app/bin",
+        "AppData/Local/Programs/nodejs",
+        "AppData/Local/Programs/claude",
+    ] {
+        path.push(home.join(subdir));
+    }
+    #[cfg(unix)]
+    for subdir in [".local/share/pnpm", ".nvm/current/bin", ".asdf/shims"] {
+        path.push(home.join(subdir));
+    }
+    // nvm does not create a 'current' symlink by default. Limit the lookup to
+    // version directories under the user's own installation.
+    #[cfg(unix)]
+    if let Ok(versions) = std::fs::read_dir(home.join(".nvm/versions/node")) {
+        let mut bins: Vec<_> = versions
+            .flatten()
+            .filter(|version| version.file_name().to_string_lossy().starts_with('v'))
+            .map(|version| version.path().join("bin"))
+            .collect();
+        bins.sort();
+        path.extend(bins.into_iter().rev());
+    }
+    #[cfg(all(unix, not(target_os = "android")))]
+    path.push(PathBuf::from("/usr/local/bin"));
+    #[cfg(target_os = "macos")]
+    path.extend([
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/Applications/Codex.app/Contents/Resources"),
+    ]);
+    let mut seen = std::collections::HashSet::new();
+    path.retain(|p| seen.insert(p.clone()) && p.is_dir());
+    Env { home, data, path }
 }
 
 /// Remove a registered MCP entry without undoing managed models or other servers.
@@ -86,6 +132,47 @@ fn executable(path: &std::path::Path) -> bool {
 fn executable(path: &std::path::Path) -> bool {
     path.is_file()
 }
+fn find_command(env: &Env, command: &str) -> Option<PathBuf> {
+    env.path.iter().filter(|p| p.is_absolute()).find_map(|p| {
+        let file = p.join(command);
+        #[cfg(windows)]
+        for suffix in ["exe", "cmd", "bat", "com"] {
+            let candidate = file.with_extension(suffix);
+            if executable(&candidate) {
+                return Some(candidate);
+            }
+        }
+        executable(&file).then_some(file)
+    })
+}
+
+/// Only return known command names. Paths, user configuration and credentials stay on the target.
+pub fn installed_commands(env: &Env) -> Vec<&'static str> {
+    let mut installed = Vec::new();
+    for id in AgentId::ALL {
+        let name = binary(id);
+        if find_command(env, name).is_some() {
+            installed.push(name);
+        } else if id == AgentId::DeepseekHarness && find_command(env, "deepseek-harness").is_some()
+        {
+            installed.push("deepseek-harness");
+        }
+    }
+    for command in [
+        "gemini",
+        "opencode",
+        "copilot",
+        "qwen",
+        "kimi",
+        "cursor-agent",
+    ] {
+        if find_command(env, command).is_some() {
+            installed.push(command);
+        }
+    }
+    installed
+}
+
 impl AgentAdapter for Adapter {
     fn id(&self) -> AgentId {
         self.0
@@ -106,18 +193,10 @@ impl AgentAdapter for Adapter {
         }
     }
     fn detect(&self, env: &Env) -> Detection {
-        let binary = env.path.iter().filter(|p| p.is_absolute()).find_map(|p| {
-            let b = p.join(binary(self.0));
-            if executable(&b) {
-                Some(b)
+        let binary = find_command(env, binary(self.0)).or_else(|| {
+            if self.0 == AgentId::DeepseekHarness {
+                find_command(env, "deepseek-harness")
             } else {
-                #[cfg(windows)]
-                {
-                    let b = b.with_extension("cmd");
-                    if executable(&b) {
-                        return Some(b);
-                    }
-                }
                 None
             }
         });

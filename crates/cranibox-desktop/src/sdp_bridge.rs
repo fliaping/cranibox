@@ -85,10 +85,7 @@ pub fn rewrite_sdp_candidate(sdp: &str, remote_port: u16, local_port: u16) -> St
 
 /// Bind an ephemeral loopback UDP socket on the viewer machine and pump datagrams
 /// bidirectionally over `stream` until `cancel` triggers or `stream` closes.
-pub async fn spawn_viewer_udp_bridge(
-    mut stream: Stream,
-    cancel: CancellationToken,
-) -> Result<u16> {
+pub async fn spawn_viewer_udp_bridge(mut stream: Stream, cancel: CancellationToken) -> Result<u16> {
     let socket = UdpSocket::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
         .await
         .context("bind viewer loopback UDP bridge socket")?;
@@ -96,14 +93,19 @@ pub async fn spawn_viewer_udp_bridge(
     tokio::spawn(async move {
         let mut buf = vec![0u8; MAX_CHUNK];
         let mut browser_peer: Option<SocketAddr> = None;
+        // ICE consent checks continue even on a static desktop.
+        let mut last_browser_packet = tokio::time::Instant::now();
+        let mut check = tokio::time::interval(std::time::Duration::from_secs(10));
         loop {
             tokio::select! {
                 _ = cancel.cancelled() => break,
+                _ = check.tick() => if last_browser_packet.elapsed().as_secs() >= 45 { break; },
                 recv = socket.recv_from(&mut buf) => {
                     let Ok((count, src)) = recv else { break; };
                     if count == 0 || !src.ip().is_loopback() {
                         continue;
                     }
+                    last_browser_packet = tokio::time::Instant::now();
                     browser_peer = Some(src);
                     if stream.send(buf[..count].to_vec()).is_err() {
                         // Drop on transient queue full; break only when closed.
@@ -122,6 +124,7 @@ pub async fn spawn_viewer_udp_bridge(
                 },
             }
         }
+        cancel.cancel();
         drop(stream);
     });
     Ok(local_port)
@@ -185,7 +188,10 @@ mod tests {
             .await
             .unwrap();
         browser_sock
-            .send_to(b"STUN-BINDING-REQ", SocketAddr::from((Ipv4Addr::LOCALHOST, viewer_port)))
+            .send_to(
+                b"STUN-BINDING-REQ",
+                SocketAddr::from((Ipv4Addr::LOCALHOST, viewer_port)),
+            )
             .await
             .unwrap();
 
@@ -193,7 +199,10 @@ mod tests {
         let mut buf = [0u8; 64];
         let (n, from) = host_rtc_sock.recv_from(&mut buf).await.unwrap();
         assert_eq!(&buf[..n], b"STUN-BINDING-REQ");
-        host_rtc_sock.send_to(b"STUN-BINDING-RESP", from).await.unwrap();
+        host_rtc_sock
+            .send_to(b"STUN-BINDING-RESP", from)
+            .await
+            .unwrap();
 
         // Browser receives the exact reply datagram!
         let (n2, _) = browser_sock.recv_from(&mut buf).await.unwrap();

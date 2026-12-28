@@ -24,6 +24,7 @@ export type UnattendedStatus = {
   actions: string[];
   commands: { autologin?: string; sleep?: string };
 };
+export const inAndroidApp = () => navigator.userAgent.includes("CraniBoxAndroid/");
 export const inShell = () => window.workspaceWeb?.shell === true;
 export async function shellCall<T = unknown>(operation: string, body: Record<string, unknown> = {}): Promise<T> {
   const response = await fetch('/api/shell', { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-workspace-csrf': window.workspaceWeb.csrf }, body: JSON.stringify({ operation, ...body }) });
