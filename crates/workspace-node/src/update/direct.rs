@@ -8,7 +8,6 @@ use super::{
 use agent_workspace_runtime::client::Fleet;
 use anyhow::{Context, Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha512};
@@ -41,26 +40,26 @@ struct Manifest {
     version: String,
     runtime: Artifact,
     desktop: Option<Artifact>,
+    #[serde(skip)]
+    signer: String,
 }
 
-#[cfg(not(test))]
-fn key() -> Option<VerifyingKey> {
-    let bytes = STANDARD
-        .decode(option_env!("CRANIBOX_RELEASE_PUBLIC_KEY")?)
-        .ok()?;
-    VerifyingKey::from_bytes(&bytes.try_into().ok()?).ok()
-}
-#[cfg(test)]
-fn key() -> Option<VerifyingKey> {
-    Some(ed25519_dalek::SigningKey::from_bytes(&[41; 32]).verifying_key())
+pub(crate) fn key_ids() -> Vec<String> {
+    super::signing::peer_ids()
 }
 
-pub(crate) fn key_id() -> Option<String> {
-    key().map(|k| STANDARD.encode(sha2::Sha256::digest(k.as_bytes())))
+fn accepts(info: &Value, signer: &str) -> bool {
+    info["direct_key"] == signer
+        || info["direct_keys"]
+            .as_array()
+            .is_some_and(|keys| keys.iter().any(|id| id == signer))
 }
-// The signed export matrix in scripts/release/direct.mjs is smaller than npm's.
+// Keep the platform names in sync with scripts/release/direct.mjs.
 fn supports_direct(platform: &str) -> bool {
-    matches!(platform, "darwin-arm64" | "win32-x64" | "linux-x64-gnu")
+    matches!(
+        platform,
+        "darwin-arm64" | "darwin-x64" | "win32-x64" | "linux-x64-gnu" | "linux-arm64-gnu"
+    )
 }
 
 fn validate(platform: &str, version: &str) -> Result<()> {
@@ -75,13 +74,9 @@ fn validate(platform: &str, version: &str) -> Result<()> {
 impl Envelope {
     fn verify(&self, platform: &str, version: &str) -> Result<Manifest> {
         validate(platform, version)?;
-        let key = key().context("No release key pinned in this build")?;
-        key.verify_strict(
-            self.manifest.as_bytes(),
-            &Signature::from_slice(&STANDARD.decode(&self.signature)?)?,
-        )
-        .context("Invalid release signature")?;
-        let m: Manifest = serde_json::from_str(&self.manifest)?;
+        let signer = super::signing::peer_signer(self)?;
+        let mut m: Manifest = serde_json::from_str(&self.manifest)?;
+        m.signer = signer;
         ensure!(
             m.format == FORMAT && m.platform == platform && m.version == version,
             "Signed release does not match requested platform and version"
@@ -127,11 +122,6 @@ fn exported(root: &Path, platform: &str, version: &str) -> Result<(Envelope, Man
     Ok((envelope, manifest, dir))
 }
 fn target(info: &Value) -> Result<&str> {
-    let id = key_id().context("This build has no release public key")?;
-    ensure!(
-        info["direct_key"] == id,
-        "Target must support signed peer updates with this release key"
-    );
     let platform = info["direct_platform"]
         .as_str()
         .context("Unsupported target")?;
@@ -151,6 +141,9 @@ pub(crate) fn offer(root: &Path, info: &Value) -> Option<Value> {
                 return None;
             }
             let (_, m, _) = exported(root, platform, &v).ok()?;
+            if !accepts(info, &m.signer) {
+                return None;
+            }
             let full = info["remote_full"] == true && m.desktop.is_some();
             let size = m.runtime.size + if full { m.desktop.as_ref()?.size } else { 0 };
             Some((ver, json!({"version":v,"full":full,"size":size})))
@@ -162,6 +155,10 @@ pub(crate) fn attach(root: &Path, info: &Value, body: &mut Value) -> Result<()> 
     let platform = target(info)?;
     let version = body["spec"].as_str().context("Exact version required")?;
     let (envelope, m, _) = exported(root, platform, version)?;
+    ensure!(
+        accepts(info, &m.signer),
+        "Target does not trust this release signer"
+    );
     ensure!(
         body["full"] != true || (info["remote_full"] == true && m.desktop.is_some()),
         "Full signed update unavailable"
@@ -350,6 +347,7 @@ pub(crate) fn test_export(root: &Path, runtime: &[u8], desktop: Option<&[u8]>) -
         format: FORMAT.into(),
         platform,
         version: "1.0.1".into(),
+        signer: String::new(),
         runtime: artifact("runtime", runtime),
         desktop: desktop.map(|b| artifact("desktop", b)),
     })
@@ -380,6 +378,13 @@ mod tests {
         let root = temp.path();
         test_export(root, &vec![8; CHUNK as usize + 1], None);
         let (mut env, _, _) = exported(root, &p, "1.0.1").unwrap();
+        let ids = key_ids();
+        let mut target =
+            json!({"direct_platform":p,"direct_key":ids[1],"runtime":{"version":"1.0.0"}});
+        assert!(offer(root, &target).is_none());
+        assert!(attach(root, &target, &mut json!({"spec":"1.0.1"})).is_err());
+        target["direct_keys"] = json!(ids);
+        assert!(offer(root, &target).is_some());
         assert!(env.verify(&p, "1.0.2").is_err());
         let other = if p == "win32-x64" {
             "linux-x64-gnu"

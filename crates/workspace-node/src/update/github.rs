@@ -9,9 +9,9 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 
 pub(super) const API: &str = "https://api.github.com/repos/fliaping/cranibox/releases";
-const DOWNLOAD: &str = "https://github.com/fliaping/cranibox/releases/download";
+pub(super) const DOWNLOAD: &str = "https://github.com/fliaping/cranibox/releases/download";
 
-fn filename(package: &str, version: &str) -> Result<String> {
+pub(super) fn filename(package: &str, version: &str) -> Result<String> {
     let name = match package.strip_prefix("@fliaping/cranibox-") {
         Some("darwin-arm64") => "cranibox-macos-arm64".into(),
         Some("darwin-x64") => "cranibox-macos-x86_64".into(),

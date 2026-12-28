@@ -503,7 +503,9 @@ impl Updater {
             self.phase(status, Phase::Verifying)?;
             // begin_stage reserves an empty directory; extract publishes to a missing path.
             fs::remove_dir(&staging)?;
-            self.registries.unpack(&tarball, &staging, None)?;
+            self.registries
+                .unpack_verified(&release, &tarball, &staging, None)
+                .await?;
             platform::verify_runtime(&staging.join(npm::executable_relative_path()))?;
             // A new session can start during download. Keep the stage guard alive
             // until the last asynchronous check so a busy target can retry the
@@ -744,15 +746,7 @@ pub(crate) mod tests {
         ) -> Self {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
-            let bytes = tarball(missing_executable);
-            let integrity = format!(
-                "sha512-{}",
-                STANDARD.encode(Sha512::digest(if bad_integrity {
-                    b"wrong".as_slice()
-                } else {
-                    &bytes
-                }))
-            );
+            let mut archives = std::collections::HashMap::new();
             let package = npm::platform_package(ENTRY).unwrap();
             let mut versions = serde_json::Map::new();
             for version in [
@@ -765,11 +759,19 @@ pub(crate) mod tests {
                 "1.1.0+build",
                 "1.1.0-test.staging",
             ] {
+                let bytes = tarball(&package, version, missing_executable);
+                let digest = if bad_integrity {
+                    b"wrong".as_slice()
+                } else {
+                    &bytes
+                };
+                let integrity = format!("sha512-{}", STANDARD.encode(Sha512::digest(digest)));
+                archives.insert(format!("/runtime/{version}.tgz"), bytes);
                 versions.insert(
                     version.into(),
                     json!({
                         "name": package, "version": version,
-                        "dist": { "tarball": format!("{base}/runtime.tgz"), "integrity": integrity }
+                        "dist": { "tarball": format!("{base}/runtime/{version}.tgz"), "integrity": integrity }
                     }),
                 );
             }
@@ -779,15 +781,16 @@ pub(crate) mod tests {
             }))
             .unwrap();
             // The desktop app is published for every version except the dev build.
-            let app = app_tarball();
-            let app_integrity = format!("sha512-{}", STANDARD.encode(Sha512::digest(&app)));
             let desktop = npm::desktop_package(ENTRY).unwrap();
             let app_versions: serde_json::Map<_, _> = ["1.0.0", "1.1.0", "2.0.0"]
                 .into_iter()
                 .map(|version| {
+                    let app = app_tarball(&desktop, version);
+                    let app_integrity = format!("sha512-{}", STANDARD.encode(Sha512::digest(&app)));
+                    archives.insert(format!("/app/{version}.tgz"), app);
                     (version.to_owned(), json!({
                         "name": desktop, "version": version,
-                        "dist": { "tarball": format!("{base}/app.tgz"), "integrity": app_integrity }
+                        "dist": { "tarball": format!("{base}/app/{version}.tgz"), "integrity": app_integrity }
                     }))
                 })
                 .collect();
@@ -803,23 +806,22 @@ pub(crate) mod tests {
                 let release = release.clone();
                 let package_path = format!("/{}", package.replace('/', "%2F"));
                 move |uri: Uri| {
-                    let bytes = bytes.clone();
+                    let archive = archives.get(uri.path()).cloned();
                     let metadata = metadata.clone();
-                    let app = app.clone();
                     let app_metadata = app_metadata.clone();
                     let desktop_path = desktop_path.clone();
                     let requested = requested.clone();
                     let release = release.clone();
                     let package_path = package_path.clone();
                     async move {
-                        let (status, body) = if uri.path() == "/runtime.tgz" {
-                            requested.notify_one();
-                            let _permit = release.acquire().await.unwrap();
+                        let (status, body) = if let Some(bytes) = archive {
+                            if uri.path().starts_with("/runtime/") {
+                                requested.notify_one();
+                                let _permit = release.acquire().await.unwrap();
+                            }
                             (StatusCode::OK, bytes)
                         } else if uri.path() == package_path {
                             (StatusCode::OK, metadata)
-                        } else if uri.path() == "/app.tgz" {
-                            (StatusCode::OK, app)
                         } else if uri.path() == desktop_path {
                             (StatusCode::OK, app_metadata)
                         } else {
@@ -893,7 +895,7 @@ pub(crate) mod tests {
         tempfile::tempdir_in(parent).unwrap()
     }
 
-    fn tarball(missing_executable: bool) -> Vec<u8> {
+    fn tarball(package: &str, version: &str, missing_executable: bool) -> Vec<u8> {
         let gzip = GzEncoder::new(Vec::new(), Compression::default());
         let mut archive = tar::Builder::new(gzip);
         let (path, bytes) = if missing_executable {
@@ -906,10 +908,16 @@ pub(crate) mod tests {
         header.set_mode(0o644);
         header.set_cksum();
         archive.append_data(&mut header, path, bytes).unwrap();
+        crate::update::signing::sign_fixture(
+            &mut archive,
+            package,
+            version,
+            &[("bin/cranibox", SCRIPT)],
+        );
         archive.into_inner().unwrap().finish().unwrap()
     }
 
-    fn app_tarball() -> Vec<u8> {
+    fn app_tarball(package: &str, version: &str) -> Vec<u8> {
         let gzip = GzEncoder::new(Vec::new(), Compression::default());
         let mut archive = tar::Builder::new(gzip);
         let mut header = tar::Header::new_gnu();
@@ -923,6 +931,12 @@ pub(crate) mod tests {
                 b"ELF!".as_slice(),
             )
             .unwrap();
+        crate::update::signing::sign_fixture(
+            &mut archive,
+            package,
+            version,
+            &[("app/Cranibox.AppImage", b"ELF!")],
+        );
         archive.into_inner().unwrap().finish().unwrap()
     }
 

@@ -24,7 +24,7 @@
 | --- | --- | --- |
 | Magpie [交接监听端口](https://github.com/yetone/magpie/blob/ecd30368d01cd7da78875361f6ae367f103718f0/internal/handoff/handoff.go)、[远程分发](https://github.com/yetone/magpie/blob/ecd30368d01cd7da78875361f6ae367f103718f0/internal/gui/update_remote.go) | Unix 旧进程把监听套接字交给新进程，等对方开始服务并确认后再释放。目标可接收经过签名摘要校验的包，等空闲再重启。 | 远程请求在提交及激活前检查占用。忙时拒绝并提示重试，尚无排队和端口交接。监听端口交接也无法迁移已有的 WebRTC 编解码、ICE 或加密会话。 |
 | OpenUU [macOS](https://github.com/onekb/OpenUU/blob/e613190198568fe32060816fa4a2f69fc84d6f12/apps/macos/Sources/OpenUUApp/Shared/AppUpdater.swift)、[Windows](https://github.com/onekb/OpenUU/blob/e613190198568fe32060816fa4a2f69fc84d6f12/apps/windows/OpenUUApp/Shared/AppUpdater.cs) | 并行探测镜像，下载失败切换，校验摘要后交给安装程序。 | 使用现有的有序 npm 源，增加单源超时和下载失败切源。无需测速流量，慢源仍可能拖延更新。 |
-| Tailscale [远程触发](https://github.com/tailscale/tailscale/blob/b3c6c81757947c70eb17104a2c5403dfbf3580a5/feature/clientupdate/clientupdate.go#L251-L309)、[发布签名](https://github.com/tailscale/tailscale/blob/b3c6c81757947c70eb17104a2c5403dfbf3580a5/clientupdate/distsign/distsign.go) | 控制面读取是否启用、是否支持和启动状态。目标本机互斥安装，默认保护入站 SSH。离线根密钥为发布密钥背书。 | 己方设备经加密通道发起，目标判断能力、占用及授权并执行安装。`force` 不能跳过会话保护。节点直传额外校验独立的 Ed25519 发布签名。当前固定单个公钥，尚未支持根密钥授权和在线轮换。 |
+| Tailscale [远程触发](https://github.com/tailscale/tailscale/blob/b3c6c81757947c70eb17104a2c5403dfbf3580a5/feature/clientupdate/clientupdate.go#L251-L309)、[发布签名](https://github.com/tailscale/tailscale/blob/b3c6c81757947c70eb17104a2c5403dfbf3580a5/clientupdate/distsign/distsign.go) | 控制面读取是否启用、是否支持和启动状态。目标本机互斥安装，默认保护入站 SSH。离线根密钥为发布密钥背书。 | 己方设备经加密通道发起，目标判断能力、占用及授权并执行安装。`force` 不能跳过会话保护。在线更新与节点直传使用独立的 Ed25519 密钥，各自支持多个可信公钥。 |
 
 ## 授权和活动会话
 
@@ -37,7 +37,7 @@
 
 自动模式默认依次使用 npmmirror 和 npmjs。也可在检查与安装时指定 npm 官方、国内 npm 镜像或 GitHub Releases。GitHub 按版本与平台匹配已发布附件，下载时校验 GitHub 提供的 SHA-256 摘要。目标可以配置逗号分隔的 `CRANIBOX_NPM_REGISTRY`，无需安装 Node.js。通道为 `latest`、`next` 和 `dev`。单次元数据请求超时 12 秒，远端版本检查使用更长的 RPC 等待时间。运行时和桌面包须在对应平台发布同一版本。只有本地 DMG 或 EXE 时，远程检查不会发现它。
 
-自动模式下 npm 下载遇到 HTTP 或传输失败时，目标只接受同包名、同版本、同原始 `dist.integrity` 的其他来源。SHA-512 校验失败直接停止。摘要和元数据当前来自同一发布链，无法单靠摘要保证发布者身份。macOS 另检验应用签名及固定签名身份。
+自动模式下 npm 下载遇到 HTTP 或传输失败时，目标只接受同包名、同版本、同原始 `dist.integrity` 的其他来源。SHA-512 校验失败直接停止。1.3.1 起，客户端还会校验签名清单中的版本、包名和全部原生文件。GitHub 来源会按平台文件名校验清单中的 SHA-256。macOS 另检验应用签名及固定签名身份。
 
 ## 已签名的节点直传
 
@@ -50,13 +50,9 @@
 
 ### 构建与校验
 
-仅在受信任发布机运行初始化。默认私钥文件为 `~/.config/cranibox-release/release.pem`，可用 `CRANIBOX_RELEASE_KEY_FILE` 指定受保护的密钥文件。首次生成后应安全备份。公钥在编译时固定，未指定公钥的构建关闭直传。使用同一条构建命令前先设置以下变量，确保运行时与桌面应用都继承它们。
+仅在受信任发布机运行初始化。默认私钥文件为 `~/.config/cranibox-release/release.pem`，可用 `CRANIBOX_RELEASE_KEY_FILE` 指定受保护的密钥文件。首次生成后应安全备份。运行时和桌面应用从 [release-keys.json](../crates/workspace-node/src/update/release-keys.json) 编译可信公钥。旧版正式客户端可先从 npm 或 GitHub 升级到 1.3.1。
 
-~~~sh
-node scripts/release/direct.mjs init
-export CRANIBOX_RELEASE_PUBLIC_KEY="$(node scripts/release/direct.mjs public)"
-export CRANIBOX_BUILD_VERSION=1.2.2-dev.386
-~~~
+用 `node scripts/release/direct.mjs public` 读取直传公钥。轮换时先在 peer 数组末尾加入新公钥，用旧私钥发布过渡版本。设备升级后再用新私钥签名，最后移除旧公钥。直传会检查具体包的签名者是否在目标信任列表中。首个公钥用于兼容旧版节点。在线分发使用独立的 distribution 数组，遵循同样的轮换顺序。
 
 打包前检查目标平台、版本和文件来源。签名脚本接受已构建的原生运行时二进制和桌面应用，macOS 使用 .app，Windows 使用 NSIS 安装包，Linux 使用 AppImage。仅运行时用 `-` 代替桌面应用。以下命令在 Mac 发布机执行。
 
@@ -235,5 +231,5 @@ CRANIBOX_APP_MOCK=1 提供相同路由的本机、受管远端与未受管远端
 - `peer/server/multi_node_update.rs` 在真实 TCP 和 Noise 通道测试更新、互斥、回滚、单向委派、审批和撤权。macOS 完整更新测试使用临时 registry、签名测试应用和记录安装请求的本地外壳。测试覆盖目标端暂存及安装请求，实际桌面安装与重启需另行验证。
 - `access/tests.rs` 覆盖视频仍在传输、过期信令、状态缺失。`update/npm.rs` 覆盖镜像摘要不一致。`updates.spec.ts` 覆盖旧节点、繁忙、并发审批请求匹配、重连、版本不一致及超时。
 - 运行时可按本地版本指针自动回滚。桌面外壳和运行时尚不能成对自动回滚。远程界面需分别核对设备返回的两个版本与健康状态。
-- 直传的双节点测试将 registry 设为不可达，验证非成员拒绝、清单版本不匹配、多块传输、篡改后拒绝激活和重新传输。后续需支持发布密钥轮换、传输续传和经发布签名验证后的自动缓存。
+- 直传的双节点测试将 registry 设为不可达，验证非成员拒绝、清单版本不匹配、多块传输、篡改后拒绝激活和重新传输。后续需支持传输续传和经发布签名验证后的自动缓存。
 - 后续把安装前等待空闲设计成可取消、会过期的任务，切换时重新检查授权，暂时阻止新会话进入。长期让稳定进程持有传输连接和视频会话，用新进程就绪应答和超时回退完成交接。

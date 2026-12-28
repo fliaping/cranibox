@@ -7,6 +7,8 @@ import re
 import shutil
 import tarfile
 
+import release_signing
+
 from release_common import ROOT, PLATFORMS, DESKTOP_PLATFORMS, check_binary, check_versions, desktop_notices, validate_version, verified_assets
 
 
@@ -138,9 +140,15 @@ def main():
     parser.add_argument("--version", help="Override all package versions without checking the tag/source versions.")
     parser.add_argument("--package-name", default="@fliaping/cranibox")
     parser.add_argument("--apps", type=Path, help="Also package the desktop apps found under this directory.")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--sign", action="store_true", help="Sign collected assets with the CI release key.")
+    mode.add_argument("--require-signature", action="store_true", help="Verify the published signature before packaging.")
     args = parser.parse_args()
     try:
-        for package in build(args.assets, args.output, args.tag, args.package_name, version=args.version, apps=args.apps):
+        plan = build(args.assets, args.output, args.tag, args.package_name, version=args.version, apps=args.apps)
+        version = args.version or check_versions(args.tag)
+        release_signing.prepare(args.assets, args.output, plan, version, args.sign)
+        for package in plan:
             print(f"Prepared {package}")
     except (OSError, ValueError) as error:
         parser.exit(1, f"build-npm: {error}\n")

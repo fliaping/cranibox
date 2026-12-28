@@ -93,8 +93,10 @@ pub(super) async fn read(
         {
             snapshot["status"] = Value::Null;
         }
-    } else if let Some(key) = direct::key_id() {
-        snapshot["direct_key"] = json!(key);
+    } else {
+        let keys = direct::key_ids();
+        snapshot["direct_key"] = json!(keys.first());
+        snapshot["direct_keys"] = json!(keys);
         snapshot["direct_platform"] = json!(direct::platform());
     }
     Ok(Json(snapshot))

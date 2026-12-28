@@ -338,13 +338,41 @@ class DistributionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Provide --tag or --version"):
             builder.build(self.assets, self.root / "invalid")
 
-    def test_build_command_accepts_version_without_tag(self):
+    def test_unsigned_version_cannot_be_redistributed(self):
         output = self.root / "npm"
         result = subprocess.run([sys.executable, str(ROOT / "scripts/release/build-npm.py"),
                                  "--assets", str(self.assets), "--output", str(output),
-                                 "--version", "99.0.0-dev.42"], capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads((output / "cli/package.json").read_text())["version"], "99.0.0-dev.42")
+                                 "--version", "99.0.0-dev.42", "--require-signature"], capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("release-signature.json", result.stderr)
+
+    def test_distribution_signature_binds_packaged_files_and_version(self):
+        import release_signing
+        signer = self.root / "scripts/release/signature.mjs"
+        signer.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(release_signing.TOOL, signer)
+        path = self.root / "ci-test.pem"
+        public = subprocess.check_output(["node", str(ROOT / "scripts/release/direct.mjs"), "init"],
+                                         env={**os.environ, "CRANIBOX_RELEASE_KEY_FILE": str(path)}, text=True).strip()
+        keys = self.root / "crates/workspace-node/src/update/release-keys.json"
+        keys.parent.mkdir(parents=True, exist_ok=True)
+        keys.write_text(json.dumps({"peer": [], "distribution": [public]}))
+        output = self.root / "signed"
+        version = "99.0.0-dev.42"
+        plan = builder.build(self.assets, output, version=version)
+        with patch.object(release_signing, "TOOL", signer):
+            with patch.dict(os.environ, CRANIBOX_RELEASE_SIGNING_KEY=path.read_text()):
+                release_signing.prepare(self.assets, output, plan, version, True)
+            release_signing.verify_prepared(output)
+            rebuilt = self.root / "repacked"
+            builder.build(self.assets, rebuilt, version=version)
+            release_signing.prepare(self.assets, rebuilt, plan, version, False)
+            release_signing.verify_prepared(rebuilt)
+            (rebuilt / plan[0] / "bin/extra.dll").write_bytes(b"modified")
+            with self.assertRaisesRegex(ValueError, "signed distribution"):
+                release_signing.verify_prepared(rebuilt)
+            with self.assertRaisesRegex(ValueError, "version"):
+                release_signing.prepare(self.assets, rebuilt, plan, "1.0.0", False)
 
     def test_collect_cli_artifacts_with_installers_and_licenses(self):
         artifacts = self.root / "artifacts"

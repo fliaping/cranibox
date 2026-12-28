@@ -11,6 +11,7 @@ pub mod manager;
 pub mod npm;
 pub mod platform;
 pub mod service;
+pub(crate) mod signing;
 pub mod version;
 
 use std::{

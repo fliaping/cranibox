@@ -345,6 +345,36 @@ impl Registries {
         })
     }
 
+    pub(super) async fn unpack_verified(
+        &self,
+        release: &Release,
+        archive: &Path,
+        dest: &Path,
+        app_file: Option<&str>,
+    ) -> Result<()> {
+        if self.direct.is_some() {
+            // The peer envelope already authenticated the exact compressed bytes.
+            return self.unpack(archive, dest, app_file);
+        }
+        if self.source == UpdateSource::Github {
+            let name = github::filename(&release.package, &release.version)?;
+            let url = format!(
+                "{}/v{}/release-signature.json",
+                github::DOWNLOAD,
+                release.version
+            );
+            let envelope = self.metadata(url.parse()?).await?;
+            super::signing::github(serde_json::from_value(envelope)?, release, &name)?;
+            return self.unpack(archive, dest, app_file);
+        }
+        self.unpack(archive, dest, app_file)?;
+        super::signing::npm(
+            dest,
+            release,
+            if app_file.is_some() { "app" } else { "bin" },
+        )
+    }
+
     /// The GitHub CLI, Windows installer and Linux AppImage are standalone files.
     /// GitHub's Mac archive starts at the bundle instead of npm's package/ prefix.
     pub(super) fn unpack(&self, archive: &Path, dest: &Path, app_file: Option<&str>) -> Result<()> {

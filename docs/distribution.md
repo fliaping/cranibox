@@ -103,6 +103,8 @@ sudo apt install libssl3t64 libwayland-client0 libpipewire-0.3-0t64 libsystemd0 
 安装时不从 GitHub 下载。CLI 在桌面应用打包前复制保存，避免被应用的同名二进制覆盖。
 
 Linux glibc 下限取决于 CI 的 Ubuntu runner；暂不支持 musl。Linux arm64 有 CLI 的 npm 平台包，暂无桌面应用包。Intel Mac 的 CLI 与桌面应用为独立构建（`cranibox-macos-x86_64` 和 `*_x64.dmg`），不是通用二进制。
+从 1.3.1 起，GitHub Actions 在 release-signing 环境中使用独立的 Ed25519 签名密钥。仅 main 和版本标签可进入该环境。正式版和开发版分别生成一份 release-signature.json，记录版本、GitHub 文件摘要、npm 包名和原生文件摘要。npm 分发复用这份签名。客户端在安装在线更新前，使用源码内置的公钥核验，缺少签名、签名无效或内容不符时终止。节点直传使用独立的[发布机密钥](node-remote-update.md)。
+
 打包时校验 ELF / Mach-O / PE 架构，并核对 `SHA256SUMS` 的文件清单与 SHA-256。
 Release 中的校验清单覆盖全部安装包、CLI 和许可证附件；下载完整附件后可运行
 `sha256sum --check SHA256SUMS`。现有桌面应用签名流程保持不变。
@@ -214,12 +216,12 @@ stage 模式还查询 `npm stage list`，必要时查询 `npm stage view`：同�
 tarball 与 `publish-plan.json`。
 
 ```bash
-# assets/ 包含全部 CLI、许可证及 SHA256SUMS
-python3 scripts/release/build-npm.py --tag v1.1.0 --assets assets --output dist/npm
+# assets/ 包含完整 Release、release-signature.json 及 SHA256SUMS
+python3 scripts/release/build-npm.py --tag v1.3.1 --require-signature --apps assets --assets assets --output dist/npm
 python3 scripts/release/publish-npm.py --directory dist/npm --dry-run
 
 # 开发构建覆盖版本；使用另一空目录
-python3 scripts/release/build-npm.py --version 1.1.0-dev.42 --assets assets --output dist/npm-dev
+python3 scripts/release/build-npm.py --version 1.3.2-dev.42 --require-signature --apps dev-assets --assets dev-assets --output dist/npm-dev
 python3 scripts/release/publish-npm.py --directory dist/npm-dev --dist-tag dev --dry-run
 
 python3 -m unittest discover -s tests -p test_distribution.py -v

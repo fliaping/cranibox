@@ -2,7 +2,8 @@
 'use strict';
 
 const { spawn } = require('node:child_process');
-const { existsSync } = require('node:fs');
+const { createHash } = require('node:crypto');
+const { existsSync, readFileSync } = require('node:fs');
 const path = require('node:path');
 
 function binaryPath(manifest, platform = process.platform, arch = process.arch, report = process.report) {
@@ -28,6 +29,11 @@ function binaryPath(manifest, platform = process.platform, arch = process.arch, 
   }
   const binary = path.join(path.dirname(packageFile), 'bin', platform === 'win32' ? 'cranibox.exe' : 'cranibox');
   if (!existsSync(binary)) throw new Error(`The binary is missing from ${packageName}. Reinstall ${manifest.name}@${manifest.version}.`);
+  if (manifest.craniboxHashes) {
+    const expected = manifest.craniboxHashes[packageName]?.['bin/' + path.basename(binary)];
+    const actual = createHash('sha256').update(readFileSync(binary)).digest('hex');
+    if (expected !== actual) throw new Error('Native binary differs from the signed release.');
+  }
   return binary;
 }
 

@@ -22,8 +22,13 @@ if (key.asymmetricKeyType !== 'ed25519') throw Error('Ed25519 signing key requir
 const pub = Buffer.from(createPublicKey(key).export({format:'jwk'}).x,'base64url').toString('base64');
 if (command === 'init' || command === 'public') { console.log(pub); process.exit(0); }
 const apps = new Map([['win32-x64','cranibox-setup.exe'],['darwin-arm64','Cranibox.app'],['linux-x64-gnu','Cranibox.AppImage']]);
+apps.set('darwin-x64', apps.get('darwin-arm64'));
+apps.set('linux-arm64-gnu', null);
 if (command !== 'pack' || !apps.has(platform) || !/^\d+\.\d+\.\d+(-[a-zA-Z0-9.-]+)?$/.test(version) || !destination)
   throw Error('Usage: direct.mjs pack <platform> <version> <runtime> <desktop or -> <exports directory>');
+if (desktop !== '-' && !apps.get(platform)) throw Error('This platform only supports runtime updates.');
+const keys = JSON.parse(readFileSync(new URL('../../crates/workspace-node/src/update/release-keys.json', import.meta.url)));
+if (!keys.peer.includes(pub)) throw Error('Untrusted peer signing key. Publish its public key before using it.');
 const root = resolve(destination,platform);
 mkdirSync(root,{recursive:true,mode:0o700});
 const stage = mkdtempSync(join(root,'.stage-'));

@@ -1,5 +1,6 @@
 """Real-binary check of self-update: adopt, launch, update from an npm registry, roll back.
 
+Run via python tests/run_signed_update.py to generate disposable test keys.
 Runs the actual `cranibox` program with a fake local npm registry. Set CRANIBOX_BIN to the
 program to test (a release build is much faster to copy than a debug build).
 """
@@ -17,6 +18,8 @@ def platform_suffix():
     machine = platform.machine().lower()
     if sys.platform == "darwin" and machine in ("arm64", "aarch64"):
         return "darwin-arm64"
+    if sys.platform == "darwin" and machine == "x86_64":
+        return "darwin-x64"
     if sys.platform.startswith("linux") and machine in ("x86_64", "amd64"):
         return "linux-x64-gnu"
     if WIN and machine in ("amd64", "x86_64"):
@@ -25,11 +28,20 @@ def platform_suffix():
 
 
 def tarball(exe_bytes, version):
+    package = f"@fliaping/cranibox-{platform_suffix()}"
+    binary = "bin/cranibox" + (".exe" if WIN else "")
+    manifest = {"format": "cranibox-distribution-v1", "version": version, "assets": {},
+                "packages": {package: {binary: hashlib.sha256(exe_bytes).hexdigest()}}}
+    signer = Path(__file__).resolve().parents[1] / "scripts/release/signature.mjs"
+    key = Path(os.environ["CRANIBOX_TEST_SIGNING_KEY_FILE"]).read_text()
+    signed = subprocess.check_output(["node", signer, "sign"], input=json.dumps(manifest).encode(),
+                                     env={**os.environ, "CRANIBOX_RELEASE_SIGNING_KEY": key})
     out = io.BytesIO()
     with tarfile.open(fileobj=out, mode="w:gz") as t:
         for name, data, mode in (
             ("package/package.json", json.dumps({"name": "x", "version": version}).encode(), 0o644),
-            ("package/bin/cranibox" + (".exe" if WIN else ""), exe_bytes, 0o755),
+            ("package/" + binary, exe_bytes, 0o755),
+            ("package/release-signature.json", signed, 0o644),
         ):
             info = tarfile.TarInfo(name)
             info.size, info.mode = len(data), mode
@@ -182,6 +194,7 @@ class RuntimeUpdate(unittest.TestCase):
                   f"{pointer.read_text() if pointer.exists() else None}\nlauncher log:\n"
                   f"{self.log.read_text(errors='replace')[-3000:] if self.log.exists() else ''}")
 
+    @unittest.skipUnless(os.environ.get("CRANIBOX_TEST_SIGNING_KEY_FILE"), "run tests/run_signed_update.py")
     def test_update_and_rollback(self):
         self.cranibox("update", "adopt")
         s = self.status()
@@ -249,6 +262,7 @@ class RuntimeUpdate(unittest.TestCase):
         self.assertIsNone(available["available"]["next"])
         self.assertIsNone(available["available_error"])
 
+    @unittest.skipUnless(os.environ.get("CRANIBOX_TEST_SIGNING_KEY_FILE"), "run tests/run_signed_update.py")
     def test_plain_start_is_managed_by_default(self):
         """No adopt, no launcher command: starting the program is enough for remote updates."""
         self.registry.publish("99.0.0-dev.1", self.exe_bytes, tag="dev")

@@ -50,6 +50,12 @@ fn tarball(package: &str) -> Vec<u8> {
         header.set_cksum();
         archive.append_data(&mut header, path, bytes).unwrap();
     }
+    crate::update::signing::sign_fixture(
+        &mut archive,
+        package,
+        "1.0.1",
+        &[(npm::executable_relative_path(), &payload())],
+    );
     archive.into_inner().unwrap().finish().unwrap()
 }
 
@@ -707,7 +713,7 @@ async fn remote_full_stages_both_packages_and_calls_only_the_target_shell() {
 #[cfg(target_os = "macos")]
 async fn full_fixture(test: &str, direct: bool) {
     let root = tempfile::tempdir().unwrap();
-    let bundle = root.path().join("Cranibox.app");
+    let bundle = root.path().join("app").join("Cranibox.app");
     let exe = bundle.join("Contents/MacOS/cranibox");
     fs::create_dir_all(exe.parent().unwrap()).unwrap();
     fs::copy("/usr/bin/true", &exe).unwrap();
@@ -747,6 +753,9 @@ async fn full_fixture(test: &str, direct: bool) {
     archive
         .append_dir_all("package/app/Cranibox.app", &bundle)
         .unwrap();
+    let desktop_package = npm::desktop_package("@fliaping/cranibox").unwrap();
+    let hashes = crate::update::signing::digests(root.path(), "app").unwrap();
+    crate::update::signing::sign_hashes(&mut archive, &desktop_package, "1.0.1", hashes);
     let desktop = archive.into_inner().unwrap().finish().unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());

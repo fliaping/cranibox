@@ -12,6 +12,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import urlopen
 
+from release_signing import verify_prepared
 from npm_stage import NPM, REGISTRY, list_stages
 
 
@@ -144,6 +145,8 @@ def main():
     parser.add_argument("--dist-tag", help="npm channel (default: latest for stable, next for prerelease). Use dev for CI builds.")
     args = parser.parse_args()
     try:
+        if not args.dry_run or (args.directory / "cli/release-signature.json").exists():
+            verify_prepared(args.directory)
         publish(args.directory, args.dry_run, args.dist_tag, args.mode)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"publish-npm: {error}\n")
