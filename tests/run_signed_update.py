@@ -27,6 +27,10 @@ def main():
             KEYS.write_text(json.dumps(test_keys))
             subprocess.run(["cargo", "build", "--release", "--locked", "-p", "cranibox", "--features", "managed"],
                            cwd=ROOT, check=True)
+            if sys.platform == "darwin":
+                # Intel linkers do not add the ad-hoc signature that arm64 gets by default.
+                subprocess.run(["codesign", "--force", "--sign", "-", binary], check=True)
+                subprocess.run(["codesign", "--verify", "--strict", binary], check=True)
             subprocess.run([sys.executable, "-m", "unittest", "tests.test_runtime_update", "-v"], cwd=ROOT,
                            env={**os.environ, "CRANIBOX_BIN": str(binary), "CRANIBOX_TEST_SIGNING_KEY_FILE": str(key)},
                            check=True)

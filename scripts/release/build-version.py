@@ -13,10 +13,14 @@ import sys
 import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from release_common import ROOT, build_version  # noqa: E402
+from release_common import ROOT, build_version, check_versions  # noqa: E402
 
 
 def main():
+    retry = os.environ.get("CRANIBOX_RETRY_TAG")
+    if retry and os.environ.get("GITHUB_REF") == "refs/heads/main" and os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch":
+        print(check_versions(retry))
+        return
     source = tomllib.loads((ROOT / "crates/cranibox/Cargo.toml").read_text())["package"]["version"]
     print(build_version(os.environ.get("GITHUB_REF", ""), os.environ.get("GITHUB_REF_NAME", ""),
                         os.environ.get("GITHUB_RUN_NUMBER", ""), source))
