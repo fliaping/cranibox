@@ -32,6 +32,7 @@ export interface PollState { cursor: number; snapshot?: Snapshot | null; snapsho
 export interface BootConfig { csrf: string; language: string; cursor: number; workspaceUrl: string; desktopUrl: string; /** "node": CLI node or desktop app; "workspace": Docker container server with its consoles. */ edition?: 'workspace' | 'node'; /** This device's node ID. */ node?: string; /** True only inside the desktop app, which serves /api/shell. */ shell?: boolean; /** @deprecated alias of edition. */ mode?: 'workspace' | 'node'; /** Saved beside the node configuration (the desktop app's origin changes per launch). */ preferences?: Preferences }
 export interface Preferences { language?: 'en' | 'zh-cn' | null; theme?: 'light' | 'dark' | 'system'; onboarded?: boolean }
 export type UpdateChannel = 'latest' | 'next' | 'dev';
+export type UpdateSource = 'auto' | 'npm' | 'npmmirror' | 'github';
 export type UpdatePhase = 'resolving' | 'downloading' | 'verifying' | 'staged' | 'activated' | 'done' | 'failed' | 'rolled_back';
 export interface UpdateStatus {
   id: string; spec: string; phase: UpdatePhase;
@@ -50,9 +51,10 @@ export interface NodeUpdate {
   status: UpdateStatus | null;
   shell?: ShellInfo | null;
   available?: Record<UpdateChannel, string | null> | null;
+  available_full?: Record<UpdateChannel, string | null> | null;
   available_error?: string | null;
 }
-export type UpdateRequest = { node: string; action: 'apply'; spec: string; force?: boolean; full?: boolean; direct?: boolean } | { node: string; action: 'rollback' | 'adopt' };
+export type UpdateRequest = { node: string; action: 'apply'; spec: string; source?: UpdateSource; force?: boolean; full?: boolean; direct?: boolean } | { node: string; action: 'rollback' | 'adopt' };
 export interface UpdateAccepted { id: string }
 export interface UpdateAdopted { adopted: string; needs_restart: boolean }
 declare global { interface Window { workspaceWeb: BootConfig } }

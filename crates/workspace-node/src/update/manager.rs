@@ -123,7 +123,7 @@ impl Updater {
         let mut value = serde_json::json!({
             "node": node, "version": version, "runtime": self.info()?, "status": self.status()?,
             "shell": super::desktop::shell_info(),
-            "available": null, "available_error": null,
+            "available": null, "available_error": null, "update_source": self.registries.source,
         });
         if let Err(error) = self.require_idle().await {
             value["runtime"]["can_update"] = false.into();
@@ -132,7 +132,18 @@ impl Updater {
             }
         }
         if check {
-            match self.available().await {
+            let versions = if value["shell"]["can_install"] == true {
+                self.registries
+                    .desktop_versions(&self.entry_package)
+                    .await
+                    .map(|(runtime, full)| {
+                        value["available_full"] = serde_json::json!(full);
+                        runtime
+                    })
+            } else {
+                self.available().await
+            };
+            match versions {
                 Ok(available) => value["available"] = serde_json::to_value(available)?,
                 Err(error) => value["available_error"] = format!("{error:#}").into(),
             }
@@ -492,7 +503,7 @@ impl Updater {
             self.phase(status, Phase::Verifying)?;
             // begin_stage reserves an empty directory; extract publishes to a missing path.
             fs::remove_dir(&staging)?;
-            npm::extract(&tarball, &staging, MAX_FILES, MAX_EXTRACTED)?;
+            self.registries.unpack(&tarball, &staging, None)?;
             platform::verify_runtime(&staging.join(npm::executable_relative_path()))?;
             // A new session can start during download. Keep the stage guard alive
             // until the last asynchronous check so a busy target can retry the

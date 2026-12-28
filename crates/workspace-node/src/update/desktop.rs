@@ -164,12 +164,7 @@ pub async fn stage(
         .download(&release, &tarball, super::manager::MAX_DOWNLOAD, progress)
         .await?;
     let extracted = download.path().join("app");
-    npm::extract(
-        &tarball,
-        &extracted,
-        super::manager::MAX_FILES,
-        super::manager::MAX_EXTRACTED,
-    )?;
+    registries.unpack(&tarball, &extracted, Some(APP_FILE))?;
     ensure!(
         extracted.join(APP_FILE).exists(),
         "{package}@{version} has no {APP_FILE}"

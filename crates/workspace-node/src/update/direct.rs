@@ -58,11 +58,13 @@ fn key() -> Option<VerifyingKey> {
 pub(crate) fn key_id() -> Option<String> {
     key().map(|k| STANDARD.encode(sha2::Sha256::digest(k.as_bytes())))
 }
+// The signed export matrix in scripts/release/direct.mjs is smaller than npm's.
+fn supports_direct(platform: &str) -> bool {
+    matches!(platform, "darwin-arm64" | "win32-x64" | "linux-x64-gnu")
+}
+
 fn validate(platform: &str, version: &str) -> Result<()> {
-    ensure!(
-        matches!(platform, "darwin-arm64" | "win32-x64" | "linux-x64-gnu"),
-        "Unsupported release platform"
-    );
+    ensure!(supports_direct(platform), "Unsupported release platform");
     Version::parse(version)?;
     ensure!(
         !version.contains('+') && !version.to_ascii_lowercase().ends_with(".staging"),
@@ -189,6 +191,7 @@ pub(crate) fn platform() -> Option<String> {
     npm::platform_package("@fliaping/cranibox")
         .ok()
         .and_then(|p| p.strip_prefix("@fliaping/cranibox-").map(str::to_owned))
+        .filter(|platform| supports_direct(platform))
 }
 
 pub(crate) fn chunk(

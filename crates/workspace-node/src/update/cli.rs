@@ -3,7 +3,7 @@ use super::{
     launcher::{self, LauncherConfig},
     layout::Layout,
     manager::{Updater, default_entry_package},
-    npm::{self, Registries},
+    npm::{self, Registries, UpdateSource},
     version::Version,
 };
 use agent_workspace_runtime::client::{self, Fleet};
@@ -35,12 +35,16 @@ pub enum Command {
     Check {
         #[arg(long)]
         node: Vec<String>,
+        #[arg(long, value_enum, default_value_t)]
+        source: UpdateSource,
     },
     /// Print an autostart definition and installation instructions; write no files.
     ServiceUnit,
     /// Update to a version or a dist-tag (latest, next, dev), then restart into it.
     Apply {
         spec: String,
+        #[arg(long, value_enum, default_value_t, conflicts_with = "direct")]
+        source: UpdateSource,
         #[arg(long)]
         node: Vec<String>,
         /// Every reachable other device of your identity (update this one separately, last).
@@ -82,7 +86,9 @@ pub async fn run(peers: PathBuf, config: PathBuf, command: Command) -> Result<()
         Command::VerifyExport { platform, version } => {
             client::print(super::direct::verify_export(&root, &platform, &version)?)
         }
-        Command::Check { node } => print_status(&fleet, &root, node, false, true).await?,
+        Command::Check { node, source } => {
+            print_status(&fleet, &root, node, false, true, source).await?
+        }
         Command::ServiceUnit => println!(
             "{}",
             super::service::definition(
@@ -92,10 +98,11 @@ pub async fn run(peers: PathBuf, config: PathBuf, command: Command) -> Result<()
             )?
         ),
         Command::Status { node, all, check } => {
-            print_status(&fleet, &root, node, all, check).await?
+            print_status(&fleet, &root, node, all, check, UpdateSource::Auto).await?
         }
         Command::Apply {
             spec,
+            source,
             node,
             all,
             force,
@@ -108,7 +115,7 @@ pub async fn run(peers: PathBuf, config: PathBuf, command: Command) -> Result<()
                     !full && !direct,
                     "Use the desktop app for a full update of this device"
                 );
-                return apply_local(&root, &state, &spec, force).await;
+                return apply_local(&root, &state, &spec, force, source).await;
             }
             let mut failed = Vec::new();
             for id in targets(&fleet, node, all).await? {
@@ -116,10 +123,13 @@ pub async fn run(peers: PathBuf, config: PathBuf, command: Command) -> Result<()
                     &fleet,
                     &id,
                     &spec,
-                    force,
-                    full,
-                    no_wait,
-                    direct.then_some(root.as_path()),
+                    RemoteUpdate {
+                        force,
+                        full,
+                        no_wait,
+                        source,
+                        exports: direct.then_some(root.as_path()),
+                    },
                 )
                 .await
                 {
@@ -131,7 +141,7 @@ pub async fn run(peers: PathBuf, config: PathBuf, command: Command) -> Result<()
         }
         Command::Rollback { node } => {
             if node.is_empty() {
-                let status = updater(&root)?.rollback()?;
+                let status = updater(&root, UpdateSource::Auto)?.rollback()?;
                 request_local_restart(&root, status.to.as_deref())?;
                 client::print(json!(status));
             }
@@ -170,10 +180,10 @@ pub async fn run(peers: PathBuf, config: PathBuf, command: Command) -> Result<()
     Ok(())
 }
 
-fn updater(root: &Path) -> Result<Updater> {
+fn updater(root: &Path, source: UpdateSource) -> Result<Updater> {
     Ok(Updater::new(
         root.to_owned(),
-        Registries::from_env()?,
+        Registries::for_source(source)?,
         default_entry_package(),
     ))
 }
@@ -184,10 +194,11 @@ async fn print_status(
     node: Vec<String>,
     all: bool,
     check: bool,
+    source: UpdateSource,
 ) -> Result<()> {
     let mut out = Vec::new();
     if node.is_empty() && !all {
-        let updater = updater(root)?;
+        let updater = updater(root, source)?;
         let version = updater
             .info()?
             .version
@@ -195,8 +206,17 @@ async fn print_status(
         out.push(updater.snapshot("this device", version, check).await?);
     }
     for id in targets(fleet, node, all).await? {
-        let path = format!("/api/v1/nodes/{id}/update?check={}", u8::from(check));
+        let path = format!(
+            "/api/v1/nodes/{id}/update?check={}{}",
+            u8::from(check),
+            source.query()
+        );
         out.push(match fleet.get(&id, &path).await {
+            Ok(value)
+                if source != UpdateSource::Auto && value["update_source"] != json!(source) =>
+            {
+                json!({"node": id, "error": "Target does not support update source selection"})
+            }
             Ok(value) => value,
             Err(error) => json!({"node": id, "error": format!("{error:#}")}),
         });
@@ -221,8 +241,14 @@ async fn targets(fleet: &Fleet, named: Vec<String>, all: bool) -> Result<Vec<Str
         .collect())
 }
 
-async fn apply_local(root: &Path, state: &Path, spec: &str, force: bool) -> Result<()> {
-    let updater = updater(root)?.with_terminal_state(state.to_owned());
+async fn apply_local(
+    root: &Path,
+    state: &Path,
+    spec: &str,
+    force: bool,
+    source: UpdateSource,
+) -> Result<()> {
+    let updater = updater(root, source)?.with_terminal_state(state.to_owned());
     let status = updater.apply(spec, force).await?;
     let to = status.to.clone();
     client::print(json!(status));
@@ -236,16 +262,30 @@ fn request_local_restart(root: &Path, version: Option<&str>) -> Result<()> {
     std::fs::write(root.join("restart.request"), version.unwrap_or("")).context("request restart")
 }
 
+struct RemoteUpdate<'a> {
+    force: bool,
+    full: bool,
+    no_wait: bool,
+    source: UpdateSource,
+    exports: Option<&'a Path>,
+}
+
 async fn apply_remote(
     fleet: &Fleet,
     node: &str,
     spec: &str,
-    force: bool,
-    full: bool,
-    no_wait: bool,
-    exports: Option<&Path>,
+    RemoteUpdate {
+        force,
+        full,
+        no_wait,
+        source,
+        exports,
+    }: RemoteUpdate<'_>,
 ) -> Result<()> {
     let mut body = json!({"spec": spec, "force": force});
+    if source != UpdateSource::Auto {
+        body["source"] = json!(source);
+    }
     if full || exports.is_some() {
         let info = fleet
             .get(node, &format!("/api/v1/nodes/{node}/update"))

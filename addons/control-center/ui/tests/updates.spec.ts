@@ -55,11 +55,11 @@ test('self managed: channels, progress, restart failures and confirmed target ve
   await expect(panel).toContainText('Confirmed');
   expect(model.queries).toEqual(['?node=self']);
   await panel.getByRole('button', { name: 'Check for updates' }).click();
-  await expect(panel.getByLabel('Update channel')).toHaveText(/latest · 1.2.0.*next · 1.3.0-rc.1.*dev · 1.2.1-dev.7/);
+  await expect(panel.getByLabel('Update channel')).toHaveText(/Stable · 1.2.0.*Development · 1.2.1-dev.7.*Preview · 1.3.0-rc.1/);
   expect(model.queries.at(-1)).toBe('?node=self&check=1');
   await panel.getByRole('button', { name: 'Update to 1.2.0', exact: true }).click();
   await expect(panel).toContainText('Resolving version…');
-  expect(model.commands).toEqual([{ node: 'self', action: 'apply', spec: 'latest' }]);
+  expect(model.commands).toEqual([{ node: 'self', action: 'apply', spec: '1.2.0' }]);
   await expect(panel.getByRole('button', { name: 'Check for updates' })).toBeDisabled();
   model.data.status!.phase = 'downloading';
   await page.clock.runFor(2000);
@@ -145,7 +145,7 @@ test('inside the desktop app a local update also replaces the app, then everythi
   await panel.getByRole('button', { name: 'Check for updates' }).click();
   await expect(panel).toContainText('The desktop app is updated too; Cranibox then restarts.');
   await panel.getByRole('button', { name: 'Update to 1.2.0', exact: true }).click();
-  expect(model.commands).toEqual([{ node: 'self', action: 'apply', spec: 'latest', full: true }]);
+  expect(model.commands).toEqual([{ node: 'self', action: 'apply', spec: '1.2.0', full: true }]);
   // The app quits with its window: a lost connection is the expected outcome.
   model.offline = true;
   await page.clock.runFor(2000);
@@ -185,6 +185,37 @@ test('remote managed: selected channel and target confirmation', async ({ page }
   await page.clock.runFor(2000);
   await expect(panel.getByText('Updated', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: /^Home server node-/ })).toBeVisible();
+});
+
+test('a partial npm release blocks full updates until another source has both packages', async ({ page }) => {
+  const model = await mock(page);
+  model.data.shell = { version: '1.1.0', api: 1, outdated: false, can_install: true, reason: null };
+  model.data.available_full = { latest: null, dev: available.dev, next: null };
+  await inDesktopApp(page);
+  const panel = await open(page);
+  await panel.getByLabel('Download source').selectOption('npm');
+  await panel.getByRole('button', { name: 'Check for updates' }).click();
+  await expect(panel).toContainText('matching desktop app is unavailable');
+  expect(model.queries.at(-1)).toBe('?node=self&check=1&source=npm');
+  await expect(panel.getByRole('button', { name: 'No version available' })).toBeDisabled();
+  model.data.available_full.latest = available.latest;
+  await panel.getByLabel('Download source').selectOption('github');
+  await panel.getByRole('button', { name: 'Update to 1.2.0' }).click();
+  expect(model.queries.at(-1)).toBe('?node=self&check=1&source=github');
+  expect(model.commands).toEqual([{ node: 'self', action: 'apply', spec: '1.2.0', source: 'github', full: true }]);
+});
+
+test('each target remembers its source and channel across navigation', async ({ page }) => {
+  const model = await mock(page, remote);
+  const panel = await open(page, remote);
+  await panel.getByLabel('Update channel').selectOption('dev');
+  await panel.getByLabel('Download source').selectOption('npmmirror');
+  await page.reload();
+  await expect(panel.getByLabel('Update channel')).toHaveValue('dev');
+  await expect(panel.getByLabel('Download source')).toHaveValue('npmmirror');
+  await panel.getByRole('button', { name: 'Check for updates' }).click();
+  await panel.getByRole('button', { name: 'Update to 1.2.1-dev.7' }).click();
+  expect(model.commands).toEqual([{ node: remote, action: 'apply', spec: '1.2.1-dev.7', source: 'npmmirror' }]);
 });
 
 test('remote unmanaged: enablement belongs on the target device', async ({ page }) => {
@@ -416,7 +447,8 @@ test('dev channel does not offer a downgrade to an older release', async ({ page
   model.data.runtime.version = model.data.version = '1.2.1-dev.12';
   const panel = await open(page, remote);
   await panel.getByRole('button', { name: 'Check for updates' }).click();
-  await expect(panel.getByLabel('Update channel')).toHaveValue('dev');
+  await expect(panel.getByLabel('Update channel')).toHaveValue('latest');
+  await panel.getByLabel('Update channel').selectOption('dev');
   await expect(panel.getByRole('button', { name: 'Up to date' })).toBeDisabled();
   expect(model.commands).toEqual([]);
 });

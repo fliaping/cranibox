@@ -4,13 +4,19 @@ use super::*;
 use crate::update::{
     direct,
     manager::{Updater, default_entry_package},
-    npm::Registries,
+    npm::{Registries, UpdateSource},
 };
 use axum::extract::Json as BodyJson;
 use cranibox_contracts::roster::RosterView;
 use serde::Deserialize;
 
-fn authorize(app: &App, caller: &Caller, node: &str, encrypted: bool) -> Result<Updater, Failure> {
+fn authorize(
+    app: &App,
+    caller: &Caller,
+    node: &str,
+    encrypted: bool,
+    source: UpdateSource,
+) -> Result<Updater, Failure> {
     check_target(app, node)?;
     if !encrypted || !caller.grant.peer.as_ref().is_some_and(|p| p.verified) {
         return Err(failure(
@@ -29,7 +35,7 @@ fn authorize(app: &App, caller: &Caller, node: &str, encrypted: bool) -> Result<
         ));
     }
     let root = crate::update::runtime_root(app.path.parent().unwrap_or(&app.path));
-    let registries = Registries::from_env().map_err(|_| {
+    let registries = Registries::for_source(source).map_err(|_| {
         failure(
             StatusCode::SERVICE_UNAVAILABLE,
             "update service unavailable",
@@ -51,7 +57,7 @@ pub(super) async fn read(
     Path(node): Path<String>,
     axum::extract::Query(query): axum::extract::Query<Check>,
 ) -> Result<Json<Value>, Failure> {
-    let updater = authorize(&app, &caller, &node, encrypted.is_some())?;
+    let updater = authorize(&app, &caller, &node, encrypted.is_some(), query.source)?;
     let mut snapshot = updater
         .snapshot(
             &app.node,
@@ -75,6 +81,8 @@ pub(super) async fn read(
 pub(super) struct Check {
     #[serde(default)]
     check: u8,
+    #[serde(default)]
+    source: UpdateSource,
 }
 
 #[derive(Deserialize)]
@@ -87,6 +95,8 @@ pub(super) struct Start {
     full: bool,
     #[serde(default)]
     release: Option<direct::Envelope>,
+    #[serde(default)]
+    source: UpdateSource,
 }
 
 pub(super) async fn package(
@@ -95,7 +105,13 @@ pub(super) async fn package(
     encrypted: Option<Extension<Encrypted>>,
     Path((node, platform, version, kind, index)): Path<(String, String, String, String, u64)>,
 ) -> Result<Json<Value>, Failure> {
-    authorize(&app, &caller, &node, encrypted.is_some())?;
+    authorize(
+        &app,
+        &caller,
+        &node,
+        encrypted.is_some(),
+        UpdateSource::Auto,
+    )?;
     let root = crate::update::runtime_root(app.path.parent().unwrap_or(&app.path));
     let chunk = tokio::task::spawn_blocking(move || {
         direct::chunk(&root, &platform, &version, &kind, index)
@@ -114,7 +130,13 @@ pub(super) async fn start(
     Path(node): Path<String>,
     BodyJson(body): BodyJson<Start>,
 ) -> Result<(StatusCode, Json<Value>), Failure> {
-    let updater = authorize(&app, &caller, &node, encrypted.is_some())?;
+    let updater = authorize(&app, &caller, &node, encrypted.is_some(), body.source)?;
+    if body.release.is_some() && body.source != UpdateSource::Auto {
+        return Err(failure(
+            StatusCode::BAD_REQUEST,
+            "Peer packages cannot use an online source",
+        ));
+    }
     let spec = body.spec.trim().to_owned();
     if !crate::update::valid_spec(&spec) {
         return Err(failure(
@@ -201,7 +223,13 @@ pub(super) async fn progress(
     encrypted: Option<Extension<Encrypted>>,
     Path((node, id)): Path<(String, String)>,
 ) -> Result<Json<Value>, Failure> {
-    let updater = authorize(&app, &caller, &node, encrypted.is_some())?;
+    let updater = authorize(
+        &app,
+        &caller,
+        &node,
+        encrypted.is_some(),
+        UpdateSource::Auto,
+    )?;
     match updater.status().map_err(unavailable)? {
         Some(status) if status.id == id => Ok(Json(json!(status))),
         _ => Err(failure(StatusCode::NOT_FOUND, "unknown update id")),
@@ -215,7 +243,13 @@ pub(super) async fn rollback(
     encrypted: Option<Extension<Encrypted>>,
     Path(node): Path<String>,
 ) -> Result<Json<Value>, Failure> {
-    let updater = authorize(&app, &caller, &node, encrypted.is_some())?;
+    let updater = authorize(
+        &app,
+        &caller,
+        &node,
+        encrypted.is_some(),
+        UpdateSource::Auto,
+    )?;
     updater
         .require_idle()
         .await

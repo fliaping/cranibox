@@ -323,6 +323,9 @@ kbd { font: 500 11px/1 var(--font); padding: 3px 5px; border-radius: 5px; border
 
 /* Device detail */
 .cx-update-panel { overflow-wrap: anywhere; }
+.cx-update-choices { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); }
+.cx-update-choices .cx-field { min-width: 0; margin: 0; }
+.cx-update-choices select { min-width: 0; }
 .cx-update-progress { width: 100%; accent-color: var(--accent); }
 .cx-card > h3 + .cx-facts { margin-top: var(--space-3); }
 .cx-grouped-row > .cx-grow { display: grid; gap: 1px; }

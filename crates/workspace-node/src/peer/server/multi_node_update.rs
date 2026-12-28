@@ -293,6 +293,13 @@ async fn exercise_nodes(root: &FsPath, full: bool) {
     assert_eq!(info["runtime"]["version"], "1.0.0");
 
     assert_eq!(info["remote_full"], full);
+    assert_eq!(info["update_source"], "auto");
+    let selected = a
+        .get(b, &format!("{path}?check=0&source=github"))
+        .await
+        .unwrap();
+    assert_eq!(selected["update_source"], "github");
+    assert!(selected["available"].is_null());
     if !full {
         assert_api_error(
             a.post(b, &path, json!({"spec": "1.0.1", "full": true}))
@@ -556,8 +563,9 @@ async fn remote_full_stages_both_packages_and_calls_only_the_target_shell() {
         exercise_nodes(FsPath::new(&root), true).await;
         return;
     }
-    for direct in [false, true] {
-        full_fixture(TEST_FULL, direct).await;
+    full_fixture(TEST_FULL, false).await;
+    if crate::update::direct::platform().is_some() {
+        full_fixture(TEST_FULL, true).await;
     }
 }
 

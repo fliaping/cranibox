@@ -2,12 +2,18 @@ import { Download } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { RemoteApprovalDialog, useRemote } from "../access/Remote";
 import { accessWaits, subscribeAccessWaits } from "../access/request";
-import type { NodeUpdate, UpdateAccepted, UpdateAdopted, UpdateChannel, UpdatePhase, UpdateRequest, UpdateStatus } from "../types";
+import type { NodeUpdate, UpdateAccepted, UpdateAdopted, UpdateChannel, UpdatePhase, UpdateRequest, UpdateSource, UpdateStatus } from "../types";
 import { inShell, shellCall } from "./shell";
-import { useApp } from "./store";
+import { store, stored, useApp } from "./store";
 import { Alert, Card, Pill, Sheet } from "./ui";
 
-const channels: UpdateChannel[] = ["latest", "next", "dev"];
+const channels: UpdateChannel[] = ["latest", "dev", "next"];
+const sources: UpdateSource[] = ["auto", "npm", "npmmirror", "github"];
+
+function preference<T extends string>(key: string, choices: T[]) {
+  const saved = stored(key, "");
+  return choices.find(choice => choice === saved) ?? choices[0];
+}
 /** An owner's rollback; an automatic recovery from an unhealthy version has another spec. */
 const reverted = (status: UpdateStatus | null) => status?.phase === "rolled_back" && status.spec === "rollback";
 const failed = (status: UpdateStatus | null) => status?.phase === "failed" || (status?.phase === "rolled_back" && !reverted(status));
@@ -85,7 +91,10 @@ function DeviceUpdates({ node }: { node: string }) {
   const { api, t, devices } = useApp();
   const targetName = devices.find(d => d.node_id === node)?.name;
   const [data, setData] = useState<NodeUpdate | null>(null), [status, setStatus] = useState<UpdateStatus | null>(null);
-  const [channel, setChannel] = useState<UpdateChannel>("latest"), [watch, setWatch] = useState<Watch | null>(null);
+  const channelKey = "cranibox.update.channel." + node, sourceKey = "cranibox.update.source." + node;
+  const [channel, setChannel] = useState(() => preference(channelKey, channels));
+  const [source, setSource] = useState(() => preference(sourceKey, sources));
+  const [watch, setWatch] = useState<Watch | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [capabilityOff, setCapabilityOff] = useState(false);
   const [restarting, setRestarting] = useState(false), [updated, setUpdated] = useState(false), [timedOut, setTimedOut] = useState(false);
   const [rollback, setRollback] = useState(false), [restartNeeded, setRestartNeeded] = useState(false);
@@ -95,14 +104,14 @@ function DeviceUpdates({ node }: { node: string }) {
     setUpdated(false); setTimedOut(false); setRestarting(false);
     setWatch({ id, target, phase, started: Date.now(), full });
   }, []);
-  const load = useCallback(async (check = false, interactive = false) => {
+  const load = useCallback(async (check = false, interactive = false, selected: UpdateSource = "auto") => {
     setBusy(true); setError("");
     try {
-      const value = await api.call<NodeUpdate>("GET", path + (check ? "&check=1" : ""), undefined, { background: !interactive });
+      const query = check ? "&check=1" + (selected === "auto" ? "" : "&source=" + selected) : "";
+      const value = await api.call<NodeUpdate>("GET", path + query, undefined, { background: !interactive });
       if (!alive.current) return;
       setCapabilityOff(false);
       const last = stale(value, value.status) ? null : value.status;
-      if (!check && value.runtime.version?.includes("-dev.")) setChannel("dev");
       setData(value); setStatus(last); setTimedOut(false);
       const finished = !!last && (last.phase === "done" || reverted(last)) && confirmed(value, last.to) && (!last.full || value.shell?.version === last.to);
       setUpdated(finished);
@@ -154,7 +163,7 @@ function DeviceUpdates({ node }: { node: string }) {
         try {
           const value = await api.call<NodeUpdate>("GET", path);
           if (stopped) return;
-          setData(previous => ({ ...value, available: previous?.available, available_error: previous?.available_error }));
+          setData(previous => ({ ...value, available: previous?.available, available_full: previous?.available_full, available_error: previous?.available_error }));
           const last = value.status;
           if (last?.id === watch!.id) {
             setStatus(last); phase = last.phase; target = last.to || target;
@@ -189,11 +198,16 @@ function DeviceUpdates({ node }: { node: string }) {
     try {
       if (action === "apply") {
         const withApp = direct ? full : full || fullHere;
-        const body: UpdateRequest = { node, action, spec: spec || (node === "self" ? channel : version || channel), ...(withApp ? { full: true } : {}), ...(direct ? { direct: true } : {}) };
+        const target = spec || version;
+        if (!target) return;
+        const body: UpdateRequest = { node, action, spec: target };
+        if (withApp) body.full = true;
+        if (direct) body.direct = true;
+        else if (source !== "auto") body.source = source;
         const result = await api.call<UpdateAccepted>("POST", "/update", body);
         if (!alive.current) return;
         setStatus(null);
-        begin(result.id, spec || data?.available?.[channel] || null, "resolving", withApp);
+        begin(result.id, target, "resolving", withApp);
       } else if (action === "rollback") {
         const result = await api.call<UpdateStatus>("POST", "/update", { node, action } satisfies UpdateRequest);
         if (!alive.current) return;
@@ -217,10 +231,23 @@ function DeviceUpdates({ node }: { node: string }) {
     failed: t("更新失败", "Update failed"), rolled_back: t("已回滚", "Rolled back"),
   };
   const locked = busy || !!watch || restartNeeded;
-  const version = data?.available?.[channel];
   const shell = data?.shell;
   const fullHere = !!shell?.can_install && (data?.self ? inShell() : !!data?.remote_full);
+  const versions = fullHere ? data?.available_full ?? data?.available : data?.available;
+  const version = versions?.[channel];
+  const incomplete = fullHere && !!data?.available?.[channel] && !version;
   const newer = !!version && newerVersion(version, data?.runtime.version || data?.version || "0.0.0");
+  const channelNames = { latest: t("稳定版", "Stable"), dev: t("开发版", "Development"), next: t("预发布版", "Preview") };
+  const sourceNames = { auto: t("自动（npm）", "Automatic (npm)"), npm: t("npm 官方", "npm registry"), npmmirror: t("国内 npm 镜像", "npm mirror (China)"), github: "GitHub Releases" };
+  function changeSource(next: UpdateSource) {
+    setSource(next);
+    store(sourceKey, next);
+    setError("");
+    if (data?.available || data?.available_error) {
+      setData({ ...data, available: null, available_full: null, available_error: null });
+      void load(true, true, next);
+    }
+  }
   const direct = !data?.self && data?.direct_release;
   const previousUpdate = status?.phase === "done" && !!data?.runtime.version && data.runtime.version !== status.to;
   const progress = status?.total && status.total > 0 ? Math.max(0, Math.min(100, status.downloaded / status.total * 100)) : undefined;
@@ -266,15 +293,31 @@ function DeviceUpdates({ node }: { node: string }) {
         </div>
         <span className="cx-small cx-muted">{t("目标设备会验证发布签名，安装后重启 CraniBox。传输期间请保持本机在线。", "Keep this device online. The recipient verifies the release signature and restarts CraniBox after installation.")}</span>
       </div>}
-      {data.available_error && <Alert tone="info">{data.available_error}</Alert>}
-      {data.available && <label className="cx-field">{t("更新频道", "Update channel")}<select value={channel} disabled={locked} onChange={event => setChannel(event.target.value as UpdateChannel)}>
-        {channels.map(item => <option key={item} value={item}>{item} · {data.available?.[item] || t("暂无可用版本", "No version available")}</option>)}
-      </select></label>}
+      <div className="cx-update-choices">
+        <label className="cx-field">{t("更新频道", "Update channel")}
+          <select value={channel} disabled={locked} onChange={event => {
+            setChannel(event.target.value as UpdateChannel);
+            store(channelKey, event.target.value);
+          }}>
+            {channels.map(item => <option key={item} value={item}>{channelNames[item]}{versions?.[item] && " · " + versions[item]}</option>)}
+          </select>
+        </label>
+        <label className="cx-field">{t("下载来源", "Download source")}
+          <select value={source} disabled={locked} onChange={event => changeSource(event.target.value as UpdateSource)}>
+            {sources.map(item => <option key={item} value={item}>{sourceNames[item]}</option>)}
+          </select>
+        </label>
+      </div>
+      {data.available_error && <Alert tone="info">{data.available_error === "Target does not support update source selection"
+        ? t("目标设备版本较旧，请选择「自动（npm）」或先在目标设备安装新版。", "This device uses an older updater. Select Automatic (npm) or upgrade it locally first.")
+        : data.available_error}</Alert>}
+      {incomplete && <Alert tone="info">{t("此来源已有运行时，配套的桌面应用尚未就绪。请切换下载来源或稍后重试。", "This source has the runtime but the matching desktop app is unavailable. Choose another source or check again later.")}</Alert>}
+      {source === "github" && versions && !version && !incomplete && <p className="cx-muted cx-small">{t("GitHub Releases 暂无该频道的可用安装包。", "GitHub Releases has no package for this channel yet.")}</p>}
       {data.available && version && !newer && <p className="cx-muted cx-small">{t("当前版本已是该频道的最新版本或更高。", "Already at or ahead of this channel.")}</p>}
       {!data.self && !fullHere && shell && <p className="cx-muted cx-small">{t("此设备仅支持远程更新运行时，桌面应用将保留现有版本。", "Remote updates on this device replace only the runtime.")}</p>}
       {fullHere && newer && <p className="cx-muted cx-small">{t("将同时更新桌面应用，完成后 Cranibox 会整体重启。", "The desktop app is updated too; Cranibox then restarts.")}</p>}
       <div className="cx-actions">
-        <button className="cx-btn" disabled={locked} onClick={() => void load(true, true)}>{t("检查更新", "Check for updates")}</button>
+        <button className="cx-btn" disabled={locked} onClick={() => void load(true, true, source)}>{t("检查更新", "Check for updates")}</button>
         {data.available && <button className="cx-btn primary" disabled={locked || !data.runtime.can_update || !newer} onClick={() => void act("apply")}>{version ? newer ? t("更新到 " + version, "Update to " + version) : t("已是最新", "Up to date") : t("暂无可用版本", "No version available")}</button>}
         {data.runtime.managed && <button className="cx-btn" disabled={locked || !data.runtime.can_update} onClick={() => setRollback(true)}>{t("回滚到上一版本", "Roll back")}</button>}
         {node === "self" && !data.runtime.managed && <button className="cx-btn primary" disabled={locked} onClick={() => void act("adopt")}>{t("启用远程更新", "Enable remote updates")}</button>}
@@ -284,7 +327,11 @@ function DeviceUpdates({ node }: { node: string }) {
       <div><Pill tone={failed(status) ? "bad" : updated ? "good" : "info"}>{updated ? (reverted(status) ? t("已回滚", "Rolled back") : t("已更新", "Updated")) : reverted(status) ? t("正在回滚", "Rolling back") : phases[status?.phase || "resolving"]}</Pill>{status && <span className="cx-muted cx-small"> {previousUpdate && t("上次更新：", "Previous update: ")}{status.from || "—"} → {status.to || status.spec}</span>}</div>
       {status?.phase === "downloading" && <progress className="cx-update-progress" aria-label={t("下载进度", "Download progress")} max={100} value={progress} />}
       {status?.warning && <Alert tone="warn">{status.warning}</Alert>}
-      {failed(status) && <Alert>{status?.phase === "rolled_back" && <p>{t("新版本没有通过健康检查，已自动恢复。", "The new version was not healthy and was restored automatically.")}</p>}{status?.error || (status?.phase === "failed" ? t("更新失败，请重试。", "The update failed. Please try again.") : "")}</Alert>}
+      {failed(status) && <Alert>{status?.phase === "rolled_back" && <p>{t("新版本没有通过健康检查，已自动恢复。", "The new version was not healthy and was restored automatically.")}</p>}{status?.error?.includes("signed by another identity")
+        ? t("桌面签名与已安装的版本不同。请手动安装官方 DMG，首次启动后检查屏幕录制和辅助功能权限。", "The signing identity has changed. Install the official DMG manually, then check Screen Recording and Accessibility permissions.")
+        : status?.error?.includes("desktop app: could not resolve")
+        ? t("上次更新未能获取同版本的桌面应用。请重新检查更新，或切换下载来源。", "The previous update could not fetch the matching desktop app. Check again or choose another download source.")
+        : status?.error || (status?.phase === "failed" ? t("更新失败，请重试。", "The update failed. Please try again.") : "")}</Alert>}
     </div>}
     {restarting && !restartNeeded && <p role="status">{reverted(status)
       ? t("正在重启到上一版本…", "Restarting into the previous version…")

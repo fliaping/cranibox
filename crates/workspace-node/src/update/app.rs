@@ -1,5 +1,8 @@
 //! App update routes, shared by the cookie adapter and native IPC.
-use super::{manager::Updater, npm::Registries};
+use super::{
+    manager::Updater,
+    npm::{Registries, UpdateSource},
+};
 use crate::app::error;
 use agent_workspace_runtime::{client::Fleet, protocol::valid_node_id};
 use cranibox_contracts::app::AppError;
@@ -38,6 +41,8 @@ struct Request {
     full: bool,
     #[serde(default)]
     direct: bool,
+    #[serde(default)]
+    source: UpdateSource,
 }
 
 fn unavailable(e: impl std::fmt::Display) -> AppError {
@@ -62,9 +67,14 @@ pub(crate) async fn route(
 ) -> Result<Value, AppError> {
     let mut node = None;
     let mut check = false;
+    let mut source = UpdateSource::Auto;
     for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
         match key.as_ref() {
             "node" => node = Some(value.into_owned()),
+            "source" => {
+                source = serde_json::from_value(json!(value))
+                    .map_err(|_| error(400, "invalid", "Unknown update source"))?
+            }
             "check" if value == "0" || value == "1" => check = value == "1",
             "check" => return Err(error(400, "invalid", "check must be 0 or 1")),
             _ => {}
@@ -73,6 +83,12 @@ pub(crate) async fn route(
     let request = if method == "POST" && path == "/update" {
         let request: Request = serde_json::from_value(body)
             .map_err(|_| error(400, "invalid", "Invalid update request"))?;
+        source = request.source;
+        if source != UpdateSource::Auto
+            && (request.direct || !matches!(request.action, Action::Apply))
+        {
+            return Err(error(400, "invalid", "Source requires an online update"));
+        }
         node.clone_from(&request.node);
         Some(request)
     } else if method == "GET" {
@@ -144,6 +160,9 @@ pub(crate) async fn route(
                 Action::Apply => {
                     let mut body = json!({"spec":request.spec.unwrap_or_else(|| "latest".into()), "force":request.force});
                     // Older peers reject unknown fields, even when false.
+                    if source != UpdateSource::Auto {
+                        body["source"] = json!(source);
+                    }
                     if request.full {
                         body["full"] = true.into();
                     }
@@ -167,10 +186,19 @@ pub(crate) async fn route(
         let mut value = fleet
             .get(
                 node,
-                &format!("/api/v1/nodes/{node}/update?check={}", u8::from(check)),
+                &format!(
+                    "/api/v1/nodes/{node}/update?check={}{}",
+                    u8::from(check),
+                    source.query()
+                ),
             )
             .await
             .map_err(remote)?;
+        if check && source != UpdateSource::Auto && value["update_source"] != json!(source) {
+            value["available"] = Value::Null;
+            value["available_full"] = Value::Null;
+            value["available_error"] = "Target does not support update source selection".into();
+        }
         value["self"] = false.into();
         if let Some(offer) = super::direct::offer(&root, &value) {
             value["direct_release"] = offer;
@@ -179,7 +207,7 @@ pub(crate) async fn route(
     }
     let updater = Updater::new(
         root.clone(),
-        Registries::from_env().map_err(unavailable)?,
+        Registries::for_source(source).map_err(unavailable)?,
         super::manager::default_entry_package(),
     )
     .with_terminal_state(context.peers.parent().unwrap_or(context.peers).to_owned());

@@ -7,12 +7,45 @@ use std::{
     time::Duration,
 };
 
+use super::{github, manager::Available};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use flate2::read::GzDecoder;
 use reqwest::{Client, Url, redirect::Policy};
 use serde_json::Value;
-use sha2::{Digest, Sha512};
+use sha2::{Digest, Sha256, Sha512};
+
+/// Peers select a known source, never an arbitrary download URL.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    serde::Deserialize,
+    serde::Serialize,
+    clap::ValueEnum,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateSource {
+    #[default]
+    Auto,
+    Npm,
+    Npmmirror,
+    Github,
+}
+
+impl UpdateSource {
+    pub(crate) fn query(self) -> &'static str {
+        match self {
+            Self::Auto => "",
+            Self::Npm => "&source=npm",
+            Self::Npmmirror => "&source=npmmirror",
+            Self::Github => "&source=github",
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Release {
@@ -23,6 +56,7 @@ pub struct Release {
 }
 
 pub struct Registries {
+    pub(super) source: UpdateSource,
     pub(super) direct: Option<super::direct::Source>,
     bases: Vec<Url>,
     client: Client,
@@ -46,6 +80,7 @@ impl Registries {
             })
             .collect::<Result<_>>()?;
         let client = Client::builder()
+            .user_agent("CraniBox-updater")
             .connect_timeout(Duration::from_secs(10))
             .read_timeout(Duration::from_secs(30))
             .timeout(Duration::from_secs(300))
@@ -66,10 +101,23 @@ impl Registries {
             .no_zstd()
             .build()?;
         Ok(Self {
+            source: UpdateSource::Auto,
             bases,
             client,
             direct: None,
         })
+    }
+
+    pub fn for_source(source: UpdateSource) -> Result<Self> {
+        let base = match source {
+            UpdateSource::Auto => return Self::from_env(),
+            UpdateSource::Npm => "https://registry.npmjs.org/",
+            UpdateSource::Npmmirror => "https://registry.npmmirror.com/",
+            UpdateSource::Github => github::API,
+        };
+        let mut registries = Self::new(vec![base.into()])?;
+        registries.source = source;
+        Ok(registries)
     }
 
     /// Use comma-separated `CRANIBOX_NPM_REGISTRY`, or npmmirror then npmjs.
@@ -92,6 +140,9 @@ impl Registries {
             return source.resolve(package, spec);
         }
         validate_package(package)?;
+        if self.source == UpdateSource::Github {
+            return github::resolve(self, package, spec).await;
+        }
         ensure!(
             plain_semver(spec)
                 || (spec.starts_with(|c: char| c.is_ascii_alphabetic())
@@ -119,7 +170,14 @@ impl Registries {
     /// Missing tags/packages are a successful empty result; outages remain errors.
     pub async fn tags(&self, package: &str) -> Result<super::manager::Available> {
         validate_package(package)?;
-        let mut available = super::manager::Available::default();
+        if self.source == UpdateSource::Github {
+            return github::versions(self, package).await;
+        }
+        self.npm_tags(package, false).await
+    }
+
+    async fn npm_tags(&self, package: &str, verify_manifest: bool) -> Result<Available> {
+        let mut available = Available::default();
         let mut reached = false;
         let mut errors = Vec::new();
         for base in &self.bases {
@@ -136,7 +194,10 @@ impl Registries {
                             if let Some(value) = metadata["dist-tags"].get(name) {
                                 let version = value.as_str().context("invalid dist-tag")?;
                                 ensure!(plain_semver(version), "invalid dist-tag version");
-                                if !staging_placeholder(version) {
+                                if !staging_placeholder(version)
+                                    && (!verify_manifest
+                                        || Self::manifest(&metadata, package, version).is_ok())
+                                {
                                     *slot = Some(version.to_owned());
                                 }
                             }
@@ -172,7 +233,53 @@ impl Registries {
         Ok(available)
     }
 
-    async fn metadata(&self, url: Url) -> Result<Value> {
+    /// Check the desktop manifest for each runtime version, even when its dist-tag lags.
+    pub(super) async fn desktop_versions(&self, entry: &str) -> Result<(Available, Available)> {
+        let runtime = platform_package(entry)?;
+        let desktop = desktop_package(entry)?;
+        if self.source == UpdateSource::Github {
+            return github::desktop_versions(self, &runtime, &desktop).await;
+        }
+        let tags = self.npm_tags(&runtime, true).await?;
+        let mut complete = Available::default();
+        let mut reached = false;
+        let mut errors = Vec::new();
+        for base in &self.bases {
+            let url = base.join(&desktop.replace('/', "%2F"))?;
+            match self.metadata(url).await {
+                Ok(metadata) => {
+                    reached = true;
+                    for (tag, slot) in [
+                        (&tags.latest, &mut complete.latest),
+                        (&tags.next, &mut complete.next),
+                        (&tags.dev, &mut complete.dev),
+                    ] {
+                        if let Some(version) = tag
+                            && Self::manifest(&metadata, &desktop, version).is_ok()
+                        {
+                            *slot = Some(version.clone());
+                        }
+                    }
+                    if tags == complete {
+                        break;
+                    }
+                }
+                Err(err)
+                    if err
+                        .downcast_ref::<reqwest::Error>()
+                        .and_then(|err| err.status())
+                        == Some(reqwest::StatusCode::NOT_FOUND) =>
+                {
+                    reached = true
+                }
+                Err(err) => errors.push(err.to_string()),
+            }
+        }
+        ensure!(reached, "could not check {desktop}: {}", errors.join("; "));
+        Ok((tags, complete))
+    }
+
+    pub(super) async fn metadata(&self, url: Url) -> Result<Value> {
         let mut response = self
             .client
             .get(url)
@@ -186,17 +293,24 @@ impl Registries {
         while let Some(chunk) = response.chunk().await? {
             ensure!(
                 chunk.len() <= MAX_METADATA - bytes.len(),
-                "npm metadata exceeds size cap"
+                "update metadata exceeds size cap"
             );
             bytes.extend_from_slice(&chunk);
         }
-        let metadata: Value = serde_json::from_slice(&bytes).context("invalid npm metadata")?;
-        ensure!(metadata.is_object(), "invalid npm metadata");
+        let metadata: Value = serde_json::from_slice(&bytes).context("invalid update metadata")?;
+        ensure!(
+            metadata.is_object() || self.source == UpdateSource::Github && metadata.is_array(),
+            "invalid update metadata"
+        );
         Ok(metadata)
     }
 
     async fn resolve_at(&self, url: Url, package: &str, spec: &str) -> Result<Release> {
         let metadata = self.metadata(url).await?;
+        Self::manifest(&metadata, package, spec)
+    }
+
+    fn manifest(metadata: &Value, package: &str, spec: &str) -> Result<Release> {
         let version = if plain_semver(spec) {
             spec
         } else {
@@ -231,7 +345,29 @@ impl Registries {
         })
     }
 
-    /// Stream through `dest.part`, then rename after SHA-512 verification.
+    /// The GitHub CLI, Windows installer and Linux AppImage are standalone files.
+    /// GitHub's Mac archive starts at the bundle instead of npm's package/ prefix.
+    pub(super) fn unpack(&self, archive: &Path, dest: &Path, app_file: Option<&str>) -> Result<()> {
+        use super::manager::{MAX_EXTRACTED, MAX_FILES};
+        if self.source != UpdateSource::Github {
+            extract(archive, dest, MAX_FILES, MAX_EXTRACTED)?;
+        } else if let Some(bundle) = app_file.filter(|path| path.ends_with(".app")) {
+            extract_archive(archive, dest, MAX_FILES, MAX_EXTRACTED, Some(bundle))?;
+        } else {
+            ensure_missing(dest)?;
+            let file = dest.join(app_file.unwrap_or_else(|| executable_relative_path()));
+            fs::create_dir_all(file.parent().context("missing target folder")?)?;
+            fs::rename(archive, &file)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&file, fs::Permissions::from_mode(0o755))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Stream through `dest.part`, then rename after digest verification.
     /// Existing partial files are never overwritten. Progress reports received bytes.
     pub async fn download(
         &self,
@@ -252,7 +388,7 @@ impl Registries {
         };
         // Fail over only on transport/HTTP errors. Pin the exact release and original
         // digest, including when a mirror's tag moved since the user confirmed it.
-        if first.downcast_ref::<reqwest::Error>().is_none() {
+        if self.source == UpdateSource::Github || first.downcast_ref::<reqwest::Error>().is_none() {
             return Err(first);
         }
         for base in &self.bases {
@@ -285,7 +421,13 @@ impl Registries {
         max_bytes: u64,
         progress: &mut impl FnMut(u64, Option<u64>),
     ) -> Result<()> {
-        let expected = sha512_digests(&release.integrity)?;
+        let github = self.source == UpdateSource::Github;
+        let integrity = release.integrity.clone();
+        let expected = if github {
+            None
+        } else {
+            Some(sha512_digests(&integrity)?)
+        };
         let url = http_url(&release.tarball)?;
         let mut response = self.client.get(url).send().await?.error_for_status()?;
         let total = response.content_length();
@@ -309,7 +451,8 @@ impl Registries {
                 file: Some(file),
                 published: false,
             };
-            let mut hash = Sha512::new();
+            let mut sha512 = Sha512::new();
+            let mut sha256 = Sha256::new();
             loop {
                 match receiver.blocking_recv() {
                     Some(Some(bytes)) => {
@@ -318,18 +461,29 @@ impl Registries {
                             .as_mut()
                             .context("partial file closed")?
                             .write_all(&bytes)?;
-                        hash.update(&bytes);
+                        if github {
+                            sha256.update(&bytes);
+                        } else {
+                            sha512.update(&bytes);
+                        }
                     }
                     Some(None) => break,
                     // The network side reports the error; dropping the guard cleans up.
                     None => return Ok(()),
                 }
             }
-            let actual: [u8; 64] = hash.finalize().into();
-            ensure!(
-                expected.contains(&actual),
-                "tarball SHA-512 integrity mismatch"
-            );
+            if let Some(expected) = expected {
+                let actual: [u8; 64] = sha512.finalize().into();
+                ensure!(
+                    expected.contains(&actual),
+                    "tarball SHA-512 integrity mismatch"
+                );
+            } else {
+                ensure!(
+                    format!("sha256:{:x}", sha256.finalize()) == integrity,
+                    "GitHub asset SHA-256 integrity mismatch"
+                );
+            }
             partial
                 .file
                 .as_mut()
@@ -499,6 +653,8 @@ fn platform_package_for(entry: &str, os: &str, arch: &str, libc: &str) -> Result
     }
     let suffix = match (os, arch) {
         ("macos", "aarch64") => "darwin-arm64",
+        ("macos", "x86_64") => "darwin-x64",
+        ("linux", "aarch64") => "linux-arm64-gnu",
         ("linux", "x86_64") => "linux-x64-gnu",
         ("windows", "x86_64") => "win32-x64",
         _ => bail!("unsupported Cranibox npm platform: {os}/{arch}/{libc}"),
@@ -520,6 +676,16 @@ pub fn executable_relative_path() -> &'static str {
 /// explicit directories, except the stripped package root. Extended tar headers
 /// are rejected, so they cannot bypass path validation or allocation limits.
 pub fn extract(tgz: &Path, dest: &Path, max_files: usize, max_bytes: u64) -> Result<Vec<PathBuf>> {
+    extract_archive(tgz, dest, max_files, max_bytes, None)
+}
+
+fn extract_archive(
+    tgz: &Path,
+    dest: &Path,
+    max_files: usize,
+    max_bytes: u64,
+    bundle: Option<&str>,
+) -> Result<Vec<PathBuf>> {
     ensure_missing(dest)?;
     let parent = dest
         .parent()
@@ -544,7 +710,7 @@ pub fn extract(tgz: &Path, dest: &Path, max_files: usize, max_bytes: u64) -> Res
             kind.is_file() || kind.is_dir(),
             "tarball contains a link or unsupported entry type"
         );
-        let path = safe_relative_path(&entry.path_bytes())?;
+        let path = safe_relative_path(&entry.path_bytes(), bundle)?;
         let size = entry.size();
         ensure!(
             size <= max_bytes - total,
@@ -603,15 +769,21 @@ fn ensure_missing(path: &Path) -> Result<()> {
     }
 }
 
-fn safe_relative_path(raw: &[u8]) -> Result<PathBuf> {
+fn safe_relative_path(raw: &[u8], bundle: Option<&str>) -> Result<PathBuf> {
     let raw = std::str::from_utf8(raw).context("tar path is not UTF-8")?;
     let raw = raw.strip_suffix('/').unwrap_or(raw);
     let mut parts = raw.split('/');
-    ensure!(
-        parts.next() == Some("package"),
-        "tar path must start with package/"
-    );
-    let mut path = PathBuf::new();
+    let root = parts.next();
+    let mut path = if let Some(bundle) = bundle {
+        ensure!(
+            root == bundle.strip_prefix("app/"),
+            "unexpected GitHub bundle path"
+        );
+        PathBuf::from(bundle)
+    } else {
+        ensure!(root == Some("package"), "tar path must start with package/");
+        PathBuf::new()
+    };
     for part in parts {
         ensure!(
             !part.is_empty() && part != "." && part != "..",
@@ -846,6 +1018,92 @@ pub(crate) mod tests {
             ("package/bin/cranibox", b'0', 0o6755, b"native executable"),
             ("package/package.json", b'0', 0o666, b"{}"),
         ])
+    }
+
+    #[tokio::test]
+    async fn desktop_checks_require_matching_manifests_for_both_packages() {
+        if !host_has_npm_package() {
+            return;
+        }
+        let server = serve(Router::new().fallback(|uri: Uri| async move {
+            let mut data = packument();
+            data["dist-tags"]["dev"] = json!("1.2.4-dev.1");
+            if uri.path().contains("-desktop-") {
+                data["versions"] = json!({"1.2.4-dev.1":{
+                    "version":"1.2.4-dev.1", "dist":{"tarball":"https://example.com/dev.tgz", "integrity":sri(b"app")}
+                }});
+            } else {
+                data["versions"]["1.2.4-dev.1"] = json!({
+                    "version":"1.2.4-dev.1", "dist":{"tarball":"https://example.com/cli.tgz", "integrity":sri(b"cli")}
+                });
+            }
+            axum::Json(data)
+        })).await;
+        let registries = Registries::new(vec![server.base.clone()]).unwrap();
+        let (runtime, full) = registries
+            .desktop_versions("@fliaping/cranibox")
+            .await
+            .unwrap();
+        assert_eq!(runtime.latest.as_deref(), Some("1.2.3"));
+        assert_eq!(full.latest, None);
+        assert_eq!(full.dev.as_deref(), Some("1.2.4-dev.1"));
+    }
+
+    #[tokio::test]
+    async fn github_verifies_digest_and_places_standalone_assets() {
+        let dir = scratch();
+        let bytes = b"release executable";
+        let server = serve_body(StatusCode::OK, bytes.to_vec()).await;
+        let registries = Registries::for_source(UpdateSource::Github).unwrap();
+        let mut file = release(&server.base, bytes);
+        let download = dir.path().join("download");
+        file.integrity = format!("sha256:{:x}", Sha256::digest(b"other"));
+        assert!(
+            registries
+                .download(&file, &download, 100, |_, _| {})
+                .await
+                .is_err()
+        );
+        assert!(!download.exists());
+        file.integrity = format!("sha256:{:x}", Sha256::digest(bytes));
+        for app in [
+            None,
+            Some("app/cranibox-setup.exe"),
+            Some("app/Cranibox.AppImage"),
+        ] {
+            registries
+                .download(&file, &download, 100, |_, _| {})
+                .await
+                .unwrap();
+            let staged = tempfile::tempdir_in(dir.path()).unwrap();
+            let dest = staged.path().join("package");
+            registries.unpack(&download, &dest, app).unwrap();
+            assert_eq!(
+                fs::read(dest.join(app.unwrap_or_else(executable_relative_path))).unwrap(),
+                bytes
+            );
+        }
+    }
+
+    #[test]
+    fn github_mac_bundle_is_confined_to_the_staging_folder() {
+        let dir = scratch();
+        let registries = Registries::for_source(UpdateSource::Github).unwrap();
+        let download = dir.path().join("app.tgz");
+        let dest = dir.path().join("staged");
+        for path in [
+            "other.app/bin",
+            "Cranibox.app/../bin",
+            "Cranibox.app/Contents/MacOS/cranibox",
+        ] {
+            fs::write(&download, tarball(&[(path, b'0', 0o755, b"app")])).unwrap();
+            let result = registries.unpack(&download, &dest, Some("app/Cranibox.app"));
+            assert_eq!(result.is_ok(), path.ends_with("/cranibox"));
+        }
+        assert!(
+            dest.join("app/Cranibox.app/Contents/MacOS/cranibox")
+                .is_file()
+        );
     }
 
     #[tokio::test]
@@ -1355,8 +1613,7 @@ pub(crate) mod tests {
         );
     }
 
-    /// Linux arm64 ships as a GitHub release binary only, without an npm package, so
-    /// tests that install this host's npm package cannot run there.
+    /// Skip native install tests on unsupported targets.
     pub(crate) fn host_has_npm_package() -> bool {
         let supported = platform_package("@fliaping/cranibox").is_ok();
         if !supported {
@@ -1369,6 +1626,8 @@ pub(crate) mod tests {
     fn platform_mapping_matches_release_matrix() {
         for (os, arch, libc, suffix) in [
             ("macos", "aarch64", "", "darwin-arm64"),
+            ("macos", "x86_64", "", "darwin-x64"),
+            ("linux", "aarch64", "gnu", "linux-arm64-gnu"),
             ("linux", "x86_64", "gnu", "linux-x64-gnu"),
             ("windows", "x86_64", "", "win32-x64"),
         ] {
@@ -1392,8 +1651,7 @@ pub(crate) mod tests {
         }
         for (os, arch, libc) in [
             ("linux", "x86_64", "musl"),
-            ("linux", "aarch64", "gnu"),
-            ("macos", "x86_64", ""),
+            ("linux", "aarch64", "musl"),
             ("windows", "aarch64", ""),
             ("freebsd", "x86_64", ""),
         ] {

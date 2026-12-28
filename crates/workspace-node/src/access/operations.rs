@@ -139,6 +139,7 @@ pub fn describe(
                 join(&[
                     text("spec"),
                     scope.to_owned(),
+                    text("source"),
                     if body["release"].is_object() {
                         "signed peer package".into()
                     } else {

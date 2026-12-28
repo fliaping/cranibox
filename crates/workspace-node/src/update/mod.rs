@@ -1,9 +1,10 @@
-//! Remote self-update: npm download, versioned runtime directories and rollback.
+//! Remote self-update via npm, GitHub Releases or a signed peer package.
 pub(crate) mod app;
 pub mod cli;
 pub mod desktop;
 pub(crate) mod direct;
 pub mod duo;
+mod github;
 pub mod launcher;
 pub mod layout;
 pub mod manager;
