@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.9.0.schema.json
 PackageIdentifier: fliaping.Cranibox
-PackageVersion: 1.2.1
+PackageVersion: 1.2.2
 PackageLocale: en-US
 Publisher: fliaping
 PublisherUrl: https://github.com/fliaping
@@ -8,7 +8,7 @@ PublisherSupportUrl: https://github.com/fliaping/cranibox/issues
 Author: fliaping
 PackageName: Cranibox
 PackageUrl: https://github.com/fliaping/cranibox
-License: Apache-2.0
+License: AGPL-3.0-only
 LicenseUrl: https://github.com/fliaping/cranibox/blob/main/LICENSE
 Copyright: Copyright (c) 2026 fliaping
 ShortDescription: Give your agents hands on every device you own
@@ -19,6 +19,6 @@ Tags:
   - mcp
   - p2p
   - cli
-ReleaseNotesUrl: https://github.com/fliaping/cranibox/releases/tag/v1.2.1
+ReleaseNotesUrl: https://github.com/fliaping/cranibox/releases/tag/v1.2.2
 ManifestType: defaultLocale
 ManifestVersion: 1.9.0
