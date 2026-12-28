@@ -1,7 +1,7 @@
 <div align="center">
   <h1>Cranibox</h1>
-  <p><b>Give your agents hands on every device you own.</b></p>
-  <p>Claude Code or Codex on one machine can run commands on your Mac, Windows PC and Linux servers, copy files between them, and see or operate their desktops and browsers. Every device decides what it allows, and anything risky waits for you. Devices connect peer to peer, end-to-end encrypted. No account, no cloud.</p>
+  <p><b>Open desktops, terminals and files across your devices. Choose what your agents can use.</b></p>
+  <p>CraniBox connects Claude Code, Codex and other MCP clients to your devices. Connections prefer a direct path, use end-to-end encryption and require no CraniBox account.</p>
   <p>
     <a href="README.md">English</a> &bull;
     <a href="README.zh-CN.md">中文</a>
@@ -20,160 +20,128 @@
   </p>
 </div>
 
-<!-- Hero demo: replace this screenshot with the launch GIF. -->
 <p align="center">
-  <a href="images/screenshots/app/en/devices.png"><img src="images/screenshots/app/en/devices.png" width="860" alt="Cranibox home: your devices, what is waiting for you and common actions"></a>
+  <a href="images/screenshots/app/en/home.png"><img src="images/screenshots/app/en/home.png" width="960" alt="CraniBox Home with device network, quick connections and local agents"></a>
 </p>
 
-## Why
+## Start with two devices
 
-Coding agents are good at the work, but each one is stuck on the machine it started on. The moment a task needs your Windows box, the Mac with the signed-in browser, or the server in the closet, you are back to SSH, screen sharing and copy-paste.
+From a Mac, ask Codex to run tests on a Windows workstation and bring back the results. Open a Linux development server in your local browser. Pair the devices once and choose what each one can share.
 
-- ✅ **Your agent reaches every device.** One MCP server, one CLI: run a command on Windows, pull a log from a Mac, open a terminal or desktop on a Linux server.
-- ✅ **Nothing happens without your say.** Each device grants each capability on its own: off, ask every time, or allow for a while. Risky operations wait for your approval, and every use is logged on the device that was used.
-- ✅ **No account, no cloud.** Devices pair with a link or QR code and talk directly over [iroh](https://github.com/n0-computer/iroh) (QUIC, hole punching, relay fallback), end-to-end encrypted. There is no Cranibox server to hold your data.
-- ✅ **Keeps working when your laptop is closed.** Run the agent on an always-on machine, such as a Mac mini, a server or the [Agent Workspace](https://github.com/fliaping/agent-workspace) container, and check in from whatever device you are holding.
+### 1. Install and start CraniBox
 
-## Quick start
+Install the desktop app or CLI on each device. The desktop app includes the remote desktop host. Installers, standalone binaries and `SHA256SUMS` are available on [GitHub Releases](https://github.com/fliaping/cranibox/releases/latest).
 
-**1. Install on each device.** Download the desktop app from [Releases](https://github.com/fliaping/cranibox/releases/latest) (macOS `.dmg`, Windows `.exe`, Linux `.deb` / `.AppImage`), or install the CLI with npm (Node.js 22+):
+| Platform | Desktop installer | Standalone CLI |
+|---|---|---|
+| macOS 13+ · Apple Silicon | `aarch64.dmg` | `cranibox-macos-arm64` |
+| macOS 13+ · Intel | `x64.dmg` | `cranibox-macos-x86_64` |
+| Windows x64 | `x64-setup.exe` | `cranibox-windows-x86_64.exe` |
+| Linux x64 | `.deb` or `.AppImage` | `cranibox-linux-x86_64` |
+| Linux ARM64 | — | `cranibox-linux-arm64` |
+
+- **macOS** may ask you to allow the self-signed app in System Settings → Privacy & Security on first launch. Sharing the desktop requires Screen Recording and Accessibility permissions.
+- **Windows** asks for administrator approval during the first machine-wide installation. The installer sets up a boot service and a virtual display driver. Authorized devices can connect to the Windows sign-in screen. Commands and terminals run as the signed-in user.
+- **Linux** CLI builds from 1.2.2 require glibc 2.39+, OpenSSL 3, Wayland, PipeWire, libsystemd and libei. On minimal systems, install the [runtime libraries](docs/distribution.md#平台包) first.
+- **Android** has a separate build with a mobile dashboard, QR pairing, chat, approval notifications and an optional virtual display. [Android node](docs/android-node.md)
+
+**Install the CLI with npm** using Node.js 22 or newer. Leave optional dependencies enabled so npm installs the native executable for your platform.
 
 ```bash
 npm install -g @fliaping/cranibox@latest
-cranibox            # runs this device's node; the UI listens on 127.0.0.1:7377 only
+cranibox --version
+cranibox serve
 ```
 
-Headless Linux, containers or Macs without Node.js: the install script picks the right release binary, checks it against `SHA256SUMS` and installs it to `~/.local/bin` (no root needed; `/usr/local/bin` as root, or set `CRANIBOX_INSTALL_DIR`; `CRANIBOX_VERSION=v1.2.1` pins a release):
+To use the npm mirror in China, append `--registry=https://registry.npmmirror.com` to the install command. Open the local sign-in link printed by `cranibox serve`. The interface listens on `127.0.0.1:7377` by default. Run `cranibox ui-url` in another terminal to retrieve the link again.
+
+**On macOS and Linux servers**, you can also install the standalone CLI from GitHub. The script detects the platform and verifies the download against `SHA256SUMS`. Include `~/.local/bin` in your `PATH`, or `/usr/local/bin` when installing as root.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/fliaping/cranibox/main/scripts/install.sh | sh
-cranibox serve --daemon     # no systemd needed: background service, pid file and log
-cranibox serve status       # pid and log path; `cranibox serve stop` stops it
+cranibox serve --daemon
+cranibox serve status
 ```
 
-**2. Pair them.** On the Devices page choose **Add device**, then open the `cranibox://` link or scan the QR code on the new device. A headless server can also be added by its address and approved in the Inbox.
+Stop the background service with `cranibox serve stop`. The installer accepts `CRANIBOX_VERSION=v1.2.2` to pin a release and `CRANIBOX_INSTALL_DIR` to change the destination.
 
-**3. Allow what the agent may do.** On each device, under Settings → Capabilities, turn on what other devices may use, for example commands set to *ask every time*. Everything except messages and tasks starts off.
+### 2. Pair and grant access
 
-**4. Hand them to your agent.** The desktop app can write Cranibox into installed agents' MCP config with one click, or do it yourself:
+1. On the first device, open **Devices → Add device → Invite a device**. Choose **Peer device** for another trusted device of yours, **Controlled device** for a build worker, or **Guest** to share specific capabilities with someone else. Create a QR code and link.
+2. On the second device, scan the QR code or paste the link under **Add device → Join a network**. Compare the codes on both devices and confirm. For headless pairing use `cranibox peer pair invite` and `cranibox peer pair accept '<link>'`.
+3. On the **device providing access**, enable sharing for the relevant capability in **Settings → Capabilities**. Under **Devices → requesting device → Access → Set item by item**, choose **Off**, **Ask** or **Allow** and save.
 
-```bash
-claude mcp add cranibox -- cranibox mcp     # Claude Code
-codex mcp add cranibox -- cranibox mcp      # Codex
-```
+Devices prefer a direct connection and fall back to a relay. Both paths use end-to-end encryption. Home shows the current path and latency. Press `Ctrl/⌘ K` to find a device or action. [Networking](docs/iroh-network.en.md) · [Identity and encryption](docs/node-identity-and-e2e.en.md)
 
-More agents (Cursor, Gemini CLI, OpenCode, Hermes): see [docs/agents.md](docs/agents.md).
+## Everyday controls
 
-For Claude Code there is also a plugin with the MCP server and a skill that teaches the agent how to use your devices safely:
-
-```
-/plugin install cranibox --marketplace fliaping/cranibox
-```
-
-For Codex, copy [`plugins/cranibox/skills/cranibox`](plugins/cranibox/skills/cranibox/SKILL.md) to `~/.codex/skills/cranibox`.
-
-Then ask, for example: *"Run the test suite on my Windows PC and pull the report back here."* A full walkthrough, including the approval prompt, is in [docs/examples/cross-platform-tests.md](docs/examples/cross-platform-tests.md).
-
-The same operations work from a shell:
-
-```bash
-cranibox nodes                                   # table in a terminal, JSON otherwise; --json for scripts
-cranibox nodes rename <node> "Work laptop"       # a name that syncs to your other devices
-cranibox exec --node <NodeID> -- uname -a
-cranibox push --node <NodeID> ./build.zip /tmp/build.zip   # chunked, SHA-256 verified, atomic
-cranibox pull --node <NodeID> /var/log/system.log ./system.log
-```
-
-Shell completions: `cranibox completions bash|zsh|fish|powershell` prints a script to stdout, for example `cranibox completions zsh > _cranibox`.
-
-## What your agent can do
-
-| Capability | How |
+| Goal | Where to go |
 |---|---|
-| Run commands on any device | `workspace_exec` / `workspace_job` / `workspace_cancel`, or `cranibox exec` |
-| Move files and folders | `workspace_push` / `workspace_pull`, verified by SHA-256 |
-| Use your signed-in Chrome | Chrome DevTools Protocol to the Chrome you already use (Chrome asks you each time). See [Browser Use](docs/browser-use.md) |
-| Operate a desktop | Your real macOS desktop through cua-driver, or the agent's own Linux desktop in a virtual space. See [Computer Use](docs/computer-use.md) |
-| Terminals and remote desktop for you | Multi-tab terminals and desktops of authorized devices in the app. See [Remote desktops](docs/remote-desktops.md) |
-| Hand off work | Durable tasks and messages between devices that retry while one is offline. See [Device tasks](docs/device-tasks.md), [Device messages](docs/device-messages.md) |
-| Projects and sessions | Find project folders and terminal sessions across devices, and run non-interactive agents in the background. See [Projects and sessions](docs/project-session-catalog.md) |
-| Isolated Linux workspaces | Virtual spaces from the [Agent Workspace](https://github.com/fliaping/agent-workspace) image, with their own terminal, browser and desktop. See [Virtual spaces](docs/virtual-spaces.md) |
+| Open a remote desktop | Select a device and click **Remote desktop** for a separate window. Use the arrow on the same button to choose **Open in browser**. Use the viewer’s display menu to move the active window between screens. [Remote desktops](docs/remote-desktops.md) |
+| Resume work | Choose a device under **Sessions** or select **Existing sessions** on its page. **Open terminal** starts a new terminal. |
+| Start an agent elsewhere | In **Agents**, select a target device and choose **Scan again**. Remote detection uses terminal access. Choose **New session**, then press Enter to run the prepared command. |
+| Share a folder on this machine | In **Settings → Capabilities → File transfer permissions**, select the requesting device, check the folder and choose Receive, Read, Write or Manage. Click **Save sharing**. The other device can open **Files** on your device page. |
+| Review requests and activity | **Inbox → Approvals** lists pending requests. Enable system notifications for alerts. **Inbox → Operation log** shows requests received here. **Activity** on a device page filters the log to requests from that device. |
 
-## Safety model
+## Connect your agent
 
-Letting an agent touch real machines is only acceptable if you stay in charge.
+On the computer running the agent, open **Agents → Connect MCP** for a supported local agent. To set up the integration manually, make sure `cranibox` is on the agent’s `PATH` and run the command for your client.
 
-- **The target device decides.** Permissions are stored and checked on the device being used; a requester cannot widen them.
-- **Default deny.** A newly paired device gets messages and tasks only. Commands, terminals, desktop, Computer Use and browser are turned on one by one.
-- **Ask, then allow for a while.** High-risk capabilities default to asking every time; you can grant them for a limited time.
-- **Approve from another device.** Approvals reach your other devices; remote approvals are confirmed with your recovery passphrase.
-- **Audit.** Each use is logged on the device that was used, with who, what and when, and shown there as it happens.
+```bash
+claude mcp add cranibox -- cranibox mcp
+codex mcp add cranibox -- cranibox mcp
+```
 
-Details: [device access control](docs/device-access-control.en.md) ([中文](docs/device-access-control.md)), [node identity and E2E encryption](docs/node-identity-and-e2e.en.md) ([中文](docs/node-identity-and-e2e.md)), [security review](docs/security-review-2026-10-23.md).
+Restart the client, then try this prompt.
 
-## How it compares
+> Run the tests in `C:\src\app` on my Windows workstation. Tell me which tests failed and copy `junit.xml` back here.
 
-| | Cranibox | Grok Bot alternatives (OpenMausBot, Codync…) | Claude Code Remote Control, Codex in the ChatGPT app | SSH and screen sharing |
-|---|---|---|---|---|
-| Where the agent works | Every device you pair: Mac, Windows, Linux, containers | A cloud VM or the one computer it runs on | The one computer it runs on | Wherever you log in by hand |
-| Network | P2P over iroh, E2E encrypted, no account | Vendor cloud or your own machine | Vendor relay, account required | Open ports, a VPN or a tunnel |
-| Per-device, per-capability permissions | Off, ask, or allow for a while; audit on the device | Allow or deny prompts | Per-session prompts | All or nothing |
-| Works with | Any MCP agent (Claude Code, Codex, Hermes…) | Their app; some bring any agent | That vendor's agent | Anything, by hand |
-| Polished phone app | Not yet ([Android node in progress](docs/android-node.md)) | Yes | Yes | No |
+| MCP tool | What it does |
+|---|---|
+| `workspace_nodes` | Lists connected devices and their online status. |
+| `workspace_exec`, `workspace_job`, `workspace_cancel` | Starts a command on another device, reads its output or cancels it. |
+| `workspace_push`, `workspace_pull` | Copies files or directories with SHA-256 verification. These tools require command access, separate from the folder permissions in the app. |
+| `workspace_port_forward` | Maps a remote TCP service on `127.0.0.1` to loopback on the machine running MCP. The target’s **Port forwarding** permission defaults to Off and requires a separate grant. |
 
-Cranibox is not a chat app. It is what lets the agent you already use reach the rest of your machines, safely.
+For example, forward a server’s `127.0.0.1:3000` to `127.0.0.1:18080` on your laptop and open the preview in your browser. Close it with `close`. Exiting MCP or revoking access also ends active connections. [Forwarding and other MCP clients](docs/agents.md) · [Cross-platform testing](docs/examples/cross-platform-tests.md) · [Browser Use](docs/browser-use.md) · [Computer Use](docs/computer-use.md)
+
+For a macOS or Linux target, try these shell commands. Replace `NODE_ID` with the target ID from `cranibox nodes`.
+
+```bash
+cranibox nodes
+cranibox exec --node NODE_ID -- uname -a
+cranibox push --node NODE_ID ./build.zip /tmp/build.zip
+cranibox pull --node NODE_ID /tmp/report.txt ./report.txt
+```
+
+Set a synchronized display name with `cranibox nodes rename NODE_ID "Build server"`. The `cranibox completions` command supports Bash, Zsh, Fish and PowerShell. Claude Code supports `/plugin install cranibox --marketplace fliaping/cranibox`. Codex users can copy the skill folder to `~/.codex/skills/cranibox`. [CraniBox skill](plugins/cranibox/skills/cranibox/SKILL.md)
 
 ## Screenshots
 
-The desktop app and the CLI serve the same interface (preview mode with sample data; click for full size):
+The control center below uses sample data. Click any image for the full view.
 
 <table>
   <tr>
-    <td align="center" width="50%"><a href="images/screenshots/app/en/palette.png"><img src="images/screenshots/app/en/palette.png" width="420" alt="Command palette"></a><br><sub>Command palette: Ctrl/⌘ K finds and opens any device, page or action</sub></td>
-    <td align="center" width="50%"><a href="images/screenshots/app/en/device.png"><img src="images/screenshots/app/en/device.png" width="420" alt="Device details"></a><br><sub>Device: terminal, desktop, browser, projects and access</sub></td>
+    <td align="center" width="50%"><a href="images/screenshots/app/en/devices.png"><img src="images/screenshots/app/en/devices.png" width="420" alt="Connection paths and latency by device"></a><br><sub>Connection paths and latency by device</sub></td>
+    <td align="center" width="50%"><a href="images/screenshots/app/en/device.png"><img src="images/screenshots/app/en/device.png" width="420" alt="Remote desktop, existing sessions and terminal"></a><br><sub>Remote desktop, existing sessions and terminal</sub></td>
   </tr>
   <tr>
-    <td align="center" width="50%"><a href="images/screenshots/app/en/inbox.png"><img src="images/screenshots/app/en/inbox.png" width="420" alt="Inbox"></a><br><sub>Inbox: pairing, risky agent operations and screen control go through you</sub></td>
-    <td align="center" width="50%"><a href="images/screenshots/app/en/capabilities.png"><img src="images/screenshots/app/en/capabilities.png" width="420" alt="Capabilities and permissions"></a><br><sub>Capabilities: what this device offers and to whom</sub></td>
+    <td align="center" width="50%"><a href="images/screenshots/app/en/agents.png"><img src="images/screenshots/app/en/agents.png" width="420" alt="Agents installed on the selected device"></a><br><sub>Agents installed on the selected device</sub></td>
+    <td align="center" width="50%"><a href="images/screenshots/app/en/capabilities.png"><img src="images/screenshots/app/en/capabilities.png" width="420" alt="Folder permissions for each device"></a><br><sub>Folder permissions for each device</sub></td>
   </tr>
   <tr>
-    <td align="center" width="50%"><a href="images/screenshots/app/en/network.png"><img src="images/screenshots/app/en/network.png" width="420" alt="Network"></a><br><sub>Network: direct or relayed, and how fast</sub></td>
-    <td align="center" width="50%"><a href="images/screenshots/app/en/models.png"><img src="images/screenshots/app/en/models.png" width="420" alt="Agents and models"></a><br><sub>Agents and models: subscriptions and which devices may use them</sub></td>
+    <td align="center" width="50%"><a href="images/screenshots/app/en/inbox.png"><img src="images/screenshots/app/en/inbox.png" width="420" alt="Approve tool and screen control requests"></a><br><sub>Approve tool and screen control requests</sub></td>
+    <td align="center" width="50%"><a href="images/screenshots/app/en/activity.png"><img src="images/screenshots/app/en/activity.png" width="420" alt="Filter activity by operation and outcome"></a><br><sub>Filter activity by operation and outcome</sub></td>
   </tr>
 </table>
 
-## Platforms
+## Updates and troubleshooting
 
-| Platform | Status |
-|---|---|
-| macOS (Apple Silicon) | Desktop app and CLI. The app is self-signed: after the first launch, allow it once under System Settings → Privacy & Security |
-| macOS (Intel) | Desktop app and CLI, shipped as a separate x86_64 build (not a universal binary). The app is self-signed the same way |
-| Windows x64 | Desktop app and CLI |
-| Linux x64 (glibc) | Desktop app (`.deb`, `.AppImage`) and CLI; also works as a relay |
-| Linux arm64 (glibc) | CLI (npm and GitHub Releases), for Raspberry Pi and ARM servers |
-| Docker | [Agent Workspace](https://github.com/fliaping/agent-workspace): a Linux computer for your agents with a desktop, browser and toolchain, with Cranibox built in |
-| Android | In progress: a controller by default, optionally a controlled device. See [Android node](docs/android-node.md) |
-
-Checksums are in `SHA256SUMS` in each release. In mainland China, install through the npm mirror: `npm install -g @fliaping/cranibox@latest --registry=https://registry.npmmirror.com`.
-
-### Updates
-
-Installed devices update without Node.js: Settings → General → Updates, or `cranibox update apply latest` (`next` for prereleases, `dev` for main builds). Any device of your identity can update the others (`--node <NodeID>`); a version that does not come up within 20 seconds is rolled back. See [remote node update](docs/node-remote-update.md) and [distribution](docs/distribution.md).
-
-### Pairing troubleshooting
-
-If `cranibox peer pair accept` times out, the error names both devices' relays and whether UDP works here. `cranibox peer pair doctor '<link>'` checks the link's expiry, this device's relay, the other device's relay (DNS, including proxy fake-IP answers, and HTTPS) and UDP. Behind restrictive networks, pairing the other way round usually works: run `cranibox peer pair invite` on the restricted device and accept the link on the other one.
-
-### Servers and relays
-
-Open a remote server's UI through an SSH tunnel: `ssh -L 7377:127.0.0.1:7377 server`. To make it a relay for your devices, add `--public-url https://relay.example.com` (behind a reverse proxy) or `--relay-listen 0.0.0.0:7378` (serves only the relay and the read-only identity; the UI stays on loopback). See [the device network](docs/iroh-network.en.md) ([中文](docs/iroh-network.md)) and [desktop client and device mesh](docs/node-desktop-and-device-mesh.md).
-
-## Documentation
-
-- Design: [docs/design](docs/design/README.md) and [implementation status](docs/design/IMPLEMENTATION-STATUS.md)
-- Network and identity: [iroh network](docs/iroh-network.en.md) ([中文](docs/iroh-network.md)), [node identity and E2E](docs/node-identity-and-e2e.en.md) ([中文](docs/node-identity-and-e2e.md)), [device names](docs/device-names.md), [direct peers](docs/direct-node-peers.md)
-- Agent work: [agent sessions](docs/agent-sessions.md), [agent executions](docs/agent-executions.md), [device tasks](docs/device-tasks.md), [federated activity](docs/federated-activity.md)
-- Examples: [run a test suite on another OS](docs/examples/cross-platform-tests.md)
+- **npm users** can upgrade by rerunning `npm install -g @fliaping/cranibox@latest` and restarting the process. In the desktop app, choose this device or an authorized device of yours under **Settings → General → Updates**. Managed nodes can run `cranibox update check` and `cranibox update apply latest` to update the runtime. [1.2.2 migration notes](https://github.com/fliaping/cranibox/releases/tag/v1.2.2)
+- **Update channels** · Version `1.2.2` fetches online updates from npm. The source selector was added to `main` after that release. Stable is the default channel, with Development and Preview also available. Choose automatic npm resolution, the npm registry, the China mirror or GitHub Releases. Full updates require the runtime and desktop app at the same version. The GitHub source only offers published releases. [Distribution](docs/distribution.md) · [Remote updates](docs/node-remote-update.md)
+- **macOS signing identity change** The public `1.2.2` packages and newer builds from `main` use different certificates. To switch identities, quit the app, replace it in Applications using the target version’s DMG, then reopen it and check Screen Recording and Accessibility permissions.
+- **Pairing timeouts** Run `cranibox peer pair doctor '<link>'` to check expiry, relays, DNS and UDP. If one device is behind a restrictive network, try creating the invitation there.
+- **Servers and relays** Forward the remote server’s loopback interface with `ssh -L 7377:127.0.0.1:7377 server`. [Self-host a relay](docs/iroh-network.en.md) · [Access controls](docs/device-access-control.en.md)
 
 ## Contributing
 

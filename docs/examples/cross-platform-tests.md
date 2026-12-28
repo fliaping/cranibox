@@ -5,20 +5,20 @@ This walkthrough uses a Mac and a Windows PC. The same steps work with any two p
 ## 1. Pair a Mac and a Windows PC
 
 1. Install Cranibox on both devices. Download the desktop app from [Releases](https://github.com/fliaping/cranibox/releases/latest), or install the CLI with `npm install -g @fliaping/cranibox@latest` (Node.js 22+).
-2. Start Cranibox on each device (`cranibox`, or open the app). The interface is at `http://127.0.0.1:7377`.
+2. Open the desktop app on each device. For CLI installations, run `cranibox serve` and follow the local sign-in link it prints.
 3. On one device, open **Devices** and choose **Add device**. Open the `cranibox://` link or scan the QR code on the other device. Confirm that the pairing codes match.
 
 <p align="center">
   <a href="../../images/screenshots/app/en/devices.png"><img src="../../images/screenshots/app/en/devices.png" width="720" alt="Cranibox Devices page, with your machines listed"></a>
 </p>
 
-A newly paired device can only send messages and tasks. Commands, file copies, terminals and the desktop stay off until you turn them on.
+Check the access level on the machine running the tests. Command access also controls the CLI and MCP file copies in this walkthrough.
 
 ## 2. On Windows, allow commands from the Mac — ask every time
 
 Do this **on the Windows PC**, because the device that will run the command decides what is allowed.
 
-In the app: open **Settings → Capabilities**, select the Mac, and set **Terminal and commands** to **Ask every time**. That covers running commands, opening a terminal, and project folders.
+In **Devices → your Mac → Access → Set item by item**, set **Terminal & commands** to **Ask** and save.
 
 Or in a terminal on Windows:
 
@@ -59,7 +59,7 @@ The agent lists your devices, starts the command on Windows, waits for you, then
 3. **Approve on Windows** — a prompt appears in the **Inbox** (and as a system notification in the desktop app): the Mac wants to run a command. Choose **Allow: this session only** (or 30 minutes / 8 hours). On a headless Windows machine you can approve from a terminal: `cranibox access list`, then `cranibox access approve <request-id> --for session`.
 
 <p align="center">
-  <a href="../../images/screenshots/app/en/inbox.png"><img src="../../images/screenshots/app/en/inbox.png" width="720" alt="Inbox: pairing and risky agent operations wait for you"></a>
+  <a href="../../images/screenshots/app/en/inbox.png"><img src="../../images/screenshots/app/en/inbox.png" width="720" alt="Command and screen control requests in the Inbox"></a>
 </p>
 
 4. **The agent retries**, gets a job ID, and polls `workspace_job` until `npm test` finishes. Check the exit code and the output.
@@ -82,7 +82,7 @@ cranibox pull --node <Windows-NodeID> 'C:\src\app\junit.xml' ./junit.xml
 | What you see | What to try |
 |---|---|
 | The agent cannot find a Windows device | Confirm both devices are online on the Devices page, and that they finished pairing. |
-| `capability_off` / a hint to allow exec | On Windows, set **Terminal and commands** to Ask or Allow for the Mac. |
+| `capability_off` / a hint to allow exec | On Windows, set **Terminal & commands** to Ask or Allow for the Mac. |
 | `approval_required` and nothing happens | Look at the Inbox **on Windows**. The request expires after two minutes; ask the agent to try again after you approve. |
 | The report was not copied | Check the path your test runner actually writes, and that the approval (or a follow-up prompt) covers the file copy. |
 | `cranibox` is not found by the agent | See [docs/agents.md](../agents.md) — GUI apps may need the full path to the `cranibox` program. |
