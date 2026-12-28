@@ -66,13 +66,14 @@ jobs:
           WLR_RENDERER: pixman
         run: |
           export XDG_RUNTIME_DIR="$(mktemp -d)"
-          sway -c /dev/null > "$RUNNER_TEMP/sway.log" 2>&1 &
+          echo 'xwayland disable' > "$RUNNER_TEMP/sway.conf"
+          sway -c "$RUNNER_TEMP/sway.conf" > "$RUNNER_TEMP/sway.log" 2>&1 &
           compositor=$!
           trap 'kill "$compositor" || true' EXIT
           for attempt in {1..100}; do
             SWAYSOCK=$(find "$XDG_RUNTIME_DIR" -type s -name 'sway-ipc*' -print -quit)
             WAYLAND_DISPLAY=$(find "$XDG_RUNTIME_DIR" -type s -name 'wayland-*' -printf '%f' -quit)
-            if test -S "$SWAYSOCK" && test -n "$WAYLAND_DISPLAY"; then break; fi
+            if test -S "$SWAYSOCK" && test -n "$WAYLAND_DISPLAY" && swaymsg -s "$SWAYSOCK" -t get_outputs; then break; fi
             sleep .1
           done
           export SWAYSOCK WAYLAND_DISPLAY
@@ -596,10 +597,10 @@ jobs:
           set -euo pipefail
           python -c 'import os, sys; sys.path.insert(0, "scripts/release"); from release_common import check_versions; check_versions(os.environ["RELEASE_TAG"])'
           if [[ -n "$CRANIBOX_RETRY_TAG" ]]; then
-            # Only the CI definition, version selection and the test driver may differ.
+            # Limit retries to CI and test fixes. All product files must match the immutable tag.
             tag="refs/tags/$RELEASE_TAG"
             git merge-base --is-ancestor "$tag" HEAD
-            git diff --exit-code "$tag" HEAD -- . ':!.github/workflows/rust-runtime.yml' ':!scripts/release/build-version.py' ':!tests/run_signed_update.py'
+            git diff --exit-code "$tag" HEAD -- . ':!.github/workflows/rust-runtime.yml' ':!scripts/release/build-version.py' ':!tests/run_signed_update.py' ':!tests/test_distribution.py'
           fi
       - uses: actions/download-artifact@v8
         with:
