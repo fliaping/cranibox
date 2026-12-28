@@ -62,7 +62,7 @@ def publish(directory, dry_run=False, dist_tag=None, mode="direct"):
     for entry in plan:
         if not isinstance(entry, str) or Path(entry).name != entry or entry in (".", ".."):
             raise ValueError("Invalid package directory in publish plan.")
-    # Desktop app packages follow the command line, so name the summary after the CLI.
+    # Use the CLI name for summaries, including when retrying older publish plans.
     entry = "cli" if "cli" in plan else plan[-1]
     package_name = json.loads((directory / entry / "package.json").read_text())["name"]
     outcomes = []

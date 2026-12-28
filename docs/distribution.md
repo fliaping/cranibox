@@ -30,7 +30,7 @@ registry；可用 `CRANIBOX_NPM_REGISTRY` 覆盖。旧版本需要先手动安�
 
 ### 选择更新频道和下载来源
 
-带有来源选择器的构建在 **设置 → 通用 → 更新** 中按设备记住选择。默认是稳定版（`latest`），开发版使用 `dev`，预发布版使用 `next`。点击检查更新后，安装使用界面中核对过的精确版本。命令行可通过 `cranibox update check --help` 确认当前版本是否支持 `--source`。
+从 1.3.0 起，控制中心在 **设置 → 通用 → 更新** 中按设备记住选择。默认是稳定版（`latest`），开发版使用 `dev`，预发布版使用 `next`。点击检查更新后，安装使用界面中核对过的精确版本。命令行可通过 `cranibox update check --help` 确认当前版本是否支持 `--source`。
 
 ```bash
 cranibox update check --source npm
@@ -127,8 +127,8 @@ Release 中的校验清单覆盖全部安装包、CLI 和许可证附件；下�
 
 2. 将包含这些发布工具的修改推送到 main（`git push origin main`），等待 CI 完成。
    CI 使用 Node.js 24，stage 模式在 setup-node 后升级 npm 并输出版本
-   （要求 npm >= 11.15.0、Node >= 22.14），从解包目录按五个平台包、入口包、四个桌面应用包的顺序暂存。
-   **stage 模式下每次 main push 都暂存一个 dev 构建**，每个 run 只调用一次实际暂存流程；
+   （要求 npm >= 11.15.0、Node >= 22.14），从解包目录按四个桌面应用包、五个平台包、入口包的顺序暂存。
+   **stage 模式下每次 main 构建都暂存一个 dev 版本**，每个 run 只调用一次实际暂存流程；
    引导完成后及时切换 direct。Actions summary 给出结果和审批入口。
 
 3. 本机使用满足上述版本要求的 npm，以有审批权限且启用 2FA 的账号登录，先查看再审批：
@@ -138,7 +138,7 @@ Release 中的校验清单覆盖全部安装包、CLI 和许可证附件；下�
    python scripts/release/approve-staged.py --approve
    ```
 
-   脚本处理这十个包（五个平台包、入口包、四个桌面应用包）的所有待审批版本，先列清单，
+   脚本处理这十个包（四个桌面应用包、五个平台包、入口包）的所有待审批版本，先列清单，
    再逐个审批。默认走浏览器验证（WebAuthn / 通行密钥）：npm 为每个包打印一个
    `https://www.npmjs.com/auth/cli/...` 链接，在浏览器打开并确认；确认页勾选 5 分钟内
    不再验证，后续包即可连续完成。使用验证器 App 时传 `--otp <OTP>`，输出会被隐藏。
@@ -184,9 +184,9 @@ npmmirror 不需要发布凭据。
 - **正式版 / 预发布：** 更新 CLI Cargo、Tauri、桌面前端与 npm 入口包的版本及相应
   lockfile，再创建不可变的 `vX.Y.Z` 或 `vX.Y.Z-beta.N` tag。CI 通过后创建 GitHub Release，
   调用 `distribute.yml` 下载归档、校验 SHA256SUMS 并打包。版本必须一致，禁止 build metadata。
-  npm 按五个平台包、入口包、四个桌面应用包的顺序发布；正式版使用 `latest`，预发布使用 `next`。
-- **开发构建：** 每次 main push（包括仅修改文档）在 desktop、native、Wayland 和分发测试
-  全部通过后，由 `publish-dev` 发布 `<crates/cranibox 的 Cargo version>-dev.<github.run_number>`。
+  npm 按四个桌面应用包、五个平台包、入口包的顺序发布，确保旧客户端从运行时标签发现版本时能获取对应桌面包。正式版使用 `latest`，预发布使用 `next`。
+- **开发构建**　推送到 main 并触发构建后，CI 在 desktop、native、Wayland 和分发测试
+  全部通过后使用 `publish-dev` 发布 `<下一个补丁版本>-dev.<github.run_number>`。
   `--version` 覆盖全部 npm 包的版本及精确依赖，不修改源码版本，也不检查 tag / Cargo
   版本一致性；仍严格校验 SemVer，禁止 build metadata。开发包显式使用 `--dist-tag dev`，
   不会推进 `latest` 或 `next`。

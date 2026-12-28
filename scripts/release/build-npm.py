@@ -104,7 +104,8 @@ def build(assets, output, tag=None, package_name="@fliaping/cranibox", root=ROOT
     shutil.copytree(root / "npm/cli/bin", directory / "bin")
     (directory / "bin/cranibox.cjs").chmod(0o755)
     plan.append(directory.name)  # Native packages must exist before publishing the entry point.
-    # Last: a new desktop package name that fails to publish cannot hold back the runtime.
+    # Older updaters discover a version from its runtime tag. Publish the apps first.
+    desktop_plan = []
     for target in DESKTOP_PLATFORMS if apps is not None else ():
         _filename, os_name, cpu = PLATFORMS[target]
         manifest = {key: value for key, value in template.items()
@@ -123,7 +124,8 @@ def build(assets, output, tag=None, package_name="@fliaping/cranibox", root=ROOT
         else:
             shutil.copyfile(source, directory / "app" / name)
             (directory / "app" / name).chmod(0o755)
-        plan.append(directory.name)
+        desktop_plan.append(directory.name)
+    plan = desktop_plan + plan
     (output / "publish-plan.json").write_text(json.dumps(plan, indent=2) + "\n")
     return plan
 

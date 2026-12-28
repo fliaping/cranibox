@@ -63,7 +63,7 @@ cranibox serve --daemon
 cranibox serve status
 ```
 
-用 `cranibox serve stop` 停止后台服务。可通过 `CRANIBOX_VERSION=v1.2.2` 固定安装版本，或用 `CRANIBOX_INSTALL_DIR` 指定目录。
+用 `cranibox serve stop` 停止后台服务。可通过 `CRANIBOX_VERSION=v1.3.0` 固定安装版本，或用 `CRANIBOX_INSTALL_DIR` 指定目录。
 
 ### 2. 配对并授权
 
@@ -137,9 +137,9 @@ cranibox pull --node NODE_ID /tmp/report.txt ./report.txt
 
 ## 更新与排障
 
-- **安装与升级**　用 npm 安装的 CLI 可重新执行 `npm install -g @fliaping/cranibox@latest`，再重启正在运行的进程。桌面端在 **设置 → 通用 → 更新** 中选择本机或已授权的自有设备。受管节点可用 `cranibox update check` 检查版本，`cranibox update apply latest` 更新运行时。[1.2.2 升级与迁移说明](https://github.com/fliaping/cranibox/releases/tag/v1.2.2)
-- **选择版本与来源**　`1.2.2` 正式版通过 npm 获取在线更新。`main` 分支在此版本之后加入了来源选择器，默认使用稳定版，也可选择开发版或预发布版。下载来源可选自动、npm 官方、国内 npm 镜像或 GitHub Releases。完整更新需要同一版本的运行时和桌面包。GitHub 只提供已公开的 Release。[客户端分发](docs/distribution.md) · [远程更新](docs/node-remote-update.md)
-- **macOS 提示签名身份不同**　`1.2.2` 的公开安装包与 `main` 分支的新构建使用不同的签名证书。跨证书升级时，退出应用，用目标版本的 DMG 替换「应用程序」里的 CraniBox，重新打开后检查屏幕录制和辅助功能权限。
+- **安装与升级**　用 npm 安装的 CLI 可重新执行 `npm install -g @fliaping/cranibox@latest`，再重启正在运行的进程。桌面端在 **设置 → 通用 → 更新** 中选择本机或已授权的自有设备。受管节点可用 `cranibox update check` 检查版本，`cranibox update apply latest` 更新运行时。[1.3.0 升级与迁移说明](https://github.com/fliaping/cranibox/releases/tag/v1.3.0)
+- **选择版本与来源**　从 `1.3.0` 起，默认使用稳定版，也可选择开发版或预发布版。下载来源可选自动、npm 官方、国内 npm 镜像或 GitHub Releases。完整更新需要同一版本的运行时和桌面包。GitHub 只提供已公开的 Release。[客户端分发](docs/distribution.md) · [远程更新](docs/node-remote-update.md)
+- **macOS 提示签名身份不同**　`1.2.2` 与 `1.3.0` 的公开安装包使用不同的签名证书。跨证书升级时，退出应用，用目标版本的 DMG 替换「应用程序」里的 CraniBox，重新打开后检查屏幕录制和辅助功能权限。
 - **配对超时**　运行 `cranibox peer pair doctor '<链接>'` 检查邀请有效期、中继、DNS 和 UDP。也可以由网络受限的一端生成邀请。
 - **服务器管理**　用 `ssh -L 7377:127.0.0.1:7377 server` 访问远端本机界面。自建中继和访问策略见[设备网络](docs/iroh-network.md)和[设备访问控制](docs/device-access-control.md)。
 

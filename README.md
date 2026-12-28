@@ -63,7 +63,7 @@ cranibox serve --daemon
 cranibox serve status
 ```
 
-Stop the background service with `cranibox serve stop`. The installer accepts `CRANIBOX_VERSION=v1.2.2` to pin a release and `CRANIBOX_INSTALL_DIR` to change the destination.
+Stop the background service with `cranibox serve stop`. The installer accepts `CRANIBOX_VERSION=v1.3.0` to pin a release and `CRANIBOX_INSTALL_DIR` to change the destination.
 
 ### 2. Pair and grant access
 
@@ -137,9 +137,9 @@ The control center below uses sample data. Click any image for the full view.
 
 ## Updates and troubleshooting
 
-- **npm users** can upgrade by rerunning `npm install -g @fliaping/cranibox@latest` and restarting the process. In the desktop app, choose this device or an authorized device of yours under **Settings → General → Updates**. Managed nodes can run `cranibox update check` and `cranibox update apply latest` to update the runtime. [1.2.2 migration notes](https://github.com/fliaping/cranibox/releases/tag/v1.2.2)
-- **Update channels** · Version `1.2.2` fetches online updates from npm. The source selector was added to `main` after that release. Stable is the default channel, with Development and Preview also available. Choose automatic npm resolution, the npm registry, the China mirror or GitHub Releases. Full updates require the runtime and desktop app at the same version. The GitHub source only offers published releases. [Distribution](docs/distribution.md) · [Remote updates](docs/node-remote-update.md)
-- **macOS signing identity change** The public `1.2.2` packages and newer builds from `main` use different certificates. To switch identities, quit the app, replace it in Applications using the target version’s DMG, then reopen it and check Screen Recording and Accessibility permissions.
+- **npm users** can upgrade by rerunning `npm install -g @fliaping/cranibox@latest` and restarting the process. In the desktop app, choose this device or an authorized device of yours under **Settings → General → Updates**. Managed nodes can run `cranibox update check` and `cranibox update apply latest` to update the runtime. [1.3.0 release notes](https://github.com/fliaping/cranibox/releases/tag/v1.3.0)
+- **Update channels** · Starting with `1.3.0`, the default channel is Stable. You can switch to Development or Preview. Choose automatic npm resolution, the npm registry, the China mirror or GitHub Releases. Full updates require the runtime and desktop app at the same version. The GitHub source only offers published releases. [Distribution](docs/distribution.md) · [Remote updates](docs/node-remote-update.md)
+- **macOS signing identity change** The public `1.2.2` and `1.3.0` packages use different certificates. To switch identities, quit the app, replace it in Applications using the target version’s DMG, then reopen it and check Screen Recording and Accessibility permissions.
 - **Pairing timeouts** Run `cranibox peer pair doctor '<link>'` to check expiry, relays, DNS and UDP. If one device is behind a restrictive network, try creating the invitation there.
 - **Servers and relays** Forward the remote server’s loopback interface with `ssh -L 7377:127.0.0.1:7377 server`. [Self-host a relay](docs/iroh-network.en.md) · [Access controls](docs/device-access-control.en.md)
 

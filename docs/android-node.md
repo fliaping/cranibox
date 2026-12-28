@@ -102,14 +102,14 @@ rustup target add aarch64-linux-android
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ~~~
 
-App 支持 Android 12（API 31）及以上的 ARM64 手机，当前版本为 `0.2.2`。APK 包含提取到原生库目录运行的节点、许可证与 Mika NOTICE。缺少原生节点时构建会失败，提示先运行 `build-native.sh`。GitHub Actions 的 `Android phone node` 工作流会构建 ARM64 节点、运行协议测试与 lint，上传 Debug APK 和检查报告；当前工作区未触发远端工作流。
+App 支持 Android 12（API 31）及以上的 ARM64 手机，从 `1.3.0` 起与桌面版使用相同的发布版本号。APK 包含提取到原生库目录运行的节点、许可证与 Mika NOTICE。缺少原生节点时构建会失败，提示先运行 `build-native.sh`。GitHub Actions 的 `Android phone node` 工作流会构建 ARM64 节点、运行协议测试与 lint，上传 Debug APK 和检查报告。覆盖安装需要 APK 使用与已装版本相同的签名证书。
 
 `core` 模块是纯 JVM 代码（ADB 协议、桥协议、HTTP 服务、按键与手势换算），在任何平台都能跑 `./gradlew :core:test`。无完整 SDK 时可用 `ANDROID_JAR=/path/to/android.jar ./gradlew :typecheck:compileKotlin` 检查 App/助手 Kotlin。Google 不提供 linux-arm64 的 aapt2 和 NDK 编译器；arm64 Linux 可用宿主 clang 加 NDK sysroot 构建 Rust（见 `build-native.sh` 注释），完整 APK 打包还需通过用户态模拟等方式运行 x86_64 aapt2。本次在隔离的临时 SDK 中通过 QEMU 用户态模拟完成了打包，没有将模拟器依赖写入项目。
 
 ## 首次使用与验收
 
 1. 安装 APK，打开 Cranibox 并允许通知。节点会以前台服务启动，底部「设备」页提供设备配对、访问授权、消息与任务界面。
-2. 在底部「手机」页开启无线调试并配对，或用页面提供的 USB 命令启动助手。配对端口与连接端口通常不同，请按对应字段填写。
+2. 在底部「本机」页按提示开启无线调试并配对，或用页面提供的 USB 命令启动助手。配对端口与连接端口通常不同，请按对应字段填写。
 3. 在手机上授权另一设备的 computer 权限；远端先读取状态，再领取租约，执行 `app_list`、`open_app`、截图和输入。
 4. 对照主屏验证：尝试打开当前正在主屏使用的 App，应返回 `in_use_on_main_screen`；点击、拖动与键盘操作应仅影响 Agent 虚拟屏。在 Android 12/13 和不支持可信副屏的系统上重点检查焦点行为。
 5. 点击通知或悬浮窗的「停止 Agent」，确认后续输入被拒绝，重启 App 后仍暂停；在本机「概览」或「屏幕」页恢复。点击「概览」页节点卡片中的「停止」应关闭 Rust 子进程、回环桥和 shell 助手。

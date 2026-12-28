@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.cranibox.android.BuildConfig
 import com.cranibox.android.R
 import com.cranibox.android.api.NodeUrl
 import com.cranibox.android.node
@@ -89,7 +90,7 @@ private fun Console(loginUrl: String, route: String, onScan: () -> Unit) {
             settings.allowFileAccess = false
             settings.allowContentAccess = false
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            settings.userAgentString += " CraniBoxAndroid/0.2"
+            settings.userAgentString += " CraniBoxAndroid/${BuildConfig.VERSION_NAME}"
             fun isConsole(uri: Uri) = NodeUrl.isLocal(uri.toString()) && uri.authority == endpoint.authority
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {

@@ -164,10 +164,13 @@ class DistributionTests(unittest.TestCase):
     def fake_calls(self):
         return [json.loads(line) for line in (self.root / "fake-npm/calls.jsonl").read_text().splitlines()]
 
-    def stage_fixtures(self, package_name="@fliaping/cranibox"):
+    def stage_fixtures(self, package_name="@fliaping/cranibox", *, cli_only=False):
+        names = stage_approver.package_names(package_name)
+        if cli_only:
+            names = [f"{package_name}-{target}" for target in PLATFORMS] + [package_name]
         integrity = "sha512-" + base64.b64encode(hashlib.sha512(b"deterministic packed data").digest()).decode()
         return [dict(id=f"stage-{index}", name=name, version="99.0.0-dev.42", tag="dev", integrity=integrity)
-                for index, name in enumerate(stage_approver.package_names(package_name))]
+                for index, name in enumerate(names)]
 
     def publish_with_fake(self, output, environment, published=None, **kwargs):
         run = subprocess.run
@@ -251,11 +254,13 @@ class DistributionTests(unittest.TestCase):
                         apps / "app/Cranibox_99.0.0_x64.app.tar.gz")
         return apps
 
-    def test_desktop_app_packages_follow_the_command_line(self):
+    def test_desktop_app_packages_publish_before_runtime_tags(self):
         output = self.root / "npm"
         plan = builder.build(self.assets, output, version="99.0.0-dev.42", apps=self.fake_apps())
-        self.assertEqual(plan[:CLI_PACKAGES][-1], "cli")
-        self.assertEqual(plan[CLI_PACKAGES:], [f"desktop-{target}" for target in DESKTOP_PLATFORMS])
+        self.assertEqual(plan[-1], "cli")
+        names = [json.loads((output / entry / "package.json").read_text())["name"] for entry in plan]
+        self.assertEqual(names, stage_approver.package_names("@fliaping/cranibox"))
+        self.assertEqual(plan[:len(DESKTOP_PLATFORMS)], [f"desktop-{target}" for target in DESKTOP_PLATFORMS])
         for target in DESKTOP_PLATFORMS:
             manifest = json.loads((output / f"desktop-{target}/package.json").read_text())
             self.assertEqual(manifest["name"], f"@fliaping/cranibox-desktop-{target}")
@@ -373,7 +378,7 @@ class DistributionTests(unittest.TestCase):
         # A tagged release packages the desktop apps straight from its own assets.
         plan = builder.build(self.root / "collected-True", self.root / "npm-apps", version="99.0.0-dev.42",
                              apps=self.root / "collected-True")
-        self.assertEqual(plan[CLI_PACKAGES:], [f"desktop-{target}" for target in DESKTOP_PLATFORMS])
+        self.assertEqual(plan[:len(DESKTOP_PLATFORMS)], [f"desktop-{target}" for target in DESKTOP_PLATFORMS])
         (artifacts / "cranibox-cli-windows" / "cranibox-windows-x86_64.exe").unlink()
         with self.assertRaisesRegex(ValueError, "Missing release asset.*cranibox-windows-x86_64.exe"):
             collector.collect(artifacts, self.root / "missing")
@@ -461,7 +466,7 @@ class DistributionTests(unittest.TestCase):
         for field, value, message in (("tag", "latest", "already staged with tag"),
                                       ("integrity", "sha512-different", "different contents")):
             with self.subTest(field=field):
-                stages = self.stage_fixtures()
+                stages = self.stage_fixtures(cli_only=True)
                 stages[0][field] = value
                 environment = self.fake_npm({"stages": stages})
                 with self.assertRaisesRegex(ValueError, message):
@@ -471,7 +476,7 @@ class DistributionTests(unittest.TestCase):
     def test_stage_reads_view_for_missing_integrity_and_handles_wrapped_records(self):
         output = self.root / "npm"
         builder.build(self.assets, output, version="99.0.0-dev.42")
-        stages = self.stage_fixtures()
+        stages = self.stage_fixtures(cli_only=True)
         lists = {stage["name"]: {"stages": [{"stageId": stage["id"],
                  "package": {"name": stage["name"], "version": stage["version"]}, "distTag": "dev"}]}
                  for stage in stages}
@@ -484,7 +489,7 @@ class DistributionTests(unittest.TestCase):
     def test_stage_unknown_metadata_and_missing_integrity_fail_closed(self):
         output = self.root / "npm"
         builder.build(self.assets, output, version="99.0.0-dev.42")
-        stage = self.stage_fixtures()[0]
+        stage = self.stage_fixtures(cli_only=True)[0]
         for listing in ({"unexpected": []}, None, ["bad-record"], [{**stage, "integrity": None}]):
             with self.subTest(listing=listing):
                 environment = self.fake_npm({"lists": {stage["name"]: listing},
@@ -530,7 +535,7 @@ class DistributionTests(unittest.TestCase):
         name = "@example/tools-win32-x64"
         output = self.root / "npm"
         builder.build(self.assets, output, version="99.0.0-dev.42", package_name=name)
-        stages = self.stage_fixtures(name)[1:]
+        stages = self.stage_fixtures(name, cli_only=True)[1:]
         stages[0]["tag"] = "next"
         environment = self.fake_npm({"stages": stages})
         summary_path = self.root / "summary.md"
@@ -546,7 +551,7 @@ class DistributionTests(unittest.TestCase):
     def test_stage_different_version_does_not_skip_current_version(self):
         output = self.root / "npm"
         builder.build(self.assets, output, version="99.0.0-dev.42")
-        stages = self.stage_fixtures()
+        stages = self.stage_fixtures(cli_only=True)
         for stage in stages:
             stage["version"] = "99.0.0-dev.41"
         environment = self.fake_npm({"stages": stages})
@@ -557,7 +562,7 @@ class DistributionTests(unittest.TestCase):
         # An approved or superseded stage may no longer report integrity in npm stage view.
         output = self.root / "npm"
         builder.build(self.assets, output, version="99.0.0-dev.42")
-        old = {**self.stage_fixtures()[0], "version": "99.0.0-dev.41", "integrity": None}
+        old = {**self.stage_fixtures(cli_only=True)[0], "version": "99.0.0-dev.41", "integrity": None}
         unversioned = {**old, "id": "older-unversioned", "version": None}
         environment = self.fake_npm({"lists": {old["name"]: [old, unversioned]},
                                      "views": {old["id"]: old, unversioned["id"]: {**old, "id": unversioned["id"]}}})
