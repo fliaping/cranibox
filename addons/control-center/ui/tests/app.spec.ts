@@ -108,12 +108,16 @@ test('device detail has one desktop control with a system browser alternative', 
   await expect(page.getByRole('menu')).toHaveCount(0);
   expect(requests).toHaveLength(0);
   await server.locator('.cx-device-name').click();
+  // The list and detail use the same split button. Wait for the new page
+  // before focusing its menu, or the list can unmount between ArrowUp and Enter.
+  await expect(page.getByRole('navigation', { name: 'Device sections' })).toBeVisible();
+  const targetNode = new URL(page.url()).hash.split('/').pop();
   await expect(page.getByRole('button', { name: 'Open in browser' })).toHaveCount(0);
   await options.press('ArrowUp');
   await expect(page.getByRole('menuitem', { name: 'Open in browser' })).toBeFocused();
   await page.keyboard.press('Enter');
+  await expect.poll(() => requests).toEqual([{ node: targetNode, local: false }]);
   await expect.poll(() => opened).toEqual([{ operation: 'open_external', url }]);
-  expect(requests).toEqual([{ node: expect.stringMatching(/^node-0a1b/), local: false }]);
   await expect(options).toHaveAttribute('aria-expanded', 'false');
   await expect(page.locator('.vnc-frame')).toHaveCount(0);
 });

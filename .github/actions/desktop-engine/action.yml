@@ -10,11 +10,13 @@ runs:
         sudo apt-get install -y --no-install-recommends cmake pkg-config libwayland-dev libwayland-bin wayland-protocols libdrm-dev libssl-dev libpam0g-dev libpipewire-0.3-dev libsystemd-dev libei-dev
     - if: runner.os == 'macOS'
       shell: bash
-      run: |
-        brew list --versions mbedtls@3 || brew install mbedtls@3
-        grep -q '^#define MBEDTLS_SSL_DTLS_SRTP' "$(brew --prefix mbedtls@3)/include/mbedtls/mbedtls_config.h"
-    - if: runner.os == 'Windows'
-      shell: pwsh
-      run: python scripts/release/windows-tailremote.py
+      run: echo 'MACOSX_DEPLOYMENT_TARGET=13.0' >> "$GITHUB_ENV"
+    - if: runner.os == 'macOS' || runner.os == 'Windows'
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - if: runner.os == 'macOS' || runner.os == 'Windows'
+      shell: bash
+      run: python scripts/release/desktop-mbedtls.py
     - shell: bash
       run: echo 'CRANIBOX_REQUIRE_NATIVE_DESKTOP=1' >> "$GITHUB_ENV"

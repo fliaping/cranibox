@@ -79,7 +79,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          # Match the arm64 glibc baseline for standalone and managed installs.
+          - os: ubuntu-24.04
             artifact: cranibox-cli-linux
             output: cranibox-linux-x86_64
           - os: windows-latest
@@ -148,7 +149,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          # Match the arm64 glibc baseline for standalone and managed installs.
+          - os: ubuntu-24.04
             bundles: deb,appimage
             cli_artifact: cranibox-cli-linux
           - os: windows-latest

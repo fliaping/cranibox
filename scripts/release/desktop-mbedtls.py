@@ -1,4 +1,4 @@
-"""Build pinned static mbedTLS libraries for the Windows TailRemote host."""
+"""Build pinned static mbedTLS libraries for the macOS and Windows TailRemote hosts."""
 import hashlib
 import os
 from pathlib import Path
@@ -26,8 +26,12 @@ def build(root):
                    cwd=root / name, check=True)
     build_dir = root / "build"
     prefix = root / "install"
+    if sys.platform == "darwin":
+        target = ["-DCMAKE_OSX_DEPLOYMENT_TARGET=13.0", "-DCMAKE_BUILD_TYPE=Release"]
+    else:
+        target = ["-A", "x64"]
     subprocess.run([
-        "cmake", "-S", root / name, "-B", build_dir, "-A", "x64",
+        "cmake", "-S", root / name, "-B", build_dir, *target,
         "-DENABLE_TESTING=OFF", "-DENABLE_PROGRAMS=OFF", "-DUSE_SHARED_MBEDTLS_LIBRARY=OFF",
         "-DUSE_STATIC_MBEDTLS_LIBRARY=ON", "-DCMAKE_INSTALL_LIBDIR=lib",
         f"-DCMAKE_INSTALL_PREFIX={prefix}",
@@ -35,7 +39,8 @@ def build(root):
     subprocess.run(["cmake", "--build", build_dir, "--config", "Release", "--parallel"], check=True)
     subprocess.run(["cmake", "--install", build_dir, "--config", "Release"], check=True)
     for lib in ("mbedtls", "mbedx509", "mbedcrypto"):
-        if not (prefix / "lib" / f"{lib}.lib").is_file():
+        filename = f"lib{lib}.a" if sys.platform == "darwin" else f"{lib}.lib"
+        if not (prefix / "lib" / filename).is_file():
             raise RuntimeError(f"Missing static library {lib}")
     return prefix
 

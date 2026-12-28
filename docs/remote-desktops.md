@@ -52,19 +52,21 @@ Windows 安装包（`perMachine`）将程序安装在 `C:\Program Files\Cranibox
 
 KDE Plasma 6 的 Wayland 会话可通过 CraniBox 内置的 TailRemote 接入。已有 Selkies 的 agent-workspace 容器可以保留原入口，按[部署与验证步骤](../scripts/kde-workspace/README.md)安装单独的用户服务。首次连接请在 KDE 中选择要共享的屏幕并确认授权。KWin 6.5 至 6.7 可通过 Portal 创建虚拟屏，当前引擎在 KWin 6.8 起才启用虚拟屏分辨率切换。
 
-查看端不再自建查看器，直接显示桌面服务自己的界面：Selkies 目标显示它自己的网页（含其音频、剪贴板、文件传输等功能），VNC 目标显示随节点打包的原版 noVNC 1.7.0（`addons/novnc`）。Web 的“远程桌面”和桌面客户端的设备“桌面”页共用同一个外框组件（`DesktopViewer`），只提供连接状态、全屏、在浏览器打开和断开/重新连接。托管服务生成的密码保存在目标设备的私有文件中，只在主动请求时返回；VNC 密码由 noVNC 自己询问，不写入节点配置。
+在设备列表或设备详情中，点「远程桌面」打开独立窗口。点按钮右侧的下拉箭头，选择「在浏览器中打开」，桌面客户端会调用系统浏览器，Web 控制台则打开新标签页。Android 在应用内显示查看器。
 
 ### 桌面页面转发
 
-- `POST /api/desktop/page {node, local}`（会话 + CSRF）先连一次目标以确认在线、授权与协议，返回一次性链接 `{url, protocol}`。
-- 目标设备新增 mesh 路由 `GET /api/v1/mesh/nodes/{node}/desktop/page`：经已授权、端到端加密的桌面通道，把一条 TCP 连接原样接到共享的 Selkies 端口（Selkies 2.x 在同一端口提供网页、API 与 `api/websockets` 流，通常是 8082）。每条连接独立检查共享与授权，撤权或停止共享在 250 ms 内断开；每台目标最多 32 条页面连接。共享的是 VNC 时该路由返回“无 Selkies 网页”，查看端改为提供 noVNC 页面，其 `websockify` 套接字通过原有 `desktop/ws` 通道承载 RFB（仍受单控制者限制）。
-- 查看端在 HTTP/1.1 上转发请求（保留最多 6 条空闲连接复用），WebSocket 升级单独建连。页面始终运行在**独立的源**上，不能读写控制台的会话：容器 Web 使用 `applicationsUrl`（与 Spaces 应用相同），原生窗口与 CLI 节点按需启动只监听回环随机端口的网关（仅在控制台本身经回环地址访问时可用）。链接一次有效，兑换为限定路径的 HttpOnly Cookie；转发时去掉浏览器 Cookie、Authorization 等凭据，响应附带 `frame-ancestors` 只允许控制台源嵌入，控制台 CSP 的 `frame-src` 相应放行该源。
-- “在浏览器打开”重新签发一次性链接：Web 端在新标签页打开，桌面客户端交给系统浏览器。打开前先关闭内嵌页面，以便 VNC 单控制者名额释放。
-- 旧版本目标没有页面路由：VNC 仍可用 noVNC 打开；Selkies 会提示先升级那台设备的 Cranibox。
+- `POST /api/desktop/page` 检查会话与 CSRF、目标在线状态、权限和协议。每次打开都会为本机回环网关签发独立的一次性链接。浏览器兑换链接后使用限定路径的 HttpOnly Cookie。
+- `GET /api/v1/mesh/nodes/{node}/desktop/page` 通过已授权的设备通道转发内置 TailRemote 或 Selkies 的网页及 WebSocket。TailRemote 的 WebRTC 数据使用独立的受限 UDP 通道。目标最多同时允许 32 条页面及媒体连接，关闭视频会话时回收对应通道。
+- 连接优先使用可用的直连路径，必要时使用中继。连接恢复后重新检查授权。
 
 下文“已有 Selkies 服务”“协议”“文字剪贴板”中关于 JPEG 适配、`CRANIBOX-SELKIES/1` 记录格式与剪贴板面板的内容，描述的是 `/api/desktop/ws` 桌面流；该流仍由节点提供，但控制台界面已不再使用。
 
-## 开启共享
+## 旧版兼容记录
+
+下文保留 1.2.1 及更早版本的 VNC、容器网关和桌面服务操作说明。1.2.2 使用上文的设备入口、内置 TailRemote 和 Selkies 页面通道。
+
+### 开启共享
 
 1. Linux/X11 可以在“本机 VNC 服务”启动托管的 x11vnc；兼容 wlroots 的 Wayland 登录会话可使用 wayvnc 0.8 或以上版本。Ubuntu/Debian 桌面主机还提供安装命令预览及系统认证后的包安装。Workspace 的 KDE/Selkies 容器可选择下文的 Selkies 接入；其他不兼容 wayvnc 的会话以及 Windows/macOS 可通过回环地址接入已有 VNC 服务，按提供者能力限制监听或主机网络访问。Windows/macOS 有下文的三步准备向导，自动安装与进程托管尚未实现。
 2. 使用已有服务时，在该设备的“桌面 → 共享这台设备的桌面”点击“检测已有服务”，选择结果后核对协议与地址，再点击“保存并开启共享”。也可使用“配置共享”手动填写 `127.0.0.1:5900` 或 `[::1]:5900`。保存时先检查所选协议的握手，失败时保留输入且不启用共享。这里只接受非零端口的回环地址，不能用它转发其他主机。托管服务启动成功时已完成此步骤。

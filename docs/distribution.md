@@ -71,11 +71,13 @@ cranibox serve stop        # 向整个会话发 SIGTERM，20 秒未退出再 SIG
 | Windows x64 | `cranibox-windows-x86_64.exe` | `@fliaping/cranibox-win32-x64` |
 | Linux arm64 / glibc | `cranibox-linux-arm64` | `@fliaping/cranibox-linux-arm64-gnu` |
 
-Linux 版同时包含 Agent Workspace 容器的控制台和服务管理（`ctl`、`service`、`serve --config-root`）。
-[Agent Workspace](https://github.com/fliaping/agent-workspace) 镜像直接下载对应架构的
-`cranibox-linux-<arch>` 并按 `SHA256SUMS` 校验。普通设备上 `serve` 仍是节点并自行管理更新；
-在容器内（有 `--config-root`、`AGENT_WORKSPACE_CONFIG_ROOT` 或 `/usr/local/lib/agent-workspace`）
-`serve` 是容器控制台，更新由镜像负责。
+从 1.2.2 起，Linux x64 和 arm64 节点都使用 Ubuntu 24.04 构建，需要 glibc 2.39 及以上、OpenSSL 3、Wayland、PipeWire、libsystemd 和 libei。精简系统在使用 CLI 或 npm 包之前，可先在 Ubuntu 24.04 上安装运行库。桌面端的 deb 包会声明这些依赖。
+
+```bash
+sudo apt install libssl3t64 libwayland-client0 libpipewire-0.3-0t64 libsystemd0 libei1
+```
+
+`cranibox serve` 启动设备节点。依赖旧容器控制台的镜像在迁移前应保留与镜像匹配的版本，1.2.2 已移除 `ctl`、`service` 和 `serve --config-root`。macOS 桌面版需要 macOS 13 或更高版本。Windows 桌面版采用系统级安装，首次安装和从用户级安装迁移时需要管理员权限。
 
 桌面应用另有四个包，只在本机完整更新时下载，不是入口包的依赖：
 
