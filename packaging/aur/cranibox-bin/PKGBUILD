@@ -1,6 +1,6 @@
 # Maintainer: fliaping <https://github.com/fliaping>
 pkgname=cranibox-bin
-pkgver=1.2.2
+pkgver=1.3.0
 pkgrel=1
 pkgdesc="Give your agents hands on every device you own"
 arch=('x86_64' 'aarch64')
@@ -13,10 +13,10 @@ source_x86_64=("cranibox-linux-x86_64-$pkgver::https://github.com/fliaping/crani
                "SHA256SUMS-$pkgver::https://github.com/fliaping/cranibox/releases/download/v$pkgver/SHA256SUMS")
 source_aarch64=("cranibox-linux-arm64-$pkgver::https://github.com/fliaping/cranibox/releases/download/v$pkgver/cranibox-linux-arm64"
                 "SHA256SUMS-$pkgver::https://github.com/fliaping/cranibox/releases/download/v$pkgver/SHA256SUMS")
-sha256sums_x86_64=('bbc1627a13c6c4c160a5b92a0a9e5db60ad4f3281b0a98efd2ac65e442ed3e98'
-                   '4d6b35da6c20acb6d6d8420a34df423baa41a0eb3bc3fe2bdb74d342e79f5594')
-sha256sums_aarch64=('6cd370cf1f40260867a882c04f58e47fd6b25472981c860c2b3ff2c40b04fb8f'
-                    '4d6b35da6c20acb6d6d8420a34df423baa41a0eb3bc3fe2bdb74d342e79f5594')
+sha256sums_x86_64=('1911a19f750cee018575eeb68a7312b77c0ee3a1993b26fb79ef0484a05522fe'
+                   '55817490665dadae1092c331df6c6efce191ef218deba8895b9f66f603b65cb1')
+sha256sums_aarch64=('6bdb8f209f0097878bd25a7bb84ad54268ef15e0c64a1ef8294a06ec19ffef5a'
+                    '55817490665dadae1092c331df6c6efce191ef218deba8895b9f66f603b65cb1')
 
 package() {
   local src

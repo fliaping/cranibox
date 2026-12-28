@@ -1,12 +1,12 @@
 {
-  "version": "1.2.2",
+  "version": "1.3.0",
   "description": "Give your agents hands on every device you own",
   "homepage": "https://github.com/fliaping/cranibox",
   "license": "AGPL-3.0-only",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/fliaping/cranibox/releases/download/v1.2.2/cranibox-windows-x86_64.exe#/cranibox.exe",
-      "hash": "5095c6523aa8d60d8a9fe1aa52172c0fa21ef3aa84c8cc5f6ec5714e152b04e1"
+      "url": "https://github.com/fliaping/cranibox/releases/download/v1.3.0/cranibox-windows-x86_64.exe#/cranibox.exe",
+      "hash": "17097798875cf980b61d6350eaad38f075e1f079828ed91c1ca8a7ade6e46b97"
     }
   },
   "bin": "cranibox.exe",
