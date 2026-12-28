@@ -189,12 +189,13 @@ jobs:
         if: runner.os == 'macOS'
         env:
           PUBLISHING: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.CRANIBOX_PUBLISH_NPM == 'true') }}
-          CERTIFICATE: ${{ secrets.MACOS_SIGNING_CERTIFICATE }}
-          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_SIGNING_CERTIFICATE_PASSWORD }}
-          IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          CERTIFICATE: ${{ secrets.MACOS_LOCAL_SIGNING_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_LOCAL_SIGNING_CERTIFICATE_PASSWORD }}
+          # SHA-256 of the DER certificate pinned by package-macos.sh.
+          SIGNING_CERT_SHA256: 59bddb4d5da3535ddecbe889b89048e4d765eb4e583bd692a26381d147cfbde5
         run: |
           set -euo pipefail
-          if [ -z "$CERTIFICATE" ] || [ -z "$IDENTITY" ] || [ "$IDENTITY" = "-" ]; then
+          if [ -z "$CERTIFICATE" ] || [ -z "$CERTIFICATE_PASSWORD" ]; then
             if [ "$PUBLISHING" = true ]; then
               echo "A stable macOS signing identity is required for distribution." >&2
               exit 1
@@ -205,7 +206,11 @@ jobs:
           fi
           keychain="$RUNNER_TEMP/cranibox-signing.keychain-db"
           password=$(openssl rand -hex 16)
-          printf %s "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          trap 'rm -f "$RUNNER_TEMP/signing.p12"' EXIT
+          (
+            umask 077
+            printf %s "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          )
           security create-keychain -p "$password" "$keychain"
           security set-keychain-settings -lut 21600 "$keychain"
           security unlock-keychain -p "$password" "$keychain"
@@ -213,11 +218,14 @@ jobs:
           rm -f "$RUNNER_TEMP/signing.p12"
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
-          # A self-signed certificate: trusted for code signing on this runner only.
-          security find-certificate -c "$IDENTITY" -p "$keychain" > "$RUNNER_TEMP/signing.pem"
+          # A new self-signed certificate can have the same name and still break upgrades.
+          security find-certificate -c "Cranibox Local Signing" -p "$keychain" > "$RUNNER_TEMP/signing.pem"
+          openssl x509 -in "$RUNNER_TEMP/signing.pem" -outform DER -out "$RUNNER_TEMP/signing.cer"
+          echo "$SIGNING_CERT_SHA256  $RUNNER_TEMP/signing.cer" | shasum -a 256 -c -
           sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/signing.pem"
-          security find-identity -v -p codesigning "$keychain"
-          echo "APPLE_SIGNING_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          identity=$(shasum -a 1 "$RUNNER_TEMP/signing.cer" | awk '{print toupper($1)}')
+          security find-identity -v -p codesigning "$keychain" | grep -F " $identity "
+          echo "APPLE_SIGNING_IDENTITY=$identity" >> "$GITHUB_ENV"
       # The standalone CLI is built by the parallel `cli` job and downloaded below
       # for the self-update integration test.
       # The app reports the version it is published as: dev builds keep the last release's
@@ -289,13 +297,8 @@ jobs:
           swift apps/node-desktop/scripts/check-dmg-background.swift \
             "$mount/.background/background.generated.tiff" \
             apps/node-desktop/src-tauri/tauri.conf.json
-          codesign --verify --deep --strict "$app"
-          codesign -dv --verbose=2 "$app" 2>&1 | grep -E 'Identifier|Authority|TeamIdentifier|Signature'
+          codesign --verify --deep --strict -R="identifier \"com.cranibox.node\" and certificate leaf = H\"$APPLE_SIGNING_IDENTITY\"" "$app"
           codesign -d -r- "$app"
-          if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
-            codesign -dv --verbose=2 "$app" 2>&1 | grep -q "Authority=$APPLE_SIGNING_IDENTITY"
-            codesign -dv "$app" 2>&1 | grep -q '^Identifier=com.cranibox.node$'
-          fi
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'

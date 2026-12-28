@@ -1,10 +1,6 @@
 # 客户端分发
 
-节点运行时和桌面应用都通过 npm 分发和更新；GitHub Actions 负责构建，GitHub Release 保留安装包、
-独立 CLI 和许可证归档。
-
-当前状态（2026-11-06）：main 的每次构建和打 tag 的正式版 / 预发布都经 npm Trusted Publishing
-由 GitHub Actions 直接发布，不需要令牌或人工审批（`CRANIBOX_NPM_PUBLISH_MODE=direct`）。
+GitHub Actions 构建节点运行时和桌面应用。GitHub Releases 提供安装包、独立 CLI、校验清单和许可文件。npm 分发采用直接发布或暂存审批，暂存的版本需通过审批后才能下载。
 
 ## 安装与设备更新
 
@@ -32,8 +28,22 @@ cranibox update apply dev --node <节点ID>
 registry；可用 `CRANIBOX_NPM_REGISTRY` 覆盖。旧版本需要先手动安装具备更新能力的版本，
 受管目录与启动方式见[节点远程更新](node-remote-update.md)。
 
-在桌面应用窗口里更新本机时，运行时与桌面应用一起更新，然后整体重启；远程更新只替换运行时。
-不能自我更新的旧桌面应用（外壳 API 0）需要手动安装一次新版。
+### 选择更新频道和下载来源
+
+带有来源选择器的构建在 **设置 → 通用 → 更新** 中按设备记住选择。默认是稳定版（`latest`），开发版使用 `dev`，预发布版使用 `next`。点击检查更新后，安装使用界面中核对过的精确版本。命令行可通过 `cranibox update check --help` 确认当前版本是否支持 `--source`。
+
+```bash
+cranibox update check --source npm
+cranibox update check --source npmmirror
+cranibox update check --source github
+cranibox update apply latest --source github
+```
+
+自动模式沿用节点配置的 npm 源。选定 npm 官方、国内 npm 镜像或 GitHub 后，仅从选定来源检查和下载。GitHub 按已发布的版本标签匹配当前架构，使用 Release 附件的 SHA-256 摘要校验。只有发布到 GitHub Releases 的开发版才会出现在 GitHub 来源中。
+
+支持完整更新的桌面应用会同时检查运行时与同版本桌面包。若 npm 正在分批发布，可换来源或等同步完成再检查。远程完整更新由目标的 `remote_full` 能力决定。目标版本较旧时，选自动模式或先在目标设备安装新版。签名直传使用 `--direct`，与 `--source` 互斥。
+
+macOS 会检查新应用是否满足当前应用的签名要求。GitHub 和 npm 已发布的 `1.2.2` 桌面应用使用此前的发布证书。后续构建与本地打包共用同一张[固定签名证书](node-desktop-and-device-mesh.md)。如果新旧应用的签名身份不同，需手动用目标版本的 DMG 替换应用，并核对屏幕录制和辅助功能权限。
 
 ## 无 Node.js 的安装（脚本）
 
