@@ -1,13 +1,13 @@
 class Cranibox < Formula
   desc "Give your agents hands on every device you own"
   homepage "https://github.com/fliaping/cranibox"
-  version "1.3.1"
+  version "1.3.2"
   license "AGPL-3.0-only"
 
   on_macos do
     on_arm do
-      url "https://github.com/fliaping/cranibox/releases/download/v1.3.1/cranibox-macos-arm64"
-      sha256 "3f0618f7fbd9a5b65f2b10720ed80aa123d902c7298373764e28b44f94b7f0ab"
+      url "https://github.com/fliaping/cranibox/releases/download/v1.3.2/cranibox-macos-arm64"
+      sha256 "627be2bf0ea0e0181ad43ff15e660cc08df19abd7721d614fae941085b85b784"
     end
   end
 

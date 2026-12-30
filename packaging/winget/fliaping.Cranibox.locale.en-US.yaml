@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.9.0.schema.json
 PackageIdentifier: fliaping.Cranibox
-PackageVersion: 1.3.1
+PackageVersion: 1.3.2
 PackageLocale: en-US
 Publisher: fliaping
 PublisherUrl: https://github.com/fliaping
@@ -19,6 +19,6 @@ Tags:
   - mcp
   - p2p
   - cli
-ReleaseNotesUrl: https://github.com/fliaping/cranibox/releases/tag/v1.3.1
+ReleaseNotesUrl: https://github.com/fliaping/cranibox/releases/tag/v1.3.2
 ManifestType: defaultLocale
 ManifestVersion: 1.9.0
