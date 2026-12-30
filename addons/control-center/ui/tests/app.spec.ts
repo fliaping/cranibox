@@ -122,7 +122,7 @@ test('device detail has one desktop control with a system browser alternative', 
   await expect(page.locator('.vnc-frame')).toHaveCount(0);
 });
 
-test('device detail has a browser tab option on the web and an embedded viewer on Android', async ({ page }) => {
+test('device detail has a browser tab option on the web and hands off to native desktop screen on Android', async ({ page }) => {
   const url = 'http://127.0.0.1:32123/desktop-test';
   await page.context().route(url, route => route.fulfill({ body: 'Viewer' }));
   await page.route('**/api/desktop/page', route => route.fulfill({ json: { url, protocol: 'tailremote' } }));
@@ -137,11 +137,17 @@ test('device detail has a browser tab option on the web and an embedded viewer o
   await tab.close();
   await expect(page).toHaveURL(/#\/app\/home$/);
   await page.addInitScript(() => Object.defineProperty(navigator, 'userAgent', { value: 'CraniBoxAndroid/0.2' }));
+  let androidDesktopUrl = '';
+  await page.route('**/__cranibox/android/desktop*', route => {
+    androidDesktopUrl = route.request().url();
+    return route.fulfill({ status: 200, body: 'Android native desktop handoff' });
+  });
   await page.reload();
   await expect(row.getByRole('button', { name: 'Remote desktop', exact: true })).toBeVisible();
   await expect(row.getByRole('button', { name: 'Desktop opening options' })).toHaveCount(0);
   await row.getByRole('button', { name: 'Remote desktop', exact: true }).click();
-  await expect(page.locator('.vnc-frame')).toHaveAttribute('src', url);
+  await expect.poll(() => androidDesktopUrl).toContain('/__cranibox/android/desktop?node=');
+  expect(androidDesktopUrl).toContain('name=Home%20server');
 });
 
 test('per-device access saves target-owned capability modes', async ({ page }) => {

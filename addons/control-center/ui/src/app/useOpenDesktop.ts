@@ -40,5 +40,5 @@ export function useOpenDesktop() {
     } finally {
       opening.delete(node);
     }
-  }, [t, setNotice]);
+  }, [t, setNotice, devices]);
 }

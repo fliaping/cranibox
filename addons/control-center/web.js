@@ -11210,7 +11210,11 @@ function wr() {
 		} finally {
 			Cr.delete(r);
 		}
-	}, [e, t]);
+	}, [
+		e,
+		t,
+		n
+	]);
 }
 //#endregion
 //#region src/terminal/TerminalEnvironment.tsx

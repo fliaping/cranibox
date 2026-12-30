@@ -425,25 +425,29 @@ mod tests {
         );
 
         // 6. Privacy screen metadata, toolbar UI, and session guard
-        assert_eq!(status["privacyScreenSupported"], true);
-        assert_eq!(status["privacyScreen"], false);
         assert!(index_resp.contains("id=\"privacyButton\""));
         assert!(i18n.get("toolbar.privacy").is_some());
-        let privacy_get = http_get(addr, "/api/privacy-screen");
-        assert!(privacy_get.starts_with("HTTP/1.1 200"), "{privacy_get}");
-        assert!(privacy_get.contains("\"supported\":true"));
-        assert!(privacy_get.contains("\"enabled\":false"));
-        let privacy_enable_no_session =
-            http_post_json(addr, "/api/privacy-screen", "{\"enabled\":true}");
-        assert!(
-            privacy_enable_no_session.starts_with("HTTP/1.1 409"),
-            "expected 409 without active session, got: {privacy_enable_no_session}"
-        );
-        let privacy_disable = http_post_json(addr, "/api/privacy-screen", "{\"enabled\":false}");
-        assert!(
-            privacy_disable.starts_with("HTTP/1.1 200"),
-            "{privacy_disable}"
-        );
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        {
+            assert_eq!(status["privacyScreenSupported"], true);
+            assert_eq!(status["privacyScreen"], false);
+            let privacy_get = http_get(addr, "/api/privacy-screen");
+            assert!(privacy_get.starts_with("HTTP/1.1 200"), "{privacy_get}");
+            assert!(privacy_get.contains("\"supported\":true"));
+            assert!(privacy_get.contains("\"enabled\":false"));
+            let privacy_enable_no_session =
+                http_post_json(addr, "/api/privacy-screen", "{\"enabled\":true}");
+            assert!(
+                privacy_enable_no_session.starts_with("HTTP/1.1 409"),
+                "expected 409 without active session, got: {privacy_enable_no_session}"
+            );
+            let privacy_disable =
+                http_post_json(addr, "/api/privacy-screen", "{\"enabled\":false}");
+            assert!(
+                privacy_disable.starts_with("HTTP/1.1 200"),
+                "{privacy_disable}"
+            );
+        }
 
         drop(host);
         let _ = std::fs::remove_dir_all(&dir);
