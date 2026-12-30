@@ -154,6 +154,12 @@ data class PairAccepted(
     val purpose: String? = null,
 )
 
+@Serializable
+data class DesktopPage(
+    val url: String,
+    val protocol: String = "",
+)
+
 class ApiException(
     message: String,
     val status: Int = 0,

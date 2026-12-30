@@ -578,7 +578,13 @@ async fn handle(ExtractState(state): ExtractState<State>, request: Request) -> R
     if request.method() != "POST" {
         return error(StatusCode::METHOD_NOT_ALLOWED, "POST required");
     }
-    if header(&headers, "content-type") != "application/json" {
+    let content_type = header(&headers, "content-type")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if content_type != "application/json" {
         return error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "JSON required");
     }
     let limit = if path == "/api/shell" || path == "/api/desktop/page" {
@@ -1004,6 +1010,22 @@ mod tests {
         assert_eq!(ok.status(), 200);
         let value: Value = ok.json().await.unwrap();
         assert_eq!(value["node_id"], local.id.as_str());
+
+        let with_charset = client
+            .post(format!("{base}/api/peers"))
+            .header("cookie", &cookie)
+            .header("x-workspace-csrf", &csrf)
+            .header("origin", &base)
+            .header("content-type", "application/json; charset=utf-8")
+            .body(r#"{"operation":"identity"}"#)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(
+            with_charset.status(),
+            200,
+            "Content-Type with charset parameter must be accepted"
+        );
 
         let app = client
             .post(format!("{base}/api/v1/app/approvals/none"))

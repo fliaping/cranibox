@@ -278,7 +278,10 @@ pub(crate) async fn route(
 
 fn serving_info(updater: &Updater) -> Result<super::manager::RuntimeInfo, AppError> {
     let mut info = updater.info().map_err(unavailable)?;
-    if info.managed && std::env::var_os("CRANIBOX_RUNTIME_MANAGED").is_none() {
+    if !cfg!(target_os = "android")
+        && info.managed
+        && std::env::var_os("CRANIBOX_RUNTIME_MANAGED").is_none()
+    {
         info.can_update = false;
         info.reasons.push("this process was not started by the cranibox launcher; restart with cranibox update launch".into());
     }

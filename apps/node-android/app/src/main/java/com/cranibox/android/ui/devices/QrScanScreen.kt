@@ -19,8 +19,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import com.cranibox.android.ui.AppIcons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -100,7 +99,7 @@ fun QrScanScreen(
         TopAppBar(
             title = { Text(stringResource(R.string.scan_title)) },
             navigationIcon = {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回") }
+                IconButton(onClick = onBack) { Icon(AppIcons.ArrowBack, contentDescription = "返回") }
             },
         )
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -150,8 +149,15 @@ private fun CameraPane(onBarcode: (String) -> Unit) {
     var granted by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
     }
+    var permissionRequested by remember { mutableStateOf(false) }
     var cameraError by remember { mutableStateOf(false) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
+    LaunchedEffect(hasCamera, granted) {
+        if (hasCamera && !granted && !permissionRequested) {
+            permissionRequested = true
+            launcher.launch(Manifest.permission.CAMERA)
+        }
+    }
     if (!hasCamera || cameraError) {
         Text(
             stringResource(R.string.camera_unavailable),

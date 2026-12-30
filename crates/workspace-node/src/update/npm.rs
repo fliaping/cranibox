@@ -109,14 +109,22 @@ impl Registries {
     }
 
     pub fn for_source(source: UpdateSource) -> Result<Self> {
-        let base = match source {
+        let resolved = if source == UpdateSource::Auto
+            && cfg!(target_os = "android")
+            && std::env::var_os("CRANIBOX_NPM_REGISTRY").is_none()
+        {
+            UpdateSource::Github
+        } else {
+            source
+        };
+        let base = match resolved {
             UpdateSource::Auto => return Self::from_env(),
             UpdateSource::Npm => "https://registry.npmjs.org/",
             UpdateSource::Npmmirror => "https://registry.npmmirror.com/",
             UpdateSource::Github => github::API,
         };
         let mut registries = Self::new(vec![base.into()])?;
-        registries.source = source;
+        registries.source = resolved;
         Ok(registries)
     }
 
@@ -379,7 +387,7 @@ impl Registries {
     /// GitHub's Mac archive starts at the bundle instead of npm's package/ prefix.
     pub(super) fn unpack(&self, archive: &Path, dest: &Path, app_file: Option<&str>) -> Result<()> {
         use super::manager::{MAX_EXTRACTED, MAX_FILES};
-        if self.source != UpdateSource::Github {
+        if self.direct.is_some() || self.source != UpdateSource::Github {
             extract(archive, dest, MAX_FILES, MAX_EXTRACTED)?;
         } else if let Some(bundle) = app_file.filter(|path| path.ends_with(".app")) {
             extract_archive(archive, dest, MAX_FILES, MAX_EXTRACTED, Some(bundle))?;
@@ -687,6 +695,7 @@ fn platform_package_for(entry: &str, os: &str, arch: &str, libc: &str) -> Result
         ("linux", "aarch64") => "linux-arm64-gnu",
         ("linux", "x86_64") => "linux-x64-gnu",
         ("windows", "x86_64") => "win32-x64",
+        ("android", "aarch64") => "android-arm64",
         _ => bail!("unsupported Cranibox npm platform: {os}/{arch}/{libc}"),
     };
     Ok(format!("{entry}-{suffix}"))

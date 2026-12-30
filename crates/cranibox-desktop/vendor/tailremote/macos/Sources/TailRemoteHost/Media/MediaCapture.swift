@@ -302,6 +302,26 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     @HostActor
+    private func makeFilter(for display: SCDisplay, content: SCShareableContent) -> SCContentFilter {
+        let excludedIDs = PrivacyScreen.shared.currentExcludedWindowIDs()
+        if excludedIDs.isEmpty {
+            return SCContentFilter(display: display, excludingWindows: [])
+        }
+        let excludedWindows = content.windows.filter { excludedIDs.contains($0.windowID) }
+        return SCContentFilter(display: display, excludingWindows: excludedWindows)
+    }
+
+    @HostActor
+    func refreshContentFilter() async throws {
+        guard let stream, displayID != 0 else { return }
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        try Task.checkCancellation()
+        guard let display = content.displays.first(where: { $0.displayID == displayID }) else { return }
+        let filter = makeFilter(for: display, content: content)
+        try await stream.updateContentFilter(filter)
+    }
+
+    @HostActor
     func prepare(displayID: CGDirectDisplayID, fps: Int, limits: CaptureLimits,
                  maxSize: (width: Int, height: Int)? = nil, showCursor: Bool = false) async throws {
         let generation = transport.advanceVideoEncoderGeneration()
@@ -316,7 +336,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
             throw MediaError("The selected display is no longer available.")
         }
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let filter = makeFilter(for: display, content: content)
         let (pixelWidth, pixelHeight) = Self.pixelSize(for: display, filter: filter, displayID: displayID)
         let color = MediaColor.capture(displayID: displayID, hdr: transport.hdrNegotiated)
         let config = SCStreamConfiguration()
@@ -420,7 +440,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         try Task.checkCancellation()
         guard let display = content.displays.first(where: { $0.displayID == displayID }) else { return }
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let filter = makeFilter(for: display, content: content)
         let (pixelWidth, pixelHeight) = Self.pixelSize(for: display, filter: filter, displayID: displayID)
         let color = MediaColor.capture(displayID: displayID, hdr: transport.hdrNegotiated)
         let previousColor = MediaColor(configuration: config)
@@ -479,7 +499,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         guard let display = content.displays.first(where: { $0.displayID == newDisplayID }) else {
             throw MediaError("Display not found.")
         }
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let filter = makeFilter(for: display, content: content)
         let (pixelWidth, pixelHeight) = Self.pixelSize(for: display, filter: filter, displayID: newDisplayID)
         let color = MediaColor.capture(displayID: newDisplayID, hdr: transport.hdrNegotiated)
         let prevDisplayID = self.displayID

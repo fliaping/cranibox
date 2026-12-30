@@ -21,12 +21,13 @@ const key = createPrivateKey(readFileSync(path));
 if (key.asymmetricKeyType !== 'ed25519') throw Error('Ed25519 signing key required');
 const pub = Buffer.from(createPublicKey(key).export({format:'jwk'}).x,'base64url').toString('base64');
 if (command === 'init' || command === 'public') { console.log(pub); process.exit(0); }
-const apps = new Map([['win32-x64','cranibox-setup.exe'],['darwin-arm64','Cranibox.app'],['linux-x64-gnu','Cranibox.AppImage']]);
+const apps = new Map([['win32-x64','cranibox-setup.exe'],['darwin-arm64','Cranibox.app'],['linux-x64-gnu','Cranibox.AppImage'],['android-arm64','cranibox-android.apk']]);
 apps.set('darwin-x64', apps.get('darwin-arm64'));
 apps.set('linux-arm64-gnu', null);
 if (command !== 'pack' || !apps.has(platform) || !/^\d+\.\d+\.\d+(-[a-zA-Z0-9.-]+)?$/.test(version) || !destination)
-  throw Error('Usage: direct.mjs pack <platform> <version> <runtime> <desktop or -> <exports directory>');
+  throw Error('Usage: direct.mjs pack <platform> <version> <runtime or - for android> <desktop or -> <exports directory>');
 if (desktop !== '-' && !apps.get(platform)) throw Error('This platform only supports runtime updates.');
+if (platform === 'android-arm64' && desktop === '-') throw Error('android-arm64 requires an APK path.');
 const keys = JSON.parse(readFileSync(new URL('../../crates/workspace-node/src/update/release-keys.json', import.meta.url)));
 if (!keys.peer.includes(pub)) throw Error('Untrusted peer signing key. Publish its public key before using it.');
 const root = resolve(destination,platform);
@@ -49,9 +50,15 @@ function archive(name,input,member) {
   return { size, sha512:createHash('sha512').update(readFileSync(out)).digest('base64') };
 }
 try {
+  let runtimeInput = runtime;
+  if (platform === 'android-arm64' && runtime === '-') {
+    runtimeInput = join(stage, '.android-apk-marker');
+    writeFileSync(runtimeInput, `cranibox-android-apk ${version}\n`);
+  }
   const manifest = JSON.stringify({format:'cranibox-release-v1',platform,version,
-    runtime: archive('runtime',runtime,platform === 'win32-x64' ? 'bin/cranibox.exe':'bin/cranibox'),
+    runtime: archive('runtime',runtimeInput,platform === 'win32-x64' ? 'bin/cranibox.exe':'bin/cranibox'),
     desktop: desktop === '-' ? null : archive('desktop',desktop,'app/'+apps.get(platform)) });
+  if (platform === 'android-arm64' && runtime === '-') rmSync(runtimeInput, { force: true });
   const signature = sign(null,Buffer.from(manifest),key).toString('base64');
   writeFileSync(join(stage,'release.json'),JSON.stringify({manifest,signature}),{mode:0o600});
   chmodSync(stage,0o700);

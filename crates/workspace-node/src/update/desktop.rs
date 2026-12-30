@@ -13,11 +13,13 @@ use std::{
 pub const SHELL_API: u32 = 1;
 
 #[cfg(target_os = "macos")]
-const APP_FILE: &str = "app/Cranibox.app";
+pub(crate) const APP_FILE: &str = "app/Cranibox.app";
 #[cfg(windows)]
-const APP_FILE: &str = "app/cranibox-setup.exe";
-#[cfg(not(any(target_os = "macos", windows)))]
-const APP_FILE: &str = "app/Cranibox.AppImage";
+pub(crate) const APP_FILE: &str = "app/cranibox-setup.exe";
+#[cfg(target_os = "android")]
+pub(crate) const APP_FILE: &str = "app/cranibox-android.apk";
+#[cfg(not(any(target_os = "macos", windows, target_os = "android")))]
+pub(crate) const APP_FILE: &str = "app/Cranibox.AppImage";
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct ShellInfo {
@@ -36,15 +38,15 @@ pub fn shell_info() -> Option<ShellInfo> {
         .ok()
         .and_then(|api| api.parse().ok())
         .unwrap_or(0);
-    Some(describe(
-        version,
-        api,
-        &super::product_version(),
+    let support = if cfg!(target_os = "android") {
+        Ok(())
+    } else {
         std::env::var_os("CRANIBOX_SHELL_EXE")
             .map(PathBuf::from)
             .ok_or_else(|| "the desktop app must be updated once by hand".to_owned())
-            .and_then(|exe| install_support_for(&exe)),
-    ))
+            .and_then(|exe| install_support_for(&exe))
+    };
+    Some(describe(version, api, &super::product_version(), support))
 }
 
 fn describe(
@@ -111,6 +113,8 @@ fn install_support_for(exe: &Path) -> Result<(), String> {
             Some(_) => Ok(()),
             None => Err("installed from a package; update it with the package manager".into()),
         }
+    } else if cfg!(target_os = "android") {
+        Ok(())
     } else {
         Err("unsupported platform".into())
     }

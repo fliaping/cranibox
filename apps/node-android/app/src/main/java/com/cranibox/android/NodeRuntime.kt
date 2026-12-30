@@ -17,6 +17,9 @@ class NodeRuntime(private val app: NodeApp) {
     private val log = File(app.filesDir, "node.log")
     @Volatile private var process: Process? = null
     @Volatile private var server: LoopbackHttpServer? = null
+    @Volatile private var desktopServer: PhoneDesktopServer? = null
+    @Volatile private var shellServer: AndroidShellServer? = null
+    @Volatile private var shellToken: String? = null
 
     private fun builder(vararg args: String): ProcessBuilder = ProcessBuilder(
         listOf(executable.path, "--config", config.path) + args,
@@ -27,6 +30,14 @@ class NodeRuntime(private val app: NodeApp) {
             put("TMPDIR", app.cacheDir.path)
             put("SHELL", "/system/bin/sh")
             put("PATH", "/system/bin:/system/xbin")
+            shellServer?.let { srv ->
+                shellToken?.let { tok ->
+                    put("CRANIBOX_SHELL_URL", "http://127.0.0.1:${srv.port}")
+                    put("CRANIBOX_SHELL_TOKEN", tok)
+                    put("CRANIBOX_SHELL_VERSION", BuildConfig.VERSION_NAME)
+                    put("CRANIBOX_SHELL_API", "1")
+                }
+            }
         }
     }
 
@@ -67,8 +78,23 @@ class NodeRuntime(private val app: NodeApp) {
         bridge.start()
         server = bridge
         OwnListeningPorts.add(bridge.port)
+        val desktop = PhoneDesktopServer(0, app.phone)
+        desktop.start()
+        desktopServer = desktop
+        OwnListeningPorts.add(desktop.port)
+        val sToken = BridgeToken.generate()
+        val shell = AndroidShellServer(sToken) { version, apkPath ->
+            app.updater.installStagedApk(version, apkPath)
+        }
+        shell.start()
+        shellServer = shell
+        shellToken = sToken
+        OwnListeningPorts.add(shell.port)
         try {
             command("peer", "computer", "--address", "127.0.0.1:${bridge.port}", "--token-file", tokenFile.path)
+            runCatching {
+                command("peer", "desktop", "--address", "127.0.0.1:${desktop.port}", "--protocol", "tailremote")
+            }
             // Bound the persistent log across service restarts; no login tokens are written here.
             if (log.length() > 1024 * 1024) log.writeText("")
             val child = builder("serve").redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(log)).start()
@@ -106,6 +132,11 @@ class NodeRuntime(private val app: NodeApp) {
         process = null
         server?.let { OwnListeningPorts.remove(it.port); it.close() }
         server = null
+        desktopServer?.let { OwnListeningPorts.remove(it.port); it.close() }
+        desktopServer = null
+        shellServer?.let { OwnListeningPorts.remove(it.port); it.close() }
+        shellServer = null
+        shellToken = null
     }
 }
 

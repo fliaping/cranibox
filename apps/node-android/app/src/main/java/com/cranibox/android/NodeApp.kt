@@ -26,6 +26,8 @@ class NodeApp : Application() {
     @Volatile var acceptHelpers = true
     val adb by lazy { PhoneSetup(this) }
     val repository by lazy { NodeRepository(this) }
+    val vpn by lazy { VpnMonitor(this) }
+    val updater by lazy { ApkUpdater(this) }
     val work = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val pico by lazy { PicoClawRuntime(this) }
 

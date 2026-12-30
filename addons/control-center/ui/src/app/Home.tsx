@@ -162,8 +162,11 @@ export function Devices() {
         {offline > 0 && <span>{t(offline + " 台离线", offline + " offline")}</span>}
       </p></div>
       <div className="cx-actions"><TransferLink/>
-        {inAndroidApp() && <a href="/__cranibox/android/scan" className="cx-btn"><QrCode size={16} />{t("扫码配对", "Scan code")}</a>}
-        <button className="cx-btn primary" onClick={() => setPairing(true)}><Plus size={16} aria-hidden="true" />{t("添加设备", "Add device")}</button></div></div>
+        {inAndroidApp() ? <>
+          <a href="/__cranibox/android/scan" className="cx-btn primary"><QrCode size={16} />{t("扫码加入", "Scan to join")}</a>
+          <button className="cx-btn" onClick={() => setPairing(true)}><Plus size={16} aria-hidden="true" />{t("更多配对方式", "More options")}</button>
+        </> : <button className="cx-btn primary" onClick={() => setPairing(true)}><Plus size={16} aria-hidden="true" />{t("添加设备", "Add device")}</button>}
+      </div></div>
     <MacPermissionBanner />
     {first && <Link className="cx-approval-strip" to="/app/inbox">
       <Bell size={18} aria-hidden="true" />
@@ -180,8 +183,11 @@ export function Devices() {
       {groups.length > 1 && <div className="cx-list-title"><h2>{group.title}</h2><small>{group.note}</small></div>}
       <div className="cx-device-list">{group.list.map(device => <DeviceRow key={device.node_id} device={device} />)}</div>
     </div>)}
-    {!others.length && <button className="cx-add-device" onClick={() => setPairing(true)}><Plus size={22} aria-hidden="true" /><span>{t("添加第二台设备", "Add a second device")}</span>
-      <small className="cx-muted">{t("在另一台电脑、服务器或手机上安装 Cranibox，然后扫码或粘贴配对链接。", "Install Cranibox on another computer, server or phone, then scan the code or paste the pairing link.")}</small></button>}
+    {!others.length && (inAndroidApp()
+      ? <a className="cx-add-device" href="/__cranibox/android/scan"><QrCode size={22} aria-hidden="true" /><span>{t("扫描二维码加入网络", "Scan QR code to join network")}</span>
+        <small className="cx-muted">{t("在电脑上打开 Cranibox 点「添加设备」生成二维码，用手机直接扫码即可配对。", "Open Cranibox on your computer, click Add device to show a QR code, and scan it here.")}</small></a>
+      : <button className="cx-add-device" onClick={() => setPairing(true)}><Plus size={22} aria-hidden="true" /><span>{t("添加第二台设备", "Add a second device")}</span>
+        <small className="cx-muted">{t("在另一台电脑、服务器或手机上安装 Cranibox，然后扫码或粘贴配对链接。", "Install Cranibox on another computer, server or phone, then scan the code or paste the pairing link.")}</small></button>)}
 
   </>;
 }

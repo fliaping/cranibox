@@ -22,13 +22,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Send
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Stop
+import com.cranibox.android.ui.AppIcons
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -103,9 +97,9 @@ fun ChatScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { history = true }) { Icon(Icons.Outlined.History, stringResource(R.string.chat_history)) }
-                    IconButton(onClick = { model.newSession() }) { Icon(Icons.Outlined.Add, stringResource(R.string.chat_new)) }
-                    IconButton(onClick = { settings = true }) { Icon(Icons.Outlined.Settings, stringResource(R.string.chat_settings)) }
+                    IconButton(onClick = { history = true }) { Icon(AppIcons.History, stringResource(R.string.chat_history)) }
+                    IconButton(onClick = { model.newSession() }) { Icon(AppIcons.Add, stringResource(R.string.chat_new)) }
+                    IconButton(onClick = { settings = true }) { Icon(AppIcons.Settings, stringResource(R.string.chat_settings)) }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
             )
@@ -250,7 +244,7 @@ private fun MessageBubble(message: ChatMessage) {
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             clipboard.setPrimaryClip(ClipData.newPlainText("cranibox", message.content))
                         }, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Outlined.ContentCopy, stringResource(R.string.chat_copy), modifier = Modifier.size(16.dp))
+                            Icon(AppIcons.ContentCopy, stringResource(R.string.chat_copy), modifier = Modifier.size(16.dp))
                         }
                     }
                 }
@@ -295,10 +289,10 @@ private fun Composer(
             shape = RoundedCornerShape(20.dp),
         )
         if (typing) {
-            FilledIconButton(onClick = onStop) { Icon(Icons.Outlined.Stop, stringResource(R.string.chat_stop)) }
+            FilledIconButton(onClick = onStop) { Icon(AppIcons.Stop, stringResource(R.string.chat_stop)) }
         } else {
             FilledIconButton(onClick = onSend, enabled = enabled && value.isNotBlank()) {
-                Icon(Icons.AutoMirrored.Outlined.Send, stringResource(R.string.chat_send))
+                Icon(AppIcons.Send, stringResource(R.string.chat_send))
             }
         }
     }

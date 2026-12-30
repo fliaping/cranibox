@@ -13,6 +13,8 @@ object ShellProtocol {
     const val IDENTITY = "identity"
     const val DISPLAY = "display"
     const val STROKE = "stroke"
+    const val TOUCH = "touch"
+    const val SCROLL = "scroll"
     const val KEY = "key"
     const val TYPE = "type"
     const val TASKS = "tasks"
@@ -21,6 +23,21 @@ object ShellProtocol {
     const val RELEASE = "release"
     const val EXIT = "exit"
     const val PAUSE = "pause"
+    const val MAIN_POLICY = "main_policy"
+    const val MAIN_MIRROR_START = "main_mirror_start"
+    const val MAIN_MIRROR_STOP = "main_mirror_stop"
+    const val MAIN_TOUCH = "main_touch"
+    const val MAIN_SCROLL = "main_scroll"
+    const val MAIN_KEY = "main_key"
+    const val MAIN_TYPE = "main_type"
+    const val INSTALL_APK = "install_apk"
+
+    const val KEY_OK = "ok"
+    const val KEY_ERROR = "error"
+    const val KEY_ERROR_CODE = "error_code"
+    const val ERR_PERMISSION = "permission_denied"
+    const val ERR_PAUSED = "paused"
+    const val ERR_FAILED = "failed"
 }
 
 class ShellClient(val binder: IBinder) {
@@ -56,6 +73,15 @@ abstract class ShellBinder(private val appUid: Int) : Binder() {
             val result = execute(action, args, surface)
             reply?.writeNoException()
             reply?.writeBundle(result)
+        } catch (t: Throwable) {
+            val cause = if (t is java.lang.reflect.InvocationTargetException && t.targetException != null) {
+                t.targetException
+            } else t
+            android.util.Log.e("CraniboxShell", "Helper action '$action' failed: ${cause.javaClass.simpleName}: ${cause.message}", cause)
+            when (cause) {
+                is SecurityException, is IllegalArgumentException, is IllegalStateException, is UnsupportedOperationException -> throw cause
+                else -> throw IllegalStateException(cause.message ?: cause.javaClass.simpleName)
+            }
         } finally {
             restoreCallingIdentity(identity)
             surface?.release()

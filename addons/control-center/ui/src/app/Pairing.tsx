@@ -1,7 +1,8 @@
-import { ShieldAlert, ShieldCheck } from "lucide-react";
+import { QrCode, ShieldAlert, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Accepted, Invite, PairPurpose } from "../personal/api";
 import { Direction, joinerInfo, purposeInfo } from "./relations";
+import { inAndroidApp } from "./shell";
 import { useApp } from "./store";
 import { QrPanel, Sheet } from "./ui";
 
@@ -9,7 +10,8 @@ type ServerRequest = { request_id: string; fingerprint: string; server: { name?:
 /** Pairing works the same from every device: any peer can invite, any peer can accept. */
 export function PairingFlow({ onPaired }: { onPaired?: () => void }) {
   const { api, t, refresh, setNotice } = useApp();
-  const [joiningNetwork, setJoiningNetwork] = useState(false);
+  const android = inAndroidApp();
+  const [joiningNetwork, setJoiningNetwork] = useState(android);
   const [purpose, setPurpose] = useState<PairPurpose>("owner_device"), [invite, setInvite] = useState<Invite | null>(null);
   const [link, setLink] = useState(""), [accepted, setAccepted] = useState<Accepted | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
@@ -86,6 +88,10 @@ export function PairingFlow({ onPaired }: { onPaired?: () => void }) {
     <p className="cx-muted cx-small">{t("箭头 A → B 表示 A 可以使用 B。", "An arrow A → B means A can use B.")}</p>
     {invite ? <QrPanel invite={invite} t={t} /> : <button className="cx-btn primary full" disabled={busy} onClick={() => void step(async () => setInvite(await api.call<Invite>("POST", "/pair/invite", { purpose })))}>{t("生成二维码和链接", "Create QR code and link")}</button>}
     </> : <>
+    {android && <>
+      <p className="cx-muted">{t("扫描电脑或其他设备上的 CraniBox 配对二维码，快速加入同一网络。", "Scan the CraniBox QR code on your computer or another device to join the network.")}</p>
+      <a href="/__cranibox/android/scan" className="cx-btn primary full"><QrCode size={16} aria-hidden="true" />{t("扫描二维码加入", "Scan QR code to join")}</a>
+    </>}
     <p className="cx-muted">{t("粘贴另一台设备生成的邀请链接，或输入 CraniBox 服务器地址。连接前请在两端核对指纹。","Paste the invitation from the other device or enter a CraniBox server address. Verify the fingerprints on both devices before connecting.")}</p>
     <form onSubmit={event => { event.preventDefault(); void step(async () => {
       const value = link.trim();
@@ -94,7 +100,7 @@ export function PairingFlow({ onPaired }: { onPaired?: () => void }) {
       if (answer.flow_id) setAccepted(answer); else setWaiting(answer);
     }); }}>
       <label className="cx-field">{t("配对链接或服务器地址", "Pairing link or server address")}<input placeholder="cranibox://pair/…  ·  https://box.example.com" value={link} onChange={event => setLink(event.target.value)} required /></label>
-      <button className="cx-btn primary full" disabled={busy || !link.trim()}>{t("继续核对", "Continue to verification")}</button>
+      <button className={android ? "cx-btn full" : "cx-btn primary full"} disabled={busy || !link.trim()}>{t("继续核对", "Continue to verification")}</button>
     </form>
     </>}
     {error && <p className="cx-error" role="alert">{error}</p>}

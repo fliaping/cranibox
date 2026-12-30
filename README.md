@@ -63,7 +63,7 @@ cranibox serve --daemon
 cranibox serve status
 ```
 
-Stop the background service with `cranibox serve stop`. The installer accepts `CRANIBOX_VERSION=v1.3.1` to pin a release and `CRANIBOX_INSTALL_DIR` to change the destination.
+Stop the background service with `cranibox serve stop`. The installer accepts `CRANIBOX_VERSION=v1.3.2` to pin a release and `CRANIBOX_INSTALL_DIR` to change the destination.
 
 ### 2. Pair and grant access
 
@@ -137,8 +137,8 @@ The control center below uses sample data. Click any image for the full view.
 
 ## Updates and troubleshooting
 
-- **npm users** can upgrade by rerunning `npm install -g @fliaping/cranibox@latest` and restarting the process. In the desktop app, choose this device or a device authorized for remote updates under **Settings → General → Updates**. Managed nodes can run `cranibox update check` and `cranibox update apply latest` to update the runtime. [1.3.1 release notes](https://github.com/fliaping/cranibox/releases/tag/v1.3.1)
-- **Signed updates** · Starting with 1.3.1, the updater checks signed releases from npm, its China mirror and GitHub. Upgrade older clients online once to enable signed peer transfers. Shared devices can grant update access with approval for each installation.
+- **npm users** can upgrade by rerunning `npm install -g @fliaping/cranibox@latest` and restarting the process. In the desktop app, choose this device or a device authorized for remote updates under **Settings → General → Updates**. Managed nodes can run `cranibox update check` and `cranibox update apply latest` to update the runtime. [1.3.2 release notes](https://github.com/fliaping/cranibox/releases/tag/v1.3.2)
+- **Signed updates** · Starting with 1.3.1, the updater checks signed releases from npm, its China mirror and GitHub (including signed Android APK remote updates in 1.3.2). Upgrade older clients online once to enable signed peer transfers. Shared devices can grant update access with approval for each installation.
 - **Update channels** · Starting with `1.3.0`, the default channel is Stable. You can switch to Development or Preview. Choose automatic npm resolution, the npm registry, the China mirror or GitHub Releases. Full updates require the runtime and desktop app at the same version. The GitHub source only offers published releases. [Distribution](docs/distribution.md) · [Remote updates](docs/node-remote-update.md)
 - **macOS signing identity change** The public `1.2.2` and `1.3.0` packages use different certificates. To switch identities, quit the app, replace it in Applications using the target version’s DMG, then reopen it and check Screen Recording and Accessibility permissions.
 - **Pairing timeouts** Run `cranibox peer pair doctor '<link>'` to check expiry, relays, DNS and UDP. If one device is behind a restrictive network, try creating the invitation there.

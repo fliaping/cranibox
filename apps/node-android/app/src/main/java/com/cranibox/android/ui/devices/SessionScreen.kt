@@ -46,20 +46,29 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun SessionScreen(route: String, onScan: () -> Unit) {
+fun SessionScreen(
+    route: String,
+    onScan: () -> Unit,
+    onOpenDesktop: (nodeId: String, deviceName: String) -> Unit,
+) {
     val app = LocalContext.current.node
     val loginUrl by app.loginUrl.collectAsState()
     val url = loginUrl?.takeIf(NodeUrl::isLocal)
     if (url == null) {
         Text(stringResource(R.string.node_not_ready), modifier = Modifier.padding(20.dp))
     } else {
-        key(url, route) { Console(url, route, onScan) }
+        key(url, route) { Console(url, route, onScan, onOpenDesktop) }
     }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun Console(loginUrl: String, route: String, onScan: () -> Unit) {
+private fun Console(
+    loginUrl: String,
+    route: String,
+    onScan: () -> Unit,
+    onOpenDesktop: (nodeId: String, deviceName: String) -> Unit,
+) {
     val context = LocalContext.current
     val endpoint = Uri.parse(loginUrl)
     var canGoBack by remember { mutableStateOf(false) }
@@ -96,6 +105,17 @@ private fun Console(loginUrl: String, route: String, onScan: () -> Unit) {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     if (!request.isForMainFrame) return false
                     if (!isConsole(request.url)) return true
+                    val desktop = DesktopRouteParser.fromDeepLink(
+                        request.url.path,
+                        request.url.getQueryParameter("node"),
+                        request.url.getQueryParameter("name"),
+                    )
+                    if (desktop != null) {
+                        if (request.hasGesture() && isConsole(Uri.parse(view.url.orEmpty()))) {
+                            onOpenDesktop(desktop.nodeId, desktop.deviceName)
+                        }
+                        return true
+                    }
                     if (request.url.path != "/__cranibox/android/scan") return false
                     if (request.hasGesture() && isConsole(Uri.parse(view.url.orEmpty()))) onScan()
                     return true
@@ -103,6 +123,14 @@ private fun Console(loginUrl: String, route: String, onScan: () -> Unit) {
 
                 override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
                     canGoBack = view.canGoBack()
+                    val parsed = Uri.parse(url)
+                    if (isConsole(parsed)) {
+                        val legacyNode = DesktopRouteParser.fromHashFragment(parsed.fragment)
+                        if (legacyNode != null) {
+                            if (view.canGoBack()) view.goBack()
+                            onOpenDesktop(legacyNode, "")
+                        }
+                    }
                 }
 
                 override fun onPageFinished(view: WebView, url: String) {

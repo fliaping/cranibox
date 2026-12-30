@@ -2,7 +2,10 @@ package com.cranibox.android.ui.phone
 
 import android.app.Application
 import android.app.AlertDialog
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -29,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -44,17 +48,23 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import com.cranibox.android.AgentScreenView
+import com.cranibox.android.BuildConfig
 import com.cranibox.android.NodeApp
 import com.cranibox.android.NodeService
 import com.cranibox.android.R
 import com.cranibox.android.StatusTone
 import com.cranibox.android.Tone
+import com.cranibox.android.VpnWarningLevel
+import com.cranibox.android.assessVpnDetour
 
 class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     val app = application as NodeApp
@@ -79,7 +89,27 @@ fun PhoneScreen(onPreview: () -> Unit, snackbar: SnackbarHostState, model: Phone
     val busy by model.app.adb.busy.collectAsState()
     val paired by model.app.adb.paired.collectAsState()
     val connected by model.app.phone.connected.collectAsState()
+    val allowMainRemote by model.app.phone.allowMainRemote.collectAsState()
+    val devices by model.app.repository.devices.collectAsState()
+    val vpnActive by model.app.vpn.vpnActive.collectAsState()
+    val pendingApk by model.app.updater.pending.collectAsState()
+    val vpnAdvisory = remember(vpnActive, devices) { assessVpnDetour(vpnActive, devices) }
     val paused by model.paused.collectAsState()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    fun checkBatteryExempt(): Boolean = runCatching {
+        context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true
+    }.getOrDefault(false)
+    var batteryExempt by remember { mutableStateOf(checkBatteryExempt()) }
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                batteryExempt = checkBatteryExempt()
+                model.app.vpn.refresh()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
     var code by remember { mutableStateOf("") }
     var pairPort by remember { mutableStateOf("") }
     var connectPort by remember { mutableStateOf("") }
@@ -109,7 +139,7 @@ fun PhoneScreen(onPreview: () -> Unit, snackbar: SnackbarHostState, model: Phone
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Column(Modifier.weight(1f)) {
-                        Text("节点", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Text("节点 · v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
                         Text(status, color = MaterialTheme.colorScheme.onPrimaryContainer)
                     }
                     Switch(
@@ -126,6 +156,96 @@ fun PhoneScreen(onPreview: () -> Unit, snackbar: SnackbarHostState, model: Phone
                     )
                 }
             }
+            if (pendingApk != null) {
+                val updateItem = pendingApk!!
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            stringResource(R.string.apk_update_ready_title, updateItem.version),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        )
+                        Text(
+                            stringResource(
+                                if (updateItem.needsPermission) R.string.apk_update_ready_perm
+                                else R.string.apk_update_ready_body,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { model.app.updater.launchInteractiveInstall(context) }) {
+                                Text(stringResource(R.string.apk_update_install_now))
+                            }
+                            TextButton(onClick = { model.app.updater.clearPending() }) {
+                                Text(stringResource(R.string.dismiss))
+                            }
+                        }
+                    }
+                }
+            }
+            if (!batteryExempt) {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            stringResource(R.string.battery_keepalive_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                        Text(
+                            stringResource(R.string.battery_keepalive_body),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = {
+                                runCatching {
+                                    @Suppress("BatteryLife")
+                                    val intent = Intent(
+                                        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                        Uri.parse("package:${context.packageName}"),
+                                    )
+                                    context.startActivity(intent)
+                                }.onFailure {
+                                    runCatching { context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+                                }
+                            }) { Text(stringResource(R.string.battery_ignore_btn)) }
+                            OutlinedButton(onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(
+                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                            Uri.parse("package:${context.packageName}"),
+                                        ),
+                                    )
+                                }
+                            }) { Text(stringResource(R.string.battery_app_settings_btn)) }
+                        }
+                    }
+                }
+            }
+            if (vpnAdvisory.level != VpnWarningLevel.NONE) {
+                val isDetour = vpnAdvisory.level == VpnWarningLevel.DETOUR
+                val container = if (isDetour) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer
+                val content = if (isDetour) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer
+                val title = when {
+                    isDetour && vpnAdvisory.worstRttMs != null && vpnAdvisory.affectedPeerName != null ->
+                        stringResource(R.string.vpn_banner_title_detour, vpnAdvisory.affectedPeerName, vpnAdvisory.worstRttMs)
+                    isDetour && vpnAdvisory.affectedPeerName != null ->
+                        stringResource(R.string.vpn_banner_title_detour_relay, vpnAdvisory.affectedPeerName)
+                    else -> stringResource(R.string.vpn_banner_title_active)
+                }
+                Card(colors = CardDefaults.cardColors(containerColor = container)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(title, style = MaterialTheme.typography.titleMedium, color = content)
+                        Text(stringResource(R.string.vpn_banner_body), style = MaterialTheme.typography.bodySmall, color = content)
+                        OutlinedButton(onClick = {
+                            runCatching { context.startActivity(Intent(Settings.ACTION_VPN_SETTINGS)) }
+                                .onFailure { runCatching { context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS)) } }
+                        }) { Text(stringResource(R.string.vpn_open_settings)) }
+                    }
+                }
+            }
             Card(colors = CardDefaults.cardColors(containerColor = if (paused) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainer)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(if (paused) "Agent 已暂停" else if (connected) "Agent 控制已就绪" else "Agent 控制尚未就绪", style = MaterialTheme.typography.titleMedium)
@@ -140,6 +260,26 @@ fun PhoneScreen(onPreview: () -> Unit, snackbar: SnackbarHostState, model: Phone
                     Button(onClick = { service(if (paused) NodeService.RESUME else NodeService.EMERGENCY) }) {
                         Text(if (paused) stringResource(R.string.emergency_resume) else stringResource(R.string.emergency_stop))
                     }
+                }
+            }
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+                Row(
+                    Modifier.fillMaxWidth().padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(stringResource(R.string.phone_main_remote_title), style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            stringResource(if (allowMainRemote) R.string.phone_main_remote_on else R.string.phone_main_remote_off),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = allowMainRemote,
+                        onCheckedChange = { model.app.phone.setAllowMainRemote(it) },
+                    )
                 }
             }
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {

@@ -79,6 +79,9 @@ class NodeClient {
     suspend fun access(): AccessView = get("/api/v1/app/access")
     suspend fun remote(): RemoteView = get("/api/v1/app/access/remote")
 
+    suspend fun openDesktopPage(node: String, local: Boolean = false): DesktopPage =
+        post("/api/desktop/page", buildJsonObject { put("node", node); put("local", local) })
+
     suspend fun decideApproval(id: String, decision: String) {
         send("POST", "/api/v1/app/approvals/${enc(id)}", buildJsonObject { put("decision", decision) })
     }
@@ -146,8 +149,8 @@ class NodeClient {
         val origin = base ?: throw ApiException("尚未登录节点")
         val url = origin.newBuilder().encodedPath(path).query(null).fragment(null).build()
         if (!isLoopback(url)) throw ApiException("拒绝非本机节点地址")
-        val media = "application/json; charset=utf-8".toMediaType()
-        val reqBody = body?.let { json.encodeToString(JsonObject.serializer(), it).toRequestBody(media) }
+        val media = "application/json".toMediaType()
+        val reqBody = body?.let { json.encodeToString(JsonObject.serializer(), it).toByteArray(Charsets.UTF_8).toRequestBody(media) }
         val builder = Request.Builder().url(url)
             .header("Accept", "application/json")
             .header("Accept-Language", "zh-CN,zh;q=0.9")

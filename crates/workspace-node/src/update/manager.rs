@@ -157,15 +157,23 @@ impl Updater {
         spec: String,
         force: bool,
     ) -> Result<(String, impl Future<Output = ()> + Send)> {
-        let id = uuid::Uuid::new_v4().to_string();
-        let (lock, pointer, status) = self.prepare(id.clone(), &spec)?;
-        Ok((id, async move {
-            if let Ok(status) = self.apply_prepared(lock, pointer, status, force).await
-                && matches!(status.phase, Phase::Activated)
-            {
-                super::restart_after_response().await;
-            }
-        }))
+        #[cfg(target_os = "android")]
+        {
+            let shell = super::desktop::installer()?;
+            return self.start_android(spec, force, shell);
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let id = uuid::Uuid::new_v4().to_string();
+            let (lock, pointer, status) = self.prepare(id.clone(), &spec)?;
+            Ok((id, async move {
+                if let Ok(status) = self.apply_prepared(lock, pointer, status, force).await
+                    && matches!(status.phase, Phase::Activated)
+                {
+                    super::restart_after_response().await;
+                }
+            }))
+        }
     }
 
     /// Like [`start`](Self::start), also replacing the desktop app through `shell`, which
@@ -176,18 +184,137 @@ impl Updater {
         force: bool,
         shell: Arc<dyn Shell>,
     ) -> Result<(String, impl Future<Output = ()> + Send)> {
+        #[cfg(target_os = "android")]
+        {
+            return self.start_android(spec, force, shell);
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let id = uuid::Uuid::new_v4().to_string();
+            let (lock, pointer, mut status) = self.prepare(id.clone(), &spec)?;
+            status.full = true;
+            self.save(&mut status)?;
+            Ok((id, async move {
+                if let Ok(true) = self
+                    .apply_full_prepared(lock, pointer, status, force, shell.as_ref())
+                    .await
+                {
+                    super::restart_after_response().await;
+                }
+            }))
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn start_android(
+        self,
+        spec: String,
+        force: bool,
+        shell: Arc<dyn Shell>,
+    ) -> Result<(String, impl Future<Output = ()> + Send)> {
+        let lock = self.lock()?;
         let id = uuid::Uuid::new_v4().to_string();
-        let (lock, pointer, mut status) = self.prepare(id.clone(), &spec)?;
+        let current = super::product_version();
+        let mut status = new_status(id.clone(), &spec, Some(current.clone()));
         status.full = true;
         self.save(&mut status)?;
         Ok((id, async move {
-            if let Ok(true) = self
-                .apply_full_prepared(lock, pointer, status, force, shell.as_ref())
-                .await
-            {
-                super::restart_after_response().await;
-            }
+            let _ = self
+                .apply_android_prepared(lock, current, status, force, shell.as_ref())
+                .await;
         }))
+    }
+
+    #[cfg(target_os = "android")]
+    async fn apply_android_prepared(
+        &self,
+        _lock: UpdateLock,
+        current_str: String,
+        mut status: Status,
+        force: bool,
+        shell: &dyn Shell,
+    ) -> Result<()> {
+        let result = self
+            .apply_android_inner(&current_str, &mut status, force, shell)
+            .await;
+        if let Err(error) = result {
+            status.phase = Phase::Failed;
+            status.error = Some(format!("{error:#}"));
+            let _ = self.save(&mut status);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "android")]
+    async fn apply_android_inner(
+        &self,
+        current_str: &str,
+        status: &mut Status,
+        force: bool,
+        shell: &dyn Shell,
+    ) -> Result<()> {
+        let blockers = platform::blockers();
+        ensure!(blockers.is_empty(), "{}", blockers.join("; "));
+        let package = npm::desktop_package(&self.entry_package)?;
+        let release = self.registries.resolve(&package, &status.spec).await?;
+        let version = Version::parse(&release.version)?;
+        let current = Version::parse(current_str)?;
+        ensure!(
+            force || version > current,
+            "version {} is not newer than {}; use force to retry",
+            version,
+            current
+        );
+        status.to = Some(release.version.clone());
+        self.phase(status, Phase::Downloading)?;
+        let mut last_write = Instant::now();
+        let mut progress_error = None;
+        let dest = super::desktop::stage(
+            &self.registries,
+            &self.entry_package,
+            &version,
+            &self.root,
+            |done, total| {
+                status.downloaded = done;
+                status.total = total;
+                if progress_error.is_none()
+                    && (done == 0 || last_write.elapsed() >= PROGRESS_INTERVAL)
+                {
+                    progress_error = self.save(status).err();
+                    last_write = Instant::now();
+                }
+            },
+        )
+        .await
+        .context("android apk")?;
+        if let Some(error) = progress_error {
+            return Err(error).context("persist download progress");
+        }
+        let staged_apk = dest.join(super::desktop::APP_FILE);
+        self.phase(status, Phase::Staged)?;
+        let resp = shell
+            .call(
+                "install_app",
+                serde_json::json!({
+                    "version": release.version,
+                    "path": staged_apk.to_string_lossy(),
+                }),
+            )
+            .await
+            .context("install android apk")?;
+        if resp["mode"].as_str() == Some("silent") {
+            self.phase(status, Phase::Activated)?;
+        } else {
+            status.warning = Some(
+                resp["message"]
+                    .as_str()
+                    .unwrap_or("APK 已下载并验签，请在手机上点击确认安装")
+                    .to_owned(),
+            );
+            self.save(status)?;
+        }
+        Ok(())
     }
 
     pub fn new(root: PathBuf, registries: Registries, entry_package: String) -> Self {
@@ -226,41 +353,78 @@ impl Updater {
     }
 
     pub fn info(&self) -> Result<RuntimeInfo> {
-        let pointer = Layout::new(&self.root).pointer()?;
-        let mut reasons = platform::blockers();
-        if pointer.is_none() {
-            reasons.push("not started by the cranibox launcher".into());
-        }
-        if let Err(error) = npm::platform_package(&self.entry_package) {
-            reasons.push(error.to_string());
-        }
-        if self.is_locked()?
-            || pointer
-                .as_ref()
-                .is_some_and(|p| p.state == PointerState::Pending)
+        #[cfg(target_os = "android")]
         {
-            reasons.push("an update is already in progress".into());
+            let mut reasons = platform::blockers();
+            let shell_ready = super::desktop::shell_info().is_some_and(|s| s.can_install);
+            if !shell_ready {
+                reasons.push("Android app installer bridge unavailable".into());
+            }
+            if let Err(error) = npm::platform_package(&self.entry_package) {
+                reasons.push(error.to_string());
+            }
+            if self.is_locked()? {
+                reasons.push("an update is already in progress".into());
+            }
+            return Ok(RuntimeInfo {
+                version: Some(super::product_version()),
+                os: platform::os_name(),
+                arch: std::env::consts::ARCH,
+                managed: shell_ready,
+                state: shell_ready.then(|| "confirmed".into()),
+                can_update: reasons.is_empty(),
+                reasons,
+            });
         }
-        Ok(RuntimeInfo {
-            version: pointer.as_ref().map(|p| p.current.clone()),
-            os: platform::os_name(),
-            arch: std::env::consts::ARCH,
-            managed: pointer.is_some(),
-            state: pointer.map(|p| match p.state {
-                PointerState::Pending => "pending".into(),
-                PointerState::Confirmed => "confirmed".into(),
-            }),
-            can_update: reasons.is_empty(),
-            reasons,
-        })
+        #[cfg(not(target_os = "android"))]
+        {
+            let pointer = Layout::new(&self.root).pointer()?;
+            let mut reasons = platform::blockers();
+            if pointer.is_none() {
+                reasons.push("not started by the cranibox launcher".into());
+            }
+            if let Err(error) = npm::platform_package(&self.entry_package) {
+                reasons.push(error.to_string());
+            }
+            if self.is_locked()?
+                || pointer
+                    .as_ref()
+                    .is_some_and(|p| p.state == PointerState::Pending)
+            {
+                reasons.push("an update is already in progress".into());
+            }
+            Ok(RuntimeInfo {
+                version: pointer.as_ref().map(|p| p.current.clone()),
+                os: platform::os_name(),
+                arch: std::env::consts::ARCH,
+                managed: pointer.is_some(),
+                state: pointer.map(|p| match p.state {
+                    PointerState::Pending => "pending".into(),
+                    PointerState::Confirmed => "confirmed".into(),
+                }),
+                can_update: reasons.is_empty(),
+                reasons,
+            })
+        }
     }
 
     /// Read the last status, including after a process restart.
     pub fn status(&self) -> Result<Option<Status>> {
         match fs::read(self.root.join("update-state.json")) {
-            Ok(bytes) => Ok(Some(
-                serde_json::from_slice(&bytes).context("parse update-state.json")?,
-            )),
+            Ok(bytes) => {
+                #[allow(unused_mut)]
+                let mut status: Status =
+                    serde_json::from_slice(&bytes).context("parse update-state.json")?;
+                #[cfg(target_os = "android")]
+                if matches!(status.phase, Phase::Activated | Phase::Staged)
+                    && status.to.as_deref() == Some(super::product_version().as_str())
+                {
+                    status.phase = Phase::Done;
+                    status.warning = None;
+                    let _ = self.save(&mut status);
+                }
+                Ok(Some(status))
+            }
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error).context("read update-state.json"),
         }

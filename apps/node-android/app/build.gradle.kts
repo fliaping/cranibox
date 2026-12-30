@@ -14,16 +14,56 @@ android {
         applicationId = "com.cranibox.node"
         minSdk = 31
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.3.1"
+        versionCode = 11
+        versionName = System.getenv("CRANIBOX_BUILD_VERSION")?.takeIf { it.isNotBlank() } ?: "1.3.2"
         ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        val envKeystore = System.getenv("CRANIBOX_ANDROID_KEYSTORE")?.takeIf { it.isNotBlank() }
+        val localPinned = file("${System.getProperty("user.home")}/.config/cranibox-release/android-signing.jks")
+        val keystoreFile = when {
+            envKeystore != null -> file(envKeystore)
+            localPinned.isFile -> localPinned
+            else -> null
+        }
+        val resolvedStorePass = System.getenv("CRANIBOX_ANDROID_STORE_PASSWORD")?.takeIf { it.isNotBlank() } ?: "android"
+        val resolvedAlias = System.getenv("CRANIBOX_ANDROID_KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "androiddebugkey"
+        val resolvedKeyPass = System.getenv("CRANIBOX_ANDROID_KEY_PASSWORD")?.takeIf { it.isNotBlank() } ?: "android"
+
+        getByName("debug") {
+            if (keystoreFile != null && keystoreFile.isFile) {
+                storeFile = keystoreFile
+                storePassword = resolvedStorePass
+                keyAlias = resolvedAlias
+                keyPassword = resolvedKeyPass
+            }
+        }
+        if (keystoreFile != null && keystoreFile.isFile) {
+            create("release") {
+                storeFile = keystoreFile
+                storePassword = resolvedStorePass
+                keyAlias = resolvedAlias
+                keyPassword = resolvedKeyPass
+            }
+        }
+    }
+
     buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
-            // The shell helper and reflection on hidden APIs need class names kept as written.
-            isMinifyEnabled = false
+            // R8 shrinking removes unused Compose/OkHttp/MLKit classes; proguard-rules.pro keeps
+            // the shell helper (`app_process` entry point) and @Serializable models verbatim.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 
@@ -105,11 +145,11 @@ dependencies {
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
-    implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.window)
     implementation(libs.androidx.camera.core)
     implementation(libs.androidx.camera.camera2)
     implementation(libs.androidx.camera.lifecycle)

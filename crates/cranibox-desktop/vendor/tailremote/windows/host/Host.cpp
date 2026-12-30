@@ -495,6 +495,9 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                         }
                     }
                 }
+                if (!hasSessions && state.privacyScreen.isEnabled()) {
+                    state.privacyScreen.setEnabled(false);
+                }
                 if (shouldRestore) {
                     std::lock_guard modeLock(state.displayModeMutex);
                     std::lock_guard lock(mutex);
@@ -570,6 +573,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     maintenance.join();
     directMdns.stop();
     sessions.clear();
+    state.privacyScreen.shutdown();
     if (state.physicalModes) restoreModes();
     return true;
 }

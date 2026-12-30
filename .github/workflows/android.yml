@@ -3,9 +3,9 @@ name: Android phone node
 on:
   push:
     branches: ['**']
-    paths: ['apps/node-android/**', 'Cargo.*', 'crates/**', '.github/workflows/android.yml']
+    paths: ['apps/node-android/**', 'addons/control-center/**', 'Cargo.*', 'crates/**', '.github/workflows/android.yml']
   pull_request:
-    paths: ['apps/node-android/**', 'Cargo.*', 'crates/**', '.github/workflows/android.yml']
+    paths: ['apps/node-android/**', 'addons/control-center/**', 'Cargo.*', 'crates/**', '.github/workflows/android.yml']
   workflow_dispatch:
 
 permissions:
@@ -44,13 +44,41 @@ jobs:
         env:
           PICOCLAW_SRC: ${{ runner.temp }}/picoclaw
         run: ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018" ./build-native.sh
+      - name: Prepare Android signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_SIGNING_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/cranibox-android.jks"
+            chmod 600 "$RUNNER_TEMP/cranibox-android.jks"
+            echo "CRANIBOX_ANDROID_KEYSTORE=$RUNNER_TEMP/cranibox-android.jks" >> "$GITHUB_ENV"
+          fi
       - name: Test and build APK
         working-directory: apps/node-android
-        run: ./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --console=plain
+        env:
+          CRANIBOX_ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_SIGNING_STORE_PASSWORD }}
+          CRANIBOX_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_SIGNING_KEY_ALIAS }}
+          CRANIBOX_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_SIGNING_KEY_PASSWORD }}
+        run: ./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleRelease :app:assembleDebug --console=plain
+      - name: Verify APK signing fingerprint
+        if: ${{ env.CRANIBOX_ANDROID_KEYSTORE != '' }}
+        run: |
+          EXPECTED="d5987af499c04e8664bfb41f092b4a9f82c0b461fe12bcab5079e69f457b36e2"
+          for apk in apps/node-android/app/build/outputs/apk/release/app-release.apk apps/node-android/app/build/outputs/apk/debug/app-debug.apk; do
+            echo "Verifying $apk"
+            CERT_OUT="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk")"
+            echo "$CERT_OUT"
+            echo "$CERT_OUT" | grep -qi "$EXPECTED"
+          done
+      - name: Clean up signing keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/cranibox-android.jks"
       - uses: actions/upload-artifact@v4
         with:
-          name: cranibox-android-arm64-debug
-          path: apps/node-android/app/build/outputs/apk/debug/app-debug.apk
+          name: cranibox-android-arm64
+          path: |
+            apps/node-android/app/build/outputs/apk/release/app-release.apk
+            apps/node-android/app/build/outputs/apk/debug/app-debug.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:

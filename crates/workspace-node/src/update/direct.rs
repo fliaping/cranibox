@@ -58,7 +58,12 @@ fn accepts(info: &Value, signer: &str) -> bool {
 fn supports_direct(platform: &str) -> bool {
     matches!(
         platform,
-        "darwin-arm64" | "darwin-x64" | "win32-x64" | "linux-x64-gnu" | "linux-arm64-gnu"
+        "darwin-arm64"
+            | "darwin-x64"
+            | "win32-x64"
+            | "linux-x64-gnu"
+            | "linux-arm64-gnu"
+            | "android-arm64"
     )
 }
 
@@ -145,7 +150,11 @@ pub(crate) fn offer(root: &Path, info: &Value) -> Option<Value> {
                 return None;
             }
             let full = info["remote_full"] == true && m.desktop.is_some();
-            let size = m.runtime.size + if full { m.desktop.as_ref()?.size } else { 0 };
+            let size = if platform == "android-arm64" {
+                m.desktop.as_ref().map_or(m.runtime.size, |a| a.size)
+            } else {
+                m.runtime.size + if full { m.desktop.as_ref()?.size } else { 0 }
+            };
             Some((ver, json!({"version":v,"full":full,"size":size})))
         })
         .max_by(|a, b| a.0.cmp(&b.0))
@@ -231,7 +240,7 @@ impl Source {
     ) -> Result<Self> {
         let manifest = envelope.verify(&platform().context("Unsupported platform")?, spec)?;
         ensure!(
-            !full || manifest.desktop.is_some(),
+            (!full && !cfg!(target_os = "android")) || manifest.desktop.is_some(),
             "Missing signed desktop package"
         );
         let config = agent_workspace_runtime::peers::config::Config::read(&peers)?;

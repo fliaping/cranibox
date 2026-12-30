@@ -83,7 +83,8 @@ pub(super) async fn read(
         .map_err(unavailable)?;
     snapshot["remote_full"] = json!(
         snapshot["shell"]["can_install"] == true
-            && std::env::var_os("CRANIBOX_RUNTIME_MANAGED").is_some()
+            && (cfg!(target_os = "android")
+                || std::env::var_os("CRANIBOX_RUNTIME_MANAGED").is_some())
     );
     if scope == Scope::Delegated {
         snapshot["delegated"] = json!(true);
@@ -233,7 +234,7 @@ pub(super) async fn start(
     )?;
     let conflict = |e: anyhow::Error| failure(StatusCode::CONFLICT, &format!("{e:#}"));
     let (id, task): (_, std::pin::Pin<Box<dyn Future<Output = ()> + Send>>) = if body.full {
-        if std::env::var_os("CRANIBOX_RUNTIME_MANAGED").is_none() {
+        if !cfg!(target_os = "android") && std::env::var_os("CRANIBOX_RUNTIME_MANAGED").is_none() {
             return Err(failure(StatusCode::CONFLICT, "Desktop launcher required"));
         }
         let shell = crate::update::desktop::installer().map_err(conflict)?;

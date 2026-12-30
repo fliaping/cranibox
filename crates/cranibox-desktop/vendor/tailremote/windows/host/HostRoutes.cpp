@@ -291,7 +291,9 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
                .set("sessionLocked", sessionLocked)
                .set("screenRecording", !outputs.empty() && !sessionLocked)
                .set("accessibility", true)
-               .set("stylus", stylusSupported());
+               .set("stylus", stylusSupported())
+               .set("privacyScreenSupported", state.privacyScreen.isSupported())
+               .set("privacyScreen", state.privacyScreen.isEnabled());
         auto codecs = payload.addArr("codecs");
         if (rtc.hevcSupported()) codecs.push("H265");
         codecs.push("H264");
@@ -698,6 +700,33 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
     });
     srv.Get("/api/displays/{id}/modes",displayModeRoute);
     srv.Post("/api/displays/{id}/mode",displayModeRoute);
+    srv.Get("/api/privacy-screen", [&](const Req&, Res& res) {
+        auto doc = MutJsonDoc::object();
+        doc.root().set("supported", state.privacyScreen.isSupported())
+                  .set("enabled", state.privacyScreen.isEnabled());
+        reply(res, doc);
+    });
+    srv.Post("/api/privacy-screen", [&](const Req& r, Res& res) {
+        auto bodyDoc = parseBody(r.body);
+        if (!bodyDoc || !bodyDoc.root().isObject() || !bodyDoc.root()["enabled"].isBool()) {
+            return replyError(res, "Supply enabled (boolean).", 400);
+        }
+        const bool enable = bodyDoc.root().boolean("enabled");
+        if (enable) {
+            std::lock_guard lock(mutex);
+            if (sessions.empty()) {
+                return replyError(res, "An active remote session is required to enable privacy screen.", 409);
+            }
+        }
+        std::string err;
+        if (!state.privacyScreen.setEnabled(enable, &err)) {
+            return replyError(res, err.empty() ? "Could not update privacy screen." : err, 500);
+        }
+        auto doc = MutJsonDoc::object();
+        doc.root().set("supported", state.privacyScreen.isSupported())
+                  .set("enabled", state.privacyScreen.isEnabled());
+        reply(res, doc);
+    });
     registerSessionRoutes(srv, isDirect, state);
     srv.Get("/icon-180.png", [web](const Req&, Res& res){
         if (res.file(fs::join(web, L"icon-180.png"), "image/png")) return;

@@ -53,7 +53,7 @@ extension HostController {
     }
 
     @inline(never)
-    func buildStatusPayload(_ req: HostRequest, sessions: [[String: Any]], system: PlatformStatusCache.Snapshot) -> [String: Any] {
+    func buildStatusPayload(_ req: HostRequest, sessions: [[String: Any]], system: PlatformStatusCache.Snapshot, privacyScreen: Bool = false) -> [String: Any] {
         let localLANs = WakeOnLAN.activeLANInterfaces()
         var status: [String: Any] = [
             "name": deviceName,
@@ -64,6 +64,8 @@ extension HostController {
             "screenRecording": system.screenRecording,
             "accessibility": AXIsProcessTrusted(),
             "stylus": true,
+            "privacyScreenSupported": true,
+            "privacyScreen": privacyScreen,
             "launchAtLogin": system.launchAtLogin,
             "connections": media.sessionCount, "sessions": sessions,
             "displays": displays.list(),

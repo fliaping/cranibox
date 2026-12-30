@@ -128,6 +128,9 @@ public func tr_embedded_stop(_ handle: UnsafeMutableRawPointer?) {
             await HostActor.run {
                 controller.media.endDirectViewers()
             }
+            if PrivacyScreen.shared.currentEnabled() {
+                try? await controller.setPrivacyScreen(false)
+            }
         }
         semaphore.signal()
     }

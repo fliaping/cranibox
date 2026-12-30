@@ -46,6 +46,7 @@ class MainActivity : ComponentActivity() {
     private fun handle(intent: Intent?) {
         when {
             intent?.action == ACTION_APPROVALS -> openApprovals.value = true
+            intent?.action == ApkUpdater.ACTION_OPEN_UPDATE -> node.updater.launchInteractiveInstall(this)
             else -> PairLinks.parse(intent?.data?.toString().orEmpty())?.let { pendingLink.value = it }
         }
     }

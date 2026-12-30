@@ -789,11 +789,11 @@ class BuildVersion(unittest.TestCase):
 
     def test_ci_stamps_and_checks_every_cli_and_desktop_build(self):
         workflow = (ROOT / ".github/workflows/rust-runtime.yml").read_text()
-        # cli matrix, Linux arm64, desktop, and the npm dev version all use one helper.
+        # cli matrix, Linux arm64, desktop, android, and the release/dev version all use one helper.
         invocations = [line for line in workflow.splitlines()
                        if "$(python scripts/release/build-version.py)" in line
                        or "$(python3 scripts/release/build-version.py)" in line]
-        self.assertEqual(len(invocations), 4)
+        self.assertEqual(len(invocations), 5)
         self.assertNotIn("from release_common import dev_version", workflow)
         self.assertIn('= "cranibox $CRANIBOX_BUILD_VERSION"', workflow)
         self.assertEqual(workflow.count('"cranibox $CRANIBOX_BUILD_VERSION"'), 3)

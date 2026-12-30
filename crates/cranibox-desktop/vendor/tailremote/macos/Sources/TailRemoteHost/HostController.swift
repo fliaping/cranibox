@@ -42,9 +42,19 @@ final class HostController {
         let engine = MediaEngine()
         engine.onAllSessionsClosed = { [weak self] in
             self?.scheduleDisplayRestore()
+            if PrivacyScreen.shared.currentEnabled() {
+                Task { @HostActor [weak self] in
+                    try? await self?.setPrivacyScreen(false)
+                }
+            }
         }
         engine.onSessionCountChanged = { [weak self] count in
             if count > 0 { self?.cancelDisplayRestore() }
+            if count == 0 && PrivacyScreen.shared.currentEnabled() {
+                Task { @HostActor [weak self] in
+                    try? await self?.setPrivacyScreen(false)
+                }
+            }
             self?.transfer.setWatching(count > 0)
         }
         transfer.onClipboardEvent = { [weak engine] frame in
@@ -52,6 +62,24 @@ final class HostController {
         }
         return engine
     }()
+
+    func privacyScreenEnabled() -> Bool {
+        PrivacyScreen.shared.currentEnabled()
+    }
+
+    func setPrivacyScreen(_ enabled: Bool) async throws {
+        PrivacyScreen.shared.setExternalDisableHandler { [weak self] in
+            Task { @HostActor [weak self] in
+                await self?.media.refreshAllContentFilters()
+            }
+        }
+        try await PrivacyScreen.shared.setEnabled(enabled)
+        if enabled {
+            // Let WindowServer publish the curtain window IDs before updating SCContentFilter.
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+        await media.refreshAllContentFilters()
+    }
 
     private func cancelDisplayRestore() {
         restoreTask?.cancel()
@@ -228,7 +256,22 @@ final class HostController {
             case ("GET", "/api/status"):
                 let system = await PlatformStatusCache.shared.snapshot()
                 let sessions = await media.sessionSummaries()
-                response = buildStatusPayload(req, sessions: sessions, system: system)
+                let privacyOn = privacyScreenEnabled()
+                response = buildStatusPayload(req, sessions: sessions, system: system, privacyScreen: privacyOn)
+            case ("GET", "/api/privacy-screen"):
+                let privacyOn = privacyScreenEnabled()
+                response = ["supported": true, "enabled": privacyOn]
+            case ("POST", "/api/privacy-screen"):
+                let body = try JSONObject.decode(req.body)
+                guard let enabled = JSONObject.bool(body, "enabled") else {
+                    throw PlatformError("Supply enabled (boolean).", status: 400)
+                }
+                if enabled && media.sessionCount == 0 {
+                    throw PlatformError("An active remote session is required to enable privacy screen.", status: 409)
+                }
+                try await setPrivacyScreen(enabled)
+                let privacyOn = privacyScreenEnabled()
+                response = ["supported": true, "enabled": privacyOn]
             case ("GET", "/api/peers"):
                 guard !req.direct else { throw PlatformError("Tailnet access required.", status: 403) }
                 guard let access, access.online else {

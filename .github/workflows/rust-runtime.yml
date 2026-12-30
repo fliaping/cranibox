@@ -565,6 +565,84 @@ jobs:
         with:
           name: resource-baseline
           path: target/resource-baseline.json
+  android:
+    name: Android phone app (arm64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: android-arm64
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Stamp the published version
+        env:
+          CRANIBOX_RETRY_TAG: ${{ inputs.release_tag }}
+        run: echo "CRANIBOX_BUILD_VERSION=$(python3 scripts/release/build-version.py)" >> "$GITHUB_ENV"
+      - name: Install Android build tools
+        run: sdkmanager --install 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018'
+      - name: Build ARM64 native node
+        working-directory: apps/node-android
+        env:
+          PICOCLAW_SRC: ${{ runner.temp }}/picoclaw
+        run: ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018" ./build-native.sh
+      - name: Prepare Android signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_SIGNING_KEYSTORE_BASE64 }}
+          CRANIBOX_RETRY_TAG: ${{ inputs.release_tag }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/cranibox-android.jks"
+            chmod 600 "$RUNNER_TEMP/cranibox-android.jks"
+            echo "CRANIBOX_ANDROID_KEYSTORE=$RUNNER_TEMP/cranibox-android.jks" >> "$GITHUB_ENV"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* || -n "$CRANIBOX_RETRY_TAG" ]]; then
+            echo "::error::ANDROID_SIGNING_KEYSTORE_BASE64 is required for release builds."
+            exit 1
+          fi
+      - name: Test and build release APK
+        working-directory: apps/node-android
+        env:
+          CRANIBOX_ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_SIGNING_STORE_PASSWORD }}
+          CRANIBOX_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_SIGNING_KEY_ALIAS }}
+          CRANIBOX_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_SIGNING_KEY_PASSWORD }}
+        run: ./gradlew :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleRelease --console=plain
+      - name: Verify APK signing fingerprint and stage release asset
+        run: |
+          set -euo pipefail
+          apk="apps/node-android/app/build/outputs/apk/release/app-release.apk"
+          if [ -n "${CRANIBOX_ANDROID_KEYSTORE:-}" ]; then
+            EXPECTED="d5987af499c04e8664bfb41f092b4a9f82c0b461fe12bcab5079e69f457b36e2"
+            CERT_OUT="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk")"
+            echo "$CERT_OUT"
+            echo "$CERT_OUT" | grep -qi "$EXPECTED"
+          fi
+          mkdir -p "$RUNNER_TEMP/android"
+          cp "$apk" "$RUNNER_TEMP/android/cranibox-android-${CRANIBOX_BUILD_VERSION}-arm64.apk"
+      - name: Clean up signing keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/cranibox-android.jks"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cranibox-android-arm64
+          path: ${{ runner.temp }}/android/cranibox-android-${{ env.CRANIBOX_BUILD_VERSION }}-arm64.apk
+          retention-days: 14
+          if-no-files-found: error
   release:
     name: Sign distribution and publish release tags
     if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && inputs.release_tag != '') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.CRANIBOX_PUBLISH_NPM == 'true')
@@ -573,7 +651,7 @@ jobs:
       CRANIBOX_RETRY_TAG: ${{ github.ref == 'refs/heads/main' && inputs.release_tag || '' }}
     outputs:
       version: ${{ steps.version.outputs.version }}
-    needs: [desktop, cli, native, quality, linux-integration, resources, wayland, distribution-tests, linux-arm64]
+    needs: [desktop, cli, native, quality, linux-integration, resources, wayland, distribution-tests, linux-arm64, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write

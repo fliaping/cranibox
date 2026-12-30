@@ -193,6 +193,38 @@ async function startViewer() {
     $('sound').title = active ? t('toolbar.mute') : t('toolbar.unmute');
   }
 
+  function refreshPrivacy() {
+    const btn = $('privacyButton');
+    if (!btn) return;
+    const supported = Boolean(host?.privacyScreenSupported);
+    btn.hidden = !supported;
+    if (!supported) return;
+    const active = Boolean(host?.privacyScreen);
+    setLabel('privacyButton', t('toolbar.privacy'));
+    btn.setAttribute('aria-pressed', String(active));
+    btn.title = active ? t('toolbar.privacyOn') : t('toolbar.privacyOff');
+  }
+
+  const privacyBtn = $('privacyButton');
+  if (privacyBtn) {
+    privacyBtn.onclick = async () => {
+      if (!host?.privacyScreenSupported || privacyBtn.disabled) return;
+      const enable = !host.privacyScreen;
+      privacyBtn.disabled = true;
+      try {
+        const res = await api('/api/privacy-screen', 'POST', { enabled: enable });
+        host.privacyScreen = Boolean(res?.enabled);
+        refreshPrivacy();
+        transfer?.showToast?.(t(host.privacyScreen ? 'privacy.enabledToast' : 'privacy.disabledToast'), 2600);
+      } catch (error) {
+        transfer?.showToast?.(error?.message || t('privacy.failed'), 3200);
+      } finally {
+        privacyBtn.disabled = false;
+        restoreStageFocus(privacyBtn);
+      }
+    };
+  }
+
   $('sound').onclick = async () => {
     const activeSession = getCurrent();
     if (!prefs || !activeSession?.id) return;
@@ -525,6 +557,7 @@ async function startViewer() {
     refreshBadges();
     refreshTouchMode();
     refreshSound();
+    refreshPrivacy();
     overlay.resetWeakNetworkDetector();
     overlay.refreshHud();
     if (
@@ -830,6 +863,7 @@ async function startViewer() {
     displaySwitcher?.refresh();
     refreshBadges();
     if (prefs) refreshSound();
+    refreshPrivacy();
     refreshPin();
     const activeFS = Boolean(document.fullscreenElement);
     setLabel('full', activeFS ? t('toolbar.exitFullscreen') : t('toolbar.fullscreen'));

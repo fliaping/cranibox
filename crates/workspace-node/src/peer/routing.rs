@@ -94,6 +94,15 @@ pub(super) struct DirectProbe {
     retry_after: Duration,
 }
 
+/// A "direct" path whose RTT is at least this slow (e.g. phone VPN/proxy detour)
+/// may be bypassed by an own-device hop that is at least 3× faster and saves 150 ms.
+const DEGRADED_DIRECT_RTT: u32 = 350;
+const DEGRADED_DIRECT_MIN_GAIN: u32 = 150;
+
+fn is_degraded_direct(path: &PathInfo) -> bool {
+    path.kind == PathKind::Direct && path.rtt_ms.is_some_and(|ms| ms >= DEGRADED_DIRECT_RTT)
+}
+
 impl DirectProbe {
     pub(super) fn new(now: Instant) -> Self {
         Self {
@@ -121,9 +130,10 @@ impl DirectProbe {
     }
 
     pub(super) fn allow_hop(&self, now: Instant, path: Option<&PathInfo>) -> bool {
-        let grace = match path.map(|p| p.kind) {
-            Some(PathKind::Direct) => return false,
-            Some(PathKind::Relay) => Duration::from_secs(5),
+        let grace = match path {
+            Some(p) if p.kind == PathKind::Direct && !is_degraded_direct(p) => return false,
+            Some(p) if p.kind == PathKind::Direct => Duration::from_secs(5),
+            Some(p) if p.kind == PathKind::Relay => Duration::from_secs(5),
             _ => Duration::from_secs(20),
         };
         now.duration_since(self.since) >= grace
@@ -151,9 +161,11 @@ pub fn choose(
     candidates: &[Candidate],
     current: Option<&str>,
 ) -> Option<(String, u32)> {
-    if direct.is_some_and(|p| p.kind == PathKind::Direct) {
-        return None;
-    }
+    let degraded_direct_rtt = match direct {
+        Some(p) if p.kind == PathKind::Direct && !is_degraded_direct(p) => return None,
+        Some(p) if p.kind == PathKind::Direct => p.rtt_ms,
+        _ => None,
+    };
     let relay_rtt = direct
         .filter(|p| p.kind == PathKind::Relay)
         .and_then(|p| p.rtt_ms);
@@ -167,10 +179,15 @@ pub fn choose(
         })
         // A previous hop has to qualify too, even when it is the only candidate.
         .filter(|&(_, cost)| {
-            relay_rtt.is_none_or(|relay| {
-                cost <= relay.saturating_sub(MIN_GAIN)
-                    && u64::from(cost) * 4 <= u64::from(relay) * 3
-            })
+            if let Some(slow_direct) = degraded_direct_rtt {
+                cost <= slow_direct.saturating_sub(DEGRADED_DIRECT_MIN_GAIN)
+                    && u64::from(cost) * 3 <= u64::from(slow_direct)
+            } else {
+                relay_rtt.is_none_or(|relay| {
+                    cost <= relay.saturating_sub(MIN_GAIN)
+                        && u64::from(cost) * 4 <= u64::from(relay) * 3
+                })
+            }
         })
         .collect();
     costs.sort_by_key(|(_, cost)| *cost);
@@ -189,7 +206,9 @@ pub(super) fn effective_path(
     hop: Option<&(String, u32)>,
 ) -> Option<PathInfo> {
     match (own, hop) {
-        (Some(path), _) if path.kind == PathKind::Direct => Some(path),
+        (Some(path), _) if path.kind == PathKind::Direct && !is_degraded_direct(&path) => {
+            Some(path)
+        }
         (_, Some((via, cost))) => Some(hop_path(via, *cost)),
         (path, None) => path,
     }
@@ -314,6 +333,25 @@ mod tests {
             choose(relay.as_ref(), &c, Some("mini")),
             Some(("server".into(), 12))
         );
+    }
+
+    #[test]
+    fn degraded_direct_path_falls_back_to_much_faster_own_device_hop() {
+        let c = [candidate("mbp", 51, 8)];
+        let degraded = path(PathKind::Direct, 554);
+        assert_eq!(
+            choose(degraded.as_ref(), &c, None),
+            Some(("mbp".into(), 61))
+        );
+        assert_eq!(
+            effective_path(degraded.clone(), Some(&("mbp".into(), 61))),
+            Some(hop_path("mbp", 61))
+        );
+        // A normal direct path below the threshold stays direct.
+        assert_eq!(choose(path(PathKind::Direct, 150).as_ref(), &c, None), None);
+        // A degraded direct path is still kept if the hop is not at least 3× faster.
+        let slow_hop = [candidate("slow", 120, 120)];
+        assert_eq!(choose(degraded.as_ref(), &slow_hop, None), None);
     }
 
     #[test]

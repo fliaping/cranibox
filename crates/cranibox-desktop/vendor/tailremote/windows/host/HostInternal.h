@@ -1,5 +1,6 @@
 #pragma once
 #include "DirectNetwork.h"
+#include "PrivacyScreen.h"
 #include "rtc/Session.h"
 #include "Tailnet.h"
 #include "transfer/Transfer.h"
@@ -50,6 +51,7 @@ struct HostState {
     AuthFailures authFailures;
     Rtc rtc;
     Transfer transfer;
+    PrivacyScreen privacyScreen;
     SessionMap sessions;
     bool restorePending = false;
     std::optional<std::chrono::steady_clock::time_point> idleSince;

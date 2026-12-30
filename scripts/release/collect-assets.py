@@ -25,6 +25,9 @@ def collect(artifacts, output, installers=False, root=ROOT):
         for directory in sorted(artifacts.glob("cranibox-desktop-*")):
             files += [(file, False) for file in sorted(directory.rglob("*"))
                       if file.is_file() and file.name.endswith((".dmg", ".exe", ".deb", ".AppImage", ".app.tar.gz"))]
+        for directory in sorted(artifacts.glob("cranibox-android-*")):
+            files += [(file, False) for file in sorted(directory.rglob("*"))
+                      if file.is_file() and file.name.endswith(".apk")]
     notices = desktop_notices(root)
     for notice in notices.values():
         if not notice.is_file():

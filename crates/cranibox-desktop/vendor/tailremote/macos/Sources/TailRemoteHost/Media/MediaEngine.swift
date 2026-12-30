@@ -346,6 +346,17 @@ final class MediaEngine {
         }
     }
 
+    func refreshAllContentFilters() async {
+        for (id, session) in Array(sessions) {
+            _ = try? await session.serializedSwitch { [weak self] in
+                guard let self, self.sessions[id] === session else { return }
+                try await session.waitUntilPrepared()
+                guard self.sessions[id] === session else { return }
+                try await session.capture.refreshContentFilter()
+            }
+        }
+    }
+
     func broadcast(_ text: String) {
         for session in sessions.values {
             session.sendMessage(text)

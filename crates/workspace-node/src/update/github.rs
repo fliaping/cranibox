@@ -22,6 +22,9 @@ pub(super) fn filename(package: &str, version: &str) -> Result<String> {
         Some("desktop-darwin-x64") => format!("Cranibox_{version}_x64.app.tar.gz"),
         Some("desktop-linux-x64-gnu") => format!("Cranibox_{version}_amd64.AppImage"),
         Some("desktop-win32-x64") => format!("Cranibox_{version}_x64-setup.exe"),
+        Some("android-arm64") | Some("desktop-android-arm64") => {
+            format!("cranibox-android-{version}-arm64.apk")
+        }
         _ => bail!("Unsupported GitHub package {package}"),
     };
     Ok(name)

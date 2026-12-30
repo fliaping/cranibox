@@ -348,9 +348,12 @@ mod tests {
     }
 
     fn http_post(addr: SocketAddr, path: &str) -> String {
+        http_post_json(addr, path, "{}")
+    }
+
+    fn http_post_json(addr: SocketAddr, path: &str, payload: &str) -> String {
         let mut post = TcpStream::connect_timeout(&addr, Duration::from_secs(3)).unwrap();
         post.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-        let payload = "{}";
         let req = format!(
             "POST {path} HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
             payload.len(),
@@ -419,6 +422,27 @@ mod tests {
         assert!(
             offer_resp.starts_with("HTTP/1.1 400"),
             "expected 400 Invalid offer payload (not 403), got: {offer_resp}"
+        );
+
+        // 6. Privacy screen metadata, toolbar UI, and session guard
+        assert_eq!(status["privacyScreenSupported"], true);
+        assert_eq!(status["privacyScreen"], false);
+        assert!(index_resp.contains("id=\"privacyButton\""));
+        assert!(i18n.get("toolbar.privacy").is_some());
+        let privacy_get = http_get(addr, "/api/privacy-screen");
+        assert!(privacy_get.starts_with("HTTP/1.1 200"), "{privacy_get}");
+        assert!(privacy_get.contains("\"supported\":true"));
+        assert!(privacy_get.contains("\"enabled\":false"));
+        let privacy_enable_no_session =
+            http_post_json(addr, "/api/privacy-screen", "{\"enabled\":true}");
+        assert!(
+            privacy_enable_no_session.starts_with("HTTP/1.1 409"),
+            "expected 409 without active session, got: {privacy_enable_no_session}"
+        );
+        let privacy_disable = http_post_json(addr, "/api/privacy-screen", "{\"enabled\":false}");
+        assert!(
+            privacy_disable.starts_with("HTTP/1.1 200"),
+            "{privacy_disable}"
         );
 
         drop(host);

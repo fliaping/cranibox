@@ -7,10 +7,13 @@ const opening = new Set<string>();
 
 /** Leave the current console mounted. Only the desktop service gets a new window. */
 export function useOpenDesktop() {
-  const { t, setNotice } = useApp();
+  const { t, setNotice, devices } = useApp();
   return useCallback(async (node: string, mode: "window" | "browser" = "window") => {
     if (inAndroidApp()) {
-      window.location.hash = "/app/device/" + encodeURIComponent(node) + "/desktop";
+      const target = devices.find(item => item.node_id === node);
+      const name = target?.name?.trim() || "";
+      const query = "node=" + encodeURIComponent(node) + (name ? "&name=" + encodeURIComponent(name) : "");
+      window.location.href = "/__cranibox/android/desktop?" + query;
       return;
     }
     if (opening.has(node)) return;
