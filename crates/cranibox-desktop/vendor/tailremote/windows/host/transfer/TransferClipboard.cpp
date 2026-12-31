@@ -402,31 +402,6 @@ std::vector<uint8_t> extractOpenClipboardImagePng() {
 
 } // namespace
 
-namespace transfer_detail {
-
-ClipboardTextStatus decodeBoundedUtf16ToUtf8(const wchar_t* wptr, size_t maxWchars,
-                                             size_t maxUtf8Bytes, std::string& out) {
-    out.clear();
-    if (!wptr || maxWchars == 0) return ClipboardTextStatus::Empty;
-    const size_t scanLimit = std::min<size_t>(maxWchars, maxUtf8Bytes + 1);
-    const size_t wlen = wcsnlen(wptr, scanLimit);
-    if (wlen == 0) return ClipboardTextStatus::Empty;
-    if (wlen > maxUtf8Bytes) return ClipboardTextStatus::TooLarge;
-    const int utf8Len = WideCharToMultiByte(CP_UTF8, 0, wptr, static_cast<int>(wlen), nullptr, 0, nullptr, nullptr);
-    if (utf8Len <= 0) return ClipboardTextStatus::Empty;
-    if (static_cast<size_t>(utf8Len) > maxUtf8Bytes) return ClipboardTextStatus::TooLarge;
-    out.resize(static_cast<size_t>(utf8Len));
-    const int written = WideCharToMultiByte(CP_UTF8, 0, wptr, static_cast<int>(wlen), out.data(), utf8Len, nullptr, nullptr);
-    if (written <= 0) {
-        out.clear();
-        return ClipboardTextStatus::Empty;
-    }
-    out.resize(static_cast<size_t>(written));
-    return ClipboardTextStatus::Ok;
-}
-
-} // namespace transfer_detail
-
 void Transfer::syncSequence() {
     std::lock_guard lock(mutex_);
     lastSeq_ = GetClipboardSequenceNumber();

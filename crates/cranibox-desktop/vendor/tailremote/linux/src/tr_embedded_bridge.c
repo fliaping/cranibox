@@ -3,6 +3,12 @@
 #include <stdio.h>
 #include <string.h>
 
+/* [CraniBox] CraniBox owns updates; stub out TailRemote's self-update refresh hook. */
+void tr_host_request_update_refresh(tr_host_t *host)
+{
+    (void)host;
+}
+
 static void write_err(const char *msg, char *buf, size_t cap)
 {
     if (!buf || cap == 0) {
