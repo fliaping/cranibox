@@ -878,7 +878,7 @@ async fn desktop_extend(state: &State, headers: &HeaderMap, body: Value) -> Resu
         .api(&target)?;
     let remote = api
         .post(
-            &format!("/nodes/{target}/desktop/extend"),
+            &format!("/api/v1/nodes/{target}/desktop/extend"),
             json!({
                 "display": display_key,
                 "host_name": host_name,
