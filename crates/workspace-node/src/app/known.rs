@@ -74,8 +74,16 @@ impl Known {
         self.os_version = text("os_version").or(self.os_version.take());
         self.model = text("model").or(self.model.take());
         for key in [
-            "desktop", "computer", "browser", "exec", "terminal", "projects", "messages",
-            "activity", "spaces",
+            "desktop",
+            "physical_display",
+            "computer",
+            "browser",
+            "exec",
+            "terminal",
+            "projects",
+            "messages",
+            "activity",
+            "spaces",
         ] {
             if let Some(offered) = node[key].as_bool() {
                 self.offers.insert(key.to_owned(), offered);

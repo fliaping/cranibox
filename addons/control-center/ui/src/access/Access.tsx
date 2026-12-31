@@ -1,3 +1,4 @@
+import { MonitorOff, MonitorUp } from 'lucide-react';
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { Link } from 'react-router-dom';
 import { useApp } from '../app/store';
@@ -5,6 +6,7 @@ import { useTerminalDevices } from '../app/targets';
 import { FilePermissions } from '../app/Files';
 import { Alert, capabilityName, Card, formatDeviceLabel, isThis, Pill } from '../app/ui';
 import type { Device } from '../personal/api';
+import { request as workspaceRequest } from '../workspace';
 import { accessWaits, subscribeAccessWaits, type AccessWait } from './request';
 import { RemoteBanner } from './Remote';
 import { capabilities, defaultModes, grantScopes, groups, labelName, operationName, reviewSource, riskName, riskTone, ruleName, scopeName, verdictName, verdictTone, type AccessRequest, type AuditEntry, jevPresets, jevRanges, type JevThresholds, type AuditView, type Capability, type GrantScope, type Mode, type Modes, type OperationDetail, type Review, type ReviewBackend, type ReviewState, type Sensitivity } from './types';
@@ -519,11 +521,22 @@ export function AccessSurfaces() {
     catch (problem) { setError(problem instanceof Error ? problem.message : String(problem)); }
     finally { setDecided(ids => [...ids, ...done]); await refresh(); setBusy(false); }
   }
+  const extendTarget = access?.extending_to || '';
   const sessions = new Map<string, NonNullable<typeof access>['sessions']>();
-  for (const session of access?.sessions || []) sessions.set(session.from, [...(sessions.get(session.from) || []), session]);
+  for (const session of access?.sessions || []) {
+    if (extendTarget && session.from === extendTarget && session.capability === 'desktop') continue;
+    sessions.set(session.from, [...(sessions.get(session.from) || []), session]);
+  }
+  async function stopExtend() {
+    setBusy(true); setError('');
+    try { await workspaceRequest('/api/desktop/extend', { action: 'stop' }, { timeoutMs: 15000 }); await refresh(); }
+    catch (problem) { setError(problem instanceof Error ? problem.message : String(problem)); }
+    finally { setBusy(false); }
+  }
   return <div className="cx-access-surfaces">
     {serviceState.kind === 'online' && accessError && <Alert action={<button className="cx-btn small" onClick={() => void refresh()}>{t('重试', 'Retry')}</button>}>{t('无法读取访问状态：', 'Unable to read access status: ')}{accessError}</Alert>}
     {pending.length > 0 && <div className="cx-access-banner" role="status">{t(pending.length + ' 个访问请求等待你批准', pending.length + ' access request(s) need your approval')}</div>}
+    {extendTarget && <div className="cx-access-banner cx-extend-banner" role="status"><span className="cx-extend-banner-text"><MonitorUp size={16} aria-hidden="true" /><span>{t('正在扩展屏幕到 ' + displayName(extendTarget), 'Extending screen to ' + displayName(extendTarget))}</span></span><div className="cx-actions"><button className="cx-btn small" disabled={busy} onClick={() => void stopExtend()}><MonitorOff size={14} aria-hidden="true" />{t('断开扩展屏', 'Stop extending')}</button></div></div>}
     {!!sessions.size && <div className="cx-access-banner" role="status"><span>{[...sessions].map(([node, items]) => t(displayName(node) + ' 正在使用 ', displayName(node) + ' is using ') + [...new Set(items.map(item => capabilityName(item.capability, t)))].join(' · ')).join('；')}</span><div className="cx-actions"><button className="cx-btn small danger" disabled={busy} onClick={async () => { setBusy(true); try { await api.call('POST', '/access/revoke', {}); await refresh(); } catch (problem) { setError(String(problem)); } finally { setBusy(false); } }}>{t('全部断开', 'Disconnect all')}</button><Link className="cx-btn small" to="/app/access-log">{t('操作记录', 'Operation log')}</Link></div></div>}
     {error && !pending.length && <Alert>{error}</Alert>}
     <RequesterStatus />

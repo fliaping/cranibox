@@ -289,11 +289,13 @@ async fn nodes(
     };
     // This device's own alias is what it calls itself, including to guests.
     let name = crate::app::known::advertised_name(&app.path, &app.node);
+    let physical_display = desktop::has_physical_display(&app.path).await;
     let mut answer = json!({"nodes":[{"id":app.node,"name":name,"labels":labels,"online":true,"os":info.os,
         "os_version":info.os_version,"model":info.model,"kind":info.kind,
         "arch":info.arch,"terminal":caller.grant.permissions.terminals,
         "terminal_sessions":caller.grant.permissions.terminals,"exec":caller.grant.permissions.exec,
         "projects":caller.grant.permissions.projects,"desktop":caller.grant.permissions.desktop && Config::read(&app.path).is_ok_and(|c| c.desktop.is_some()),
+        "physical_display":physical_display,
         "computer":caller.grant.permissions.computer && Config::read(&app.path).is_ok_and(|c| c.computer.is_some()),
         "browser":caller.grant.permissions.browser && Config::read(&app.path).is_ok_and(|c| c.browser.is_some()),
         "messages":caller.grant.permissions.messages,

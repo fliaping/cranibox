@@ -18,6 +18,8 @@
 .cx-access-log { list-style: none; padding: 0; }
 .cx-access-log li { padding: 12px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
 .cx-access-banner { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 44px; padding: 6px 8px 6px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; font-size: var(--text-sm); overflow-wrap: anywhere; }
+.cx-extend-banner { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.cx-extend-banner-text { display: inline-flex; align-items: center; gap: 8px; font-weight: 500; }
 .cx-access-banner small { display: block; margin-top: 4px; }
 .cx-access-surfaces { display: grid; gap: 8px; }
 .cx-main > .cx-access-surfaces { position: sticky; top: var(--topbar-height); z-index: 14; background: var(--bg); flex-shrink: 0; padding: 8px var(--page-gutter) 0; max-height: 40vh; overflow: auto; }

@@ -111,6 +111,9 @@ pub struct DeviceCaps {
     /// An advertised capability, configured through access policy on the target.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub update: bool,
+    /// Whether this device has a physical monitor and desktop app shell able to show an extended screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub physical_display: Option<bool>,
     pub llm: bool,
     pub vault: bool,
 }

@@ -1,5 +1,6 @@
 import { Check, MonitorOff, MonitorUp, Play } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import type { Device } from "../personal/api";
 import { request } from "../workspace";
 import { inAndroidApp } from "./shell";
 import { useApp } from "./store";
@@ -21,12 +22,24 @@ const PRESETS = [
   { key: "3840x2160", width: 3840, height: 2160, cn: "3840 × 2160（4K 超清）", en: "3840 × 2160 (4K UHD)" },
 ] as const;
 
+/** Only desktop devices of the same identity with a real physical monitor can serve as an extended screen. */
+export function canExtendToDevice(device: Device): boolean {
+  if (isThis(device) || device.same_identity === false) return false;
+  if (device.caps.physical_display === false) return false;
+  if (device.caps.physical_display === true) return true;
+  if (device.caps.desktop === false) return false;
+  if (device.kind === "phone" || device.kind === "server") return false;
+  const os = (device.os || "").toLowerCase();
+  if (os === "android" || os === "ios") return false;
+  return os === "macos" || os === "windows";
+}
+
 export function openExtendScreen(targetNode?: string) {
   window.dispatchEvent(new CustomEvent(EVENT_NAME, { detail: { targetNode: targetNode || "" } }));
 }
 
 export function ExtendScreenSheet() {
-  const { t, devices, deviceName, setNotice } = useApp();
+  const { t, devices, deviceName, setNotice, refresh } = useApp();
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState("");
   const [preset, setPreset] = useState<string>("1920x1080");
@@ -36,11 +49,13 @@ export function ExtendScreenSheet() {
   const [error, setError] = useState("");
 
   const candidates = useMemo(
-    () => devices.filter(d => !isThis(d) && d.same_identity !== false),
+    () => devices
+      .filter(d => !isThis(d) && d.same_identity !== false)
+      .sort((a, b) => Number(canExtendToDevice(b)) - Number(canExtendToDevice(a)) || Number(b.online) - Number(a.online) || a.name.localeCompare(b.name)),
     [devices],
   );
-  const onlineCandidates = useMemo(
-    () => candidates.filter(d => d.online),
+  const selectableOnline = useMemo(
+    () => candidates.filter(d => d.online && canExtendToDevice(d)),
     [candidates],
   );
 
@@ -69,21 +84,21 @@ export function ExtendScreenSheet() {
 
   useEffect(() => {
     if (!open) return;
-    if (selected && onlineCandidates.some(d => d.node_id === selected)) return;
-    if (status?.activeTarget && onlineCandidates.some(d => d.node_id === status.activeTarget)) {
+    if (selected && selectableOnline.some(d => d.node_id === selected)) return;
+    if (status?.activeTarget && selectableOnline.some(d => d.node_id === status.activeTarget)) {
       setSelected(status.activeTarget);
       return;
     }
-    setSelected(onlineCandidates[0]?.node_id || candidates[0]?.node_id || "");
-  }, [open, selected, onlineCandidates, candidates, status?.activeTarget]);
+    setSelected(selectableOnline[0]?.node_id || "");
+  }, [open, selected, selectableOnline, status?.activeTarget]);
 
   if (!open) return null;
 
-  const chosen = candidates.find(d => d.node_id === selected);
+  const chosen = selectableOnline.find(d => d.node_id === selected);
   const size = PRESETS.find(p => p.key === preset) || PRESETS[0];
 
   async function startExtend() {
-    if (!chosen || !chosen.online || busy) return;
+    if (!chosen || !chosen.online || !canExtendToDevice(chosen) || busy) return;
     setBusy(true);
     setError("");
     try {
@@ -100,6 +115,7 @@ export function ExtendScreenSheet() {
         "Extended this screen to " + label + ". Move your local mouse across the edge to use it.",
       ));
       await loadStatus();
+      await refresh();
       setOpen(false);
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : String(problem));
@@ -116,6 +132,7 @@ export function ExtendScreenSheet() {
       await request("/api/desktop/extend", { action: "stop" }, { timeoutMs: 15000 });
       setNotice(t("已断开扩展屏并移除虚拟显示器。", "Stopped extended display and removed virtual screen."));
       await loadStatus();
+      await refresh();
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : String(problem));
     } finally {
@@ -131,17 +148,17 @@ export function ExtendScreenSheet() {
     <div className="cx-stack">
       <p className="cx-muted cx-small">
         {t(
-          "在本机创建一块独立虚拟屏，并自动在另一台设备的 CraniBox 窗口中打开。本机物理屏保持正常亮屏（不触发隐私黑屏），鼠标滑出屏幕边缘即可无缝跨屏操作。",
-          "Creates a virtual display on this computer and opens it on another device's CraniBox window. Your local display stays active (no privacy blackout) and your physical mouse slides across seamlessly.",
+          "在本机创建一块独立虚拟屏，并自动在另一台带物理屏幕的电脑上打开。本机物理屏保持正常亮屏（不触发隐私黑屏），鼠标滑出屏幕边缘即可无缝跨屏操作。",
+          "Creates a virtual display on this computer and opens it on another computer with a physical monitor. Your local display stays active (no privacy blackout) and your physical mouse slides across seamlessly.",
         )}
       </p>
 
       {status?.activeVirtualDisplay && <Alert tone="info" action={
         <button type="button" className="cx-btn small" disabled={busy} onClick={() => void stopExtend()}>
-          <MonitorOff size={14} aria-hidden="true" />{t("停止扩展", "Stop extending")}
+          <MonitorOff size={14} aria-hidden="true" />{t("断开扩展屏", "Stop extending")}
         </button>
       }>
-        <strong>{t("虚拟扩展屏已开启", "Extended virtual display active")}</strong>
+        <strong>{t("正在扩展屏幕", "Extended screen active")}</strong>
         {status.activeTarget && <> · {deviceName(status.activeTarget)}</>}
       </Alert>}
 
@@ -164,20 +181,24 @@ export function ExtendScreenSheet() {
           <div className="cx-stack" style={{ gap: 6 }}>
             {candidates.map(item => {
               const info = formatDeviceLabel(item.name, item.node_id, t);
-              const isSelected = chosen?.node_id === item.node_id;
+              const eligible = canExtendToDevice(item);
+              const disabled = busy || !item.online || !eligible;
+              const isSelected = eligible && chosen?.node_id === item.node_id;
               return <button
                 key={item.node_id}
                 type="button"
-                disabled={busy || !item.online}
+                disabled={disabled}
                 className={"cx-btn" + (isSelected ? " primary" : "")}
                 style={{ justifyContent: "flex-start", textAlign: "left", padding: "10px 12px", width: "100%" }}
-                onClick={() => setSelected(item.node_id)}
+                onClick={() => { if (eligible && item.online) setSelected(item.node_id); }}
               >
                 <DeviceIcon device={item} size={18} />
                 <span className="cx-grow" style={{ display: "flex", flexDirection: "column", gap: 2 }}>
                   <span>{info.label}</span>
                   <small style={{ opacity: 0.78 }}>
-                    {item.online ? pathLabel(item, t, deviceName) : t("离线", "Offline")}
+                    {!eligible
+                      ? t("无物理屏幕 · 不支持作为扩展屏", "No physical display · Not supported")
+                      : item.online ? pathLabel(item, t, deviceName) : t("离线", "Offline")}
                   </small>
                 </span>
                 {status?.activeTarget === item.node_id && <Pill tone="accent">{t("扩展中", "Active")}</Pill>}

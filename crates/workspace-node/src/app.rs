@@ -598,6 +598,11 @@ impl AppApi for Service {
                     activity: true,
                     spaces: true,
                     update: own || remembered.offers.get("update") == Some(&true),
+                    physical_display: if own {
+                        None
+                    } else {
+                        remembered.offers.get("physical_display").copied()
+                    },
                     llm: true,
                     vault: true,
                 };
@@ -760,6 +765,7 @@ impl AppApi for Service {
                     activity: offers("activity"),
                     spaces: false,
                     update: remembered.offers.get("update") == Some(&true),
+                    physical_display: remembered.offers.get("physical_display").copied(),
                     ..Default::default()
                 },
                 os: remembered.os,
@@ -1018,6 +1024,7 @@ fn caps(p: &peers::config::Permissions) -> DeviceCaps {
         activity: p.activity,
         spaces: p.spaces,
         update: false,
+        physical_display: None,
         llm: p.llm,
         vault: p.vault,
     }

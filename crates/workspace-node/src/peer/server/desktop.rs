@@ -263,6 +263,52 @@ async fn relay(
     Ok(response)
 }
 
+/// Whether this device is running the desktop app shell AND has at least one physical
+/// (non-virtual) display connected, so it can act as an extended-display receiver.
+pub(crate) async fn has_physical_display(peers: &std::path::Path) -> bool {
+    let has_shell = crate::web::http_shell::HttpShell::from_env()
+        .ok()
+        .flatten()
+        .is_some();
+    if !has_shell {
+        return false;
+    }
+    let Ok(config) = Config::read(peers) else {
+        return false;
+    };
+    let Some(desktop) = config.desktop else {
+        return false;
+    };
+    if desktop.protocol != DesktopProtocol::Tailremote {
+        return false;
+    }
+    let addr = if cranibox_desktop::windows_service_mode() {
+        let state_dir = peers.parent().unwrap_or(std::path::Path::new("."));
+        cranibox_desktop::resolve_service_tailremote_addr(state_dir)
+            .await
+            .unwrap_or(desktop.address)
+    } else {
+        desktop.address
+    };
+    let Ok(http) = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_millis(800))
+        .build()
+    else {
+        return false;
+    };
+    let Ok(resp) = http.get(format!("http://{addr}/api/status")).send().await else {
+        return false;
+    };
+    let Ok(status) = resp.json::<Value>().await else {
+        return false;
+    };
+    status["displays"].as_array().is_some_and(|arr| {
+        arr.iter()
+            .any(|d| d["isVirtual"].as_bool() != Some(true) && d["id"].as_str() != Some("WinDisc"))
+    })
+}
+
 #[derive(serde::Deserialize)]
 pub(super) struct ExtendRequest {
     #[serde(default)]
@@ -315,6 +361,12 @@ pub(super) async fn extend(
             "closed": true,
             "host": caller.node,
         })));
+    }
+    if !has_physical_display(&app.path).await {
+        return Err(failure(
+            StatusCode::CONFLICT,
+            "目标设备没有检测到物理屏幕，不支持作为扩展屏显示。",
+        ));
     }
 
     let display = req

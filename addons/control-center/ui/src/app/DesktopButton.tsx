@@ -1,6 +1,6 @@
 import { AppWindow, ChevronDown, Globe, Monitor, MonitorUp } from "lucide-react";
 import { TerminalMenu as ActionMenu } from "../terminal/TerminalMenu";
-import { openExtendScreen } from "./ExtendScreen";
+import { canExtendToDevice, openExtendScreen } from "./ExtendScreen";
 import { inAndroidApp } from "./shell";
 import { useApp } from "./store";
 import { useOpenDesktop } from "./useOpenDesktop";
@@ -15,7 +15,9 @@ type Props = {
 
 /** The embedded viewer releases its session before handing off to another window. */
 export function DesktopButton({ node, variant = "detail", disabled, onWindow, onBrowser }: Props) {
-  const { t } = useApp();
+  const { t, devices } = useApp();
+  const targetDevice = devices.find(item => item.node_id === node);
+  const canExtend = targetDevice ? canExtendToDevice(targetDevice) : false;
   const openDesktop = useOpenDesktop();
   const openWindow = onWindow ?? (() => openDesktop(node));
   const openBrowser = onBrowser ?? (() => openDesktop(node, "browser"));
@@ -44,9 +46,9 @@ export function DesktopButton({ node, variant = "detail", disabled, onWindow, on
       <button type="button" role="menuitem" disabled={disabled} onClick={openBrowser}>
         <Globe size={16} aria-hidden="true" />{t("在浏览器中打开", "Open in browser")}
       </button>
-      <button type="button" role="menuitem" disabled={disabled} onClick={() => openExtendScreen(node)}>
+      {canExtend && <button type="button" role="menuitem" disabled={disabled} onClick={() => openExtendScreen(node)}>
         <MonitorUp size={16} aria-hidden="true" />{t("将本机屏幕扩展到此设备", "Extend this screen here")}
-      </button>
+      </button>}
     </ActionMenu>
   </div>;
 }

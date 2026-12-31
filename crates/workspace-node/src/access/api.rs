@@ -39,7 +39,16 @@ pub(crate) async fn route(
         return value;
     }
     match (method, path) {
-        ("GET", "/access") => serde_json::to_value(store.view().map_err(invalid)?).map_err(invalid),
+        ("GET", "/access") => {
+            let mut value =
+                serde_json::to_value(store.view().map_err(invalid)?).map_err(invalid)?;
+            if let Some(target) = crate::web::standalone::active_extend_target()
+                && let Some(obj) = value.as_object_mut()
+            {
+                obj.insert("extending_to".into(), serde_json::Value::String(target));
+            }
+            Ok(value)
+        }
         ("PUT", "/access/approvals") => {
             #[derive(Deserialize)]
             #[serde(deny_unknown_fields)]

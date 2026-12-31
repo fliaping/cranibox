@@ -725,6 +725,10 @@ fn active_extend_slot() -> &'static std::sync::Mutex<Option<String>> {
     ACTIVE_EXTEND_TARGET.get_or_init(|| std::sync::Mutex::new(None))
 }
 
+pub(crate) fn active_extend_target() -> Option<String> {
+    active_extend_slot().lock().ok().and_then(|g| g.clone())
+}
+
 async fn local_tailremote_addr(peers: &Path) -> Result<SocketAddr> {
     let config = agent_workspace_runtime::peers::config::Config::read(peers)?;
     let desktop = config
@@ -890,7 +894,12 @@ async fn desktop_extend(state: &State, headers: &HeaderMap, body: Value) -> Resu
     let api = agent_workspace_runtime::peers::Store::new(state.peers.clone())
         .route(&target)?
         .api(&target)?;
-    let remote = api
+    // Mark extend target before notifying the peer so incoming desktop-page sessions
+    // immediately present as "Extending screen" rather than "Using remote desktop".
+    if let Ok(mut g) = active_extend_slot().lock() {
+        *g = Some(target.clone());
+    }
+    let remote = match api
         .post(
             &format!("/api/v1/nodes/{target}/desktop/extend"),
             json!({
@@ -900,11 +909,18 @@ async fn desktop_extend(state: &State, headers: &HeaderMap, body: Value) -> Resu
             }),
         )
         .await
-        .context("未能打开目标设备上的扩展屏窗口（请确认目标设备已升级并运行 CraniBox 桌面应用）")?;
-
-    if let Ok(mut g) = active_extend_slot().lock() {
-        *g = Some(target.clone());
-    }
+    {
+        Ok(value) => value,
+        Err(err) => {
+            if let Ok(mut g) = active_extend_slot().lock()
+                && g.as_deref() == Some(target.as_str())
+            {
+                *g = None;
+            }
+            return Err(err)
+                .context("未能打开目标设备上的扩展屏窗口（请确认目标设备已升级并运行 CraniBox 桌面应用）");
+        }
+    };
     Ok(json!({
         "ok": true,
         "target": target,

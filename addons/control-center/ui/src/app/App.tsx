@@ -21,7 +21,7 @@ import { devicePath, Devices } from "./Home";
 import { AgentAccess, IdentitySettings } from "./Identity";
 import { NetworkPage } from "./Network";
 import { Approvals } from "./Inbox";
-import { ExtendScreenSheet, openExtendScreen } from "./ExtendScreen";
+import { canExtendToDevice, ExtendScreenSheet, openExtendScreen } from "./ExtendScreen";
 import { PairingSheet } from "./Pairing";
 import { Palette, type Command } from "./Palette";
 import { SetupGuide } from "./Setup";
@@ -197,7 +197,7 @@ export function Shell(_props: { chatUrl?: string }) {
       if (!local && !item.online) continue;
       if (item.caps.terminals !== false) result.push({ id: "terminal-" + item.node_id, group: actionGroup, label: t("在 " + name + " 打开终端", "Open a terminal on " + name), words: "terminal shell 终端", icon: SquareTerminal, run: () => openTerminal({ node: terminalNode(item), create: true }) });
       if (!local && item.caps.desktop !== false) result.push({ id: "desktop-" + item.node_id, group: actionGroup, label: t("连接 " + name + " 的桌面", "Connect to the desktop of " + name), words: "desktop screen vnc 桌面 远程", icon: Monitor, run: () => openDesktop(item.node_id) });
-      if (!local && item.same_identity !== false) result.push({ id: "extend-" + item.node_id, group: actionGroup, label: t("将本机屏幕扩展到 " + name, "Extend this screen to " + name), words: "extend display virtual sidecar 扩展屏 副屏", icon: MonitorUp, run: () => openExtendScreen(item.node_id) });
+      if (canExtendToDevice(item)) result.push({ id: "extend-" + item.node_id, group: actionGroup, label: t("将本机屏幕扩展到 " + name, "Extend this screen to " + name), words: "extend display virtual sidecar 扩展屏 副屏", icon: MonitorUp, run: () => openExtendScreen(item.node_id) });
       if (!local && item.caps.browser !== false) result.push({ id: "browser-" + item.node_id, group: actionGroup, label: t("使用 " + name + " 的浏览器", "Use the browser on " + name), words: "browser chrome 浏览器", icon: Globe, run: () => navigate(devicePath(item, "browser")) });
     }
     result.push({ id:"new-session", group:actionGroup, label:t("新建会话","New session"), words:"agent terminal 终端", icon: PanelsTopLeft, run:()=>navigate(startPath()) });
