@@ -4,6 +4,9 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#ifndef OEMRESOURCE
+#define OEMRESOURCE
+#endif
 #include <windows.h>
 #include <wtsapi32.h>
 #include <algorithm>
@@ -76,10 +79,48 @@ bool triggerWindowsLockScreen() {
     return locked;
 }
 
+bool hideSystemCursors() {
+    HINSTANCE hinst = GetModuleHandleW(nullptr);
+    static constexpr DWORD kCursorIds[] = {
+        OCR_NORMAL,
+        OCR_IBEAM,
+        OCR_WAIT,
+        OCR_CROSS,
+        OCR_UP,
+        OCR_SIZENWSE,
+        OCR_SIZENESW,
+        OCR_SIZEWE,
+        OCR_SIZENS,
+        OCR_SIZEALL,
+        OCR_NO,
+        OCR_HAND,
+        OCR_APPSTARTING,
+    };
+    BYTE andMask = 0xFF;
+    BYTE xorMask = 0x00;
+    bool anyReplaced = false;
+    for (DWORD id : kCursorIds) {
+        HCURSOR blank = CreateCursor(hinst, 0, 0, 1, 1, &andMask, &xorMask);
+        if (!blank) continue;
+        // SetSystemCursor takes ownership and destroys the handle on success.
+        if (SetSystemCursor(blank, id)) {
+            anyReplaced = true;
+        } else {
+            DestroyCursor(blank);
+        }
+    }
+    return anyReplaced;
+}
+
+void restoreSystemCursors() {
+    SystemParametersInfoW(SPI_SETCURSORS, 0, nullptr, 0);
+}
+
 struct CurtainContext {
     std::vector<HWND> windows;
     HWND watcherWindow = nullptr;
     bool active = false;
+    bool cursorHidden = false;
     bool pendingLockExit = false;
     ULONGLONG pendingLockStartMs = 0;
     std::vector<ULONGLONG> recentEscapes;
@@ -99,6 +140,10 @@ struct CurtainContext {
 
     void destroyAll() {
         cancelPendingLockExit();
+        if (cursorHidden) {
+            restoreSystemCursors();
+            cursorHidden = false;
+        }
         gEscapeTargetHwnd.store(nullptr, std::memory_order_release);
         if (keyboardHook) {
             UnhookWindowsHookEx(keyboardHook);
@@ -235,6 +280,7 @@ bool createCurtains(CurtainContext& ctx, std::string* errOut) {
         WTSRegisterSessionNotification(owner, NOTIFY_FOR_THIS_SESSION);
         ctx.hotkeyOwner = owner;
         if (!ctx.windows.empty()) {
+            ctx.cursorHidden = hideSystemCursors();
             gEscapeTargetHwnd.store(owner, std::memory_order_release);
             ctx.keyboardHook = SetWindowsHookExW(WH_KEYBOARD_LL, passiveEscapeHook, hinst, 0);
         }
@@ -438,6 +484,8 @@ void PrivacyScreen::threadMain() {
     CurtainContext ctx;
     ctx.enabledFlag = &enabled_;
     ctx.lastLocalExitTickMs = &lastLocalExitTickMs_;
+    // Crash-recovery safeguard: ensure system cursors are restored if a prior host exited abruptly.
+    restoreSystemCursors();
 
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         if (msg.hwnd == nullptr && msg.message == kMsgApply) {

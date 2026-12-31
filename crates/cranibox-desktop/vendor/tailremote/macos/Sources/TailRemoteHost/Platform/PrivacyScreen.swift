@@ -3,6 +3,20 @@ import CoreGraphics
 import Darwin
 import Foundation
 
+@_silgen_name("CGSMainConnectionID")
+private func cbCGSMainConnectionID() -> UInt32
+
+@_silgen_name("CGSSetConnectionProperty")
+private func cbCGSSetConnectionProperty(
+    _ cid: UInt32,
+    _ targetCid: UInt32,
+    _ key: CFString,
+    _ value: CFTypeRef
+) -> Int32
+
+@_silgen_name("CGCursorIsVisible")
+private func cbCursorIsVisible() -> Int32
+
 /// Full-screen black privacy curtain covering all *physical* macOS screens while a remote
 /// viewer operates the host. Virtual displays are deliberately never covered, and
 /// ScreenCaptureKit excludes these windows via `currentExcludedWindowIDs()` (with
@@ -27,6 +41,9 @@ final class PrivacyScreen: @unchecked Sendable {
 
     // Main-actor-only UI state.
     private var windows: [NSWindow] = []
+    private var cursorHideDepth: Int = 0
+    private var cursorKeepHiddenTimer: Timer?
+    private var backgroundCursorConfigured: Bool = false
     private var screenObserver: NSObjectProtocol?
     private var keyMonitor: Any?
     private var recentEscapeTimes: [TimeInterval] = []
@@ -257,9 +274,43 @@ final class PrivacyScreen: @unchecked Sendable {
         }
         windows = created
         updateExcludedIDsSnapshot(ids)
+        hideCursorOnMain()
+    }
+
+    private func hideCursorOnMain() {
+        if !backgroundCursorConfigured {
+            let cid = cbCGSMainConnectionID()
+            _ = cbCGSSetConnectionProperty(cid, cid, "SetsCursorInBackground" as CFString, kCFBooleanTrue)
+            backgroundCursorConfigured = true
+        }
+        if cursorHideDepth == 0 || cbCursorIsVisible() != 0 {
+            if CGDisplayHideCursor(kCGNullDirectDisplay) == .success {
+                cursorHideDepth += 1
+            }
+        }
+        if cursorKeepHiddenTimer == nil {
+            cursorKeepHiddenTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
+                guard let self, self.currentEnabled(), !self.windows.isEmpty else { return }
+                if cbCursorIsVisible() != 0 {
+                    if CGDisplayHideCursor(kCGNullDirectDisplay) == .success {
+                        self.cursorHideDepth += 1
+                    }
+                }
+            }
+        }
+    }
+
+    private func showCursorOnMain() {
+        cursorKeepHiddenTimer?.invalidate()
+        cursorKeepHiddenTimer = nil
+        while cursorHideDepth > 0 {
+            _ = CGDisplayShowCursor(kCGNullDirectDisplay)
+            cursorHideDepth -= 1
+        }
     }
 
     private func closeWindowsOnMain() {
+        showCursorOnMain()
         let current = windows
         windows = []
         updateExcludedIDsSnapshot([])
