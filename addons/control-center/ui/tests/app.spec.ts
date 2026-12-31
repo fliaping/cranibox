@@ -235,6 +235,12 @@ test('setup guide asks for every permission in one pass', async ({ page }) => {
   });
   await page.goto('/#/app/setup');
   await expect(page.locator('main h1')).toHaveText('Welcome to CraniBox');
+  const features = page.getByRole('region', { name: 'Core capabilities' });
+  await expect(features).toContainText('Remote desktop');
+  await expect(features).toContainText('Wireless extended screen');
+  await expect(features).toContainText('Agent Shell & remote terminals');
+  await expect(features).toContainText('Encrypted peer file transfer');
+  await expect(features).toContainText('Approvals & access governance');
   await page.getByRole('button', { name: 'Turn on all' }).click();
   await expect.poll(() => calls).toEqual(['desktop:enable', 'computer:request_permissions', 'computer:enable']);
   await page.getByRole('button', { name: 'Next' }).click();

@@ -205,6 +205,7 @@ export function Shell(_props: { chatUrl?: string }) {
       result.push({ id:"agent-"+agent.id, group:t("本机 Agent","Local agents"), label:agentNames[agent.id] || agent.id, hint:t("新建会话","New session"), agent: agent.id, icon: Bot, run:()=>navigate(startPath(agent.id)) });
     }
     result.push({ id: "add-device", group: actionGroup, label: t("添加设备", "Add device"), words: "pair 配对 invite", icon: Plus, run: () => setPairing(true) });
+    result.push({ id: "open-setup", group: actionGroup, label: t("打开新手引导与功能介绍", "Open setup & feature guide"), words: "setup guide onboarding 向导 引导 介绍", icon: ShieldCheck, run: () => navigate("/app/setup") });
     for (const item of sections) {
       result.push({ id: "section-" + item.id, group: pageGroup, label: item.label(t), icon: item.icon, run: () => navigate(item.to) });
       for (const tab of sectionTabs(item.id, t, hasWorkspace, 0, 0).slice(1)) result.push({ id: "page-" + tab.to, group: pageGroup, label: item.label(t) + " › " + tab.label, icon: tab.icon || item.icon, run: () => navigate(tab.to) });
