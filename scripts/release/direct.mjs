@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Offline release signing. Only the build host has a private key.
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -54,6 +54,20 @@ try {
   if (platform === 'android-arm64' && runtime === '-') {
     runtimeInput = join(stage, '.android-apk-marker');
     writeFileSync(runtimeInput, `cranibox-android-apk ${version}\n`);
+  }
+  if ((platform === 'darwin-arm64' || platform === 'darwin-x64') && process.platform === 'darwin') {
+    // Reject bundle-bound executables (e.g. Cranibox.app/Contents/MacOS/cranibox) whose
+    // code signature seals Info.plist and fails standalone `codesign --verify --strict`.
+    const probe = join(stage, '.verify-runtime');
+    copyFileSync(runtimeInput, probe);
+    try {
+      execFileSync('/usr/bin/codesign', ['--verify', '--strict', probe], { stdio: 'pipe' });
+    } catch (err) {
+      const detail = err?.stderr ? String(err.stderr).trim() : String(err);
+      throw Error(`Standalone macOS runtime failed codesign --verify --strict (do not pass a binary from inside Cranibox.app): ${detail}`);
+    } finally {
+      rmSync(probe, { force: true });
+    }
   }
   const manifest = JSON.stringify({format:'cranibox-release-v1',platform,version,
     runtime: archive('runtime',runtimeInput,platform === 'win32-x64' ? 'bin/cranibox.exe':'bin/cranibox'),
