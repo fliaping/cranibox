@@ -235,15 +235,17 @@ test('setup guide asks for every permission in one pass', async ({ page }) => {
   });
   await page.goto('/#/app/setup');
   await expect(page.locator('main h1')).toHaveText('Welcome to CraniBox');
+  await expect(page.getByRole('heading', { name: 'Connect your other devices' })).toBeVisible();
   const features = page.getByRole('region', { name: 'Core capabilities' });
   await expect(features).toContainText('Remote desktop');
   await expect(features).toContainText('Wireless extended screen');
   await expect(features).toContainText('Agent Shell & remote terminals');
   await expect(features).toContainText('Encrypted peer file transfer');
   await expect(features).toContainText('Approvals & access governance');
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
   await page.getByRole('button', { name: 'Turn on all' }).click();
   await expect.poll(() => calls).toEqual(['desktop:enable', 'computer:request_permissions', 'computer:enable']);
-  await page.getByRole('button', { name: 'Next' }).click();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
   await expect(page.getByRole('heading', { name: /Your identity/ })).toBeVisible();
 });
 
@@ -260,7 +262,7 @@ test('setup guide reviews the Computer Use install plan in the page', async ({ p
   });
   // Native dialogs never appear in the macOS app, so the guide must not rely on one.
   page.on('dialog', dialog => { throw new Error('native dialog: ' + dialog.message()); });
-  await page.goto('/#/app/setup');
+  await page.goto('/#/app/setup?step=permissions');
   const row = page.getByRole('listitem').filter({ hasText: 'Computer Use' });
   await row.getByRole('button', { name: 'Install…', exact: true }).click();
   const sheet = page.getByRole('dialog', { name: 'Review the install plan' });
@@ -714,7 +716,7 @@ test('can rename a device from the list and the device page', async ({ page }) =
   }
 });
 
-for (const path of ['/app/home', '/app/devices', '/app/setup', '/app/this']) {
+for (const path of ['/app/home', '/app/devices', '/app/setup?step=permissions', '/app/this']) {
   test('macOS permissions update individually without prompting on reload ' + path, async ({ page }) => {
     let screen = 'denied', control = 'denied', checks = 0;
     const requests: string[] = [];

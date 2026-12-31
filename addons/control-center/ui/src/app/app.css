@@ -343,24 +343,28 @@ kbd { font: 500 11px/1 var(--font); padding: 3px 5px; border-radius: 5px; border
 
 /* Setup guide — macOS / Linear style grouped list without nested cards */
 .cx-setup { max-width: 880px; }
-.cx-setup-features-wrap { display: grid; gap: var(--space-3); margin-bottom: var(--space-2); }
+.cx-setup-connect-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cx-setup-connect-title h3 { margin: 0; }
+.cx-setup-peer-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.cx-setup-peer-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: var(--radius-pill); background: var(--surface-raised); border: 1px solid var(--border); font-size: var(--text-xs); color: var(--text); }
+.cx-setup-features-wrap { display: grid; gap: var(--space-3); margin-top: var(--space-1); }
 .cx-setup-features-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; }
 .cx-setup-features-head strong { font-size: var(--text-md); font-weight: 640; }
 .cx-setup-features { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); }
 @media (max-width: 680px) { .cx-setup-features { grid-template-columns: minmax(0, 1fr); } }
-.cx-setup-feature { display: grid; gap: 8px; padding: 14px 16px; border-radius: var(--radius-lg); border: 1px solid var(--border); background: var(--surface); box-shadow: var(--shadow-sm); align-content: start; }
+.cx-setup-feature { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border-radius: var(--radius-lg); border: 1px solid var(--border); background: var(--surface); box-shadow: var(--shadow-sm); }
+.cx-setup-feature.wide { grid-column: 1 / -1; }
 .cx-setup-feature-top { display: flex; align-items: center; gap: 10px; }
-.cx-setup-feature-top .cx-grow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
 .cx-setup-feature-top strong { font-size: var(--text-sm); font-weight: 640; }
-.cx-setup-feature-badge { font-size: 11px; font-weight: 560; padding: 2px 7px; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--accent) 12%, var(--surface-raised)); color: var(--accent); white-space: nowrap; }
-.cx-setup-feature p { margin: 0; font-size: var(--text-xs); line-height: 1.55; }
+.cx-setup-feature p { margin: 0; font-size: var(--text-xs); line-height: 1.6; flex: 1; }
+.cx-setup-feature-foot { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--border); }
+.cx-setup-feature.wide .cx-setup-feature-foot { flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.cx-setup-feature-foot .cx-btn.small.ghost { padding-left: 0; color: var(--accent); }
+.cx-setup-where { display: inline-flex; align-items: baseline; gap: 6px; font-size: 12px; color: var(--muted); min-width: 0; }
+.cx-setup-where strong { font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 5px; background: var(--surface-raised); border: 1px solid var(--border); color: var(--text); flex-shrink: 0; }
 .cx-setup-safety-note { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; padding: 10px 12px; border-radius: var(--radius); background: var(--surface-raised); border: 1px solid var(--border); }
 .cx-setup-safety-note svg { color: var(--accent); flex-shrink: 0; margin-top: 2px; }
 .cx-setup-safety-note p { margin: 0; line-height: 1.55; }
-.cx-setup-tips { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 10px; }
-.cx-setup-tips li { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: var(--radius); background: var(--surface-raised); border: 1px solid var(--border); font-size: var(--text-xs); line-height: 1.55; color: var(--muted); }
-.cx-setup-tips li svg { color: var(--accent); flex-shrink: 0; margin-top: 2px; }
-.cx-setup-tips li strong { color: var(--text); }
 .cx-steps { display: inline-flex; gap: 4px; list-style: none; margin: 0 0 var(--space-6); padding: 4px; background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--radius-pill); flex-wrap: wrap; }
 .cx-steps button { display: inline-flex; align-items: center; gap: var(--space-2); border: 0; background: transparent; color: var(--muted); border-radius: var(--radius-pill); padding: 6px 14px 6px 8px; font: 600 var(--text-xs) var(--font); cursor: pointer; transition: background 120ms ease, color 120ms ease; }
 .cx-steps button:hover { color: var(--text); }

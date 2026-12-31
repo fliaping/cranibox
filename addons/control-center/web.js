@@ -884,14 +884,14 @@ var d = /* @__PURE__ */ o(((e) => {
 		}
 		return null;
 	}
-	var D = Object.assign, O = Symbol.for("react.element"), k = Symbol.for("react.transitional.element"), ee = Symbol.for("react.portal"), A = Symbol.for("react.fragment"), j = Symbol.for("react.strict_mode"), M = Symbol.for("react.profiler"), te = Symbol.for("react.consumer"), N = Symbol.for("react.context"), P = Symbol.for("react.forward_ref"), ne = Symbol.for("react.suspense"), F = Symbol.for("react.suspense_list"), I = Symbol.for("react.memo"), L = Symbol.for("react.lazy"), R = Symbol.for("react.activity"), re = Symbol.for("react.legacy_hidden"), z = Symbol.for("react.memo_cache_sentinel"), ie = Symbol.for("react.view_transition"), ae = Symbol.for("react.recoverable"), oe = Symbol.iterator;
-	function se(e) {
-		return typeof e != "object" || !e ? null : (e = oe && e[oe] || e["@@iterator"], typeof e == "function" ? e : null);
+	var D = Object.assign, O = Symbol.for("react.element"), k = Symbol.for("react.transitional.element"), ee = Symbol.for("react.portal"), A = Symbol.for("react.fragment"), j = Symbol.for("react.strict_mode"), M = Symbol.for("react.profiler"), te = Symbol.for("react.consumer"), N = Symbol.for("react.context"), P = Symbol.for("react.forward_ref"), ne = Symbol.for("react.suspense"), F = Symbol.for("react.suspense_list"), I = Symbol.for("react.memo"), L = Symbol.for("react.lazy"), R = Symbol.for("react.activity"), z = Symbol.for("react.legacy_hidden"), B = Symbol.for("react.memo_cache_sentinel"), re = Symbol.for("react.view_transition"), ie = Symbol.for("react.recoverable"), ae = Symbol.iterator;
+	function oe(e) {
+		return typeof e != "object" || !e ? null : (e = ae && e[ae] || e["@@iterator"], typeof e == "function" ? e : null);
 	}
-	var ce = Symbol.for("react.client.reference");
-	function le(e) {
+	var se = Symbol.for("react.client.reference");
+	function ce(e) {
 		if (e == null) return null;
-		if (typeof e == "function") return e.$$typeof === ce ? null : e.displayName || e.name || null;
+		if (typeof e == "function") return e.$$typeof === se ? null : e.displayName || e.name || null;
 		if (typeof e == "string") return e;
 		switch (e) {
 			case A: return "Fragment";
@@ -900,7 +900,7 @@ var d = /* @__PURE__ */ o(((e) => {
 			case ne: return "Suspense";
 			case F: return "SuspenseList";
 			case R: return "Activity";
-			case ie: return "ViewTransition";
+			case re: return "ViewTransition";
 		}
 		if (typeof e == "object") switch (e.$$typeof) {
 			case ee: return "Portal";
@@ -909,16 +909,16 @@ var d = /* @__PURE__ */ o(((e) => {
 			case P:
 				var t = e.render;
 				return e = e.displayName, e ||= (e = t.displayName || t.name || "", e === "" ? "ForwardRef" : "ForwardRef(" + e + ")"), e;
-			case I: return t = e.displayName || null, t === null ? le(e.type) || "Memo" : t;
+			case I: return t = e.displayName || null, t === null ? ce(e.type) || "Memo" : t;
 			case L:
 				t = e._payload, e = e._init;
 				try {
-					return le(e(t));
+					return ce(e(t));
 				} catch {}
 		}
 		return null;
 	}
-	var B = Array.isArray, V = n.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE, H = r.__DOM_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE, ue = {
+	var V = Array.isArray, H = n.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE, le = r.__DOM_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE, ue = {
 		pending: !1,
 		data: null,
 		method: null,
@@ -1271,15 +1271,15 @@ var d = /* @__PURE__ */ o(((e) => {
 		return e &= -e, 2 < e ? 8 < e ? e & 134217727 ? 32 : 268435456 : 8 : 2;
 	}
 	function ht() {
-		var e = H.p;
+		var e = le.p;
 		return e === 0 ? (e = window.event, e === void 0 ? 32 : wh(e.type)) : e;
 	}
 	function gt(e, t) {
-		var n = H.p;
+		var n = le.p;
 		try {
-			return H.p = e, t();
+			return le.p = e, t();
 		} finally {
-			H.p = n;
+			le.p = n;
 		}
 	}
 	var _t = Math.random().toString(36).slice(2), vt = "__reactFiber$" + _t, yt = "__reactProps$" + _t, bt = "__reactContainer$" + _t, xt = "__reactEvents$" + _t, St = "__reactListeners$" + _t, Ct = "__reactHandles$" + _t, wt = "__reactResources$" + _t, Tt = "__reactMarker$" + _t, Et = "__reactLoad$" + _t;
@@ -1489,7 +1489,7 @@ var d = /* @__PURE__ */ o(((e) => {
 		if (t == null) {
 			if (r != null) {
 				if (n != null) throw Error(i(92));
-				if (B(r)) {
+				if (V(r)) {
 					if (1 < r.length) throw Error(i(93));
 					r = r[0];
 				}
@@ -2243,8 +2243,8 @@ var d = /* @__PURE__ */ o(((e) => {
 			case M: return e = wi(12, n, t, a | 2), e.elementType = M, e.lanes = o, e;
 			case ne: return e = wi(13, n, t, a), e.elementType = ne, e.lanes = o, e;
 			case F: return e = wi(19, n, t, a), e.elementType = F, e.lanes = o, e;
-			case re:
-			case ie: return e = a | 32, e = wi(30, n, t, e), e.elementType = ie, e.lanes = o, e.stateNode = {
+			case z:
+			case re: return e = a | 32, e = wi(30, n, t, e), e.elementType = re, e.lanes = o, e.stateNode = {
 				autoName: null,
 				paired: null,
 				clones: null,
@@ -2594,8 +2594,8 @@ var d = /* @__PURE__ */ o(((e) => {
 			for (r.status = "rejected", r.reason = e, e = 0; e < n.length; e++) (0, n[e])(void 0);
 		}), r;
 	}
-	var La = V.S;
-	V.S = function(e, t) {
+	var La = H.S;
+	H.S = function(e, t) {
 		if (gd = Ie(), typeof t == "object" && t && typeof t.then == "function" && Pa(e, t), Oa !== null) for (var n = xf; n !== null;) Da(n, Oa), n = n.next;
 		if (n = e.types, n !== null) {
 			for (var r = xf; r !== null;) Da(r, n), r = r.next;
@@ -2729,7 +2729,7 @@ var d = /* @__PURE__ */ o(((e) => {
 					case ee: return t = Mi(t, e.mode, n), t.return = e, t;
 					case L: return t = Ja(t), f(e, t, n);
 				}
-				if (B(t) || se(t)) return t = ki(t, e.mode, n, null), t.return = e, t;
+				if (V(t) || oe(t)) return t = ki(t, e.mode, n, null), t.return = e, t;
 				if (typeof t.then == "function") return f(e, eo(t), n);
 				if (t.$$typeof === N) return f(e, ya(e, t), n);
 				no(e, t);
@@ -2745,7 +2745,7 @@ var d = /* @__PURE__ */ o(((e) => {
 					case ee: return n.key === i ? u(e, t, n, r) : null;
 					case L: return n = Ja(n), p(e, t, n, r);
 				}
-				if (B(n) || se(n)) return i === null ? d(e, t, n, r, null) : null;
+				if (V(n) || oe(n)) return i === null ? d(e, t, n, r, null) : null;
 				if (typeof n.then == "function") return p(e, t, eo(n), r);
 				if (n.$$typeof === N) return p(e, t, ya(e, n), r);
 				no(e, n);
@@ -2760,7 +2760,7 @@ var d = /* @__PURE__ */ o(((e) => {
 					case ee: return e = e.get(r.key === null ? n : r.key) || null, u(t, e, r, i);
 					case L: return r = Ja(r), m(e, t, n, r, i);
 				}
-				if (B(r) || se(r)) return e = e.get(n) || null, d(t, e, r, i, null);
+				if (V(r) || oe(r)) return e = e.get(n) || null, d(t, e, r, i, null);
 				if (typeof r.then == "function") return m(e, t, n, eo(r), i);
 				if (r.$$typeof === N) return m(e, t, n, ya(t, r), i);
 				no(t, r);
@@ -2850,9 +2850,9 @@ var d = /* @__PURE__ */ o(((e) => {
 						return s(e);
 					case L: return o = Ja(o), _(e, r, o, c);
 				}
-				if (B(o)) return h(e, r, o, c);
-				if (se(o)) {
-					if (l = se(o), typeof l != "function") throw Error(i(150));
+				if (V(o)) return h(e, r, o, c);
+				if (oe(o)) {
+					if (l = oe(o), typeof l != "function") throw Error(i(150));
 					return o = l.call(o), g(e, r, o, c);
 				}
 				if (typeof o.then == "function") return _(e, r, eo(o), c);
@@ -3086,10 +3086,10 @@ var d = /* @__PURE__ */ o(((e) => {
 		return !0;
 	}
 	function Jo(e, t, n, r, i, a) {
-		return Fo = a, Io = t, t.memoizedState = null, t.updateQueue = null, t.lanes = 0, V.H = e === null || e.memoizedState === null ? dc : fc, Vo = !1, a = n(r, i), Vo = !1, Bo && (a = Xo(t, n, r, i)), Yo(e), a;
+		return Fo = a, Io = t, t.memoizedState = null, t.updateQueue = null, t.lanes = 0, H.H = e === null || e.memoizedState === null ? dc : fc, Vo = !1, a = n(r, i), Vo = !1, Bo && (a = Xo(t, n, r, i)), Yo(e), a;
 	}
 	function Yo(e) {
-		V.H = uc;
+		H.H = uc;
 		var t = Lo !== null && Lo.next !== null;
 		if (Fo = 0, Ro = Lo = Io = null, zo = !1, Uo = 0, Wo = null, t) throw Error(i(300));
 		e === null || kc || (e = e.dependencies, e !== null && ga(e) && (kc = !0));
@@ -3103,12 +3103,12 @@ var d = /* @__PURE__ */ o(((e) => {
 				var o = e.updateQueue;
 				o.lastEffect = null, o.events = null, o.stores = null, o.memoCache != null && (o.memoCache.index = 0);
 			}
-			V.H = pc, o = t(n, r);
+			H.H = pc, o = t(n, r);
 		} while (Bo);
 		return o;
 	}
 	function Zo() {
-		var e = V.H, t = e.useState()[0];
+		var e = H.H, t = e.useState()[0];
 		return t = typeof t.then == "function" ? is(t) : t, e = e.useState()[0], (Lo === null ? null : Lo.memoizedState) !== e && (Io.flags |= 1024), t;
 	}
 	function Qo() {
@@ -3167,12 +3167,12 @@ var d = /* @__PURE__ */ o(((e) => {
 	}
 	function is(e) {
 		var t = Uo;
-		return Uo += 1, Wo === null && (Wo = []), e = qa(Wo, e, t), t = Io, (Ro === null ? t.memoizedState : Ro.next) === null && (t = t.alternate, V.H = t === null || t.memoizedState === null ? dc : fc), e;
+		return Uo += 1, Wo === null && (Wo = []), e = qa(Wo, e, t), t = Io, (Ro === null ? t.memoizedState : Ro.next) === null && (t = t.alternate, H.H = t === null || t.memoizedState === null ? dc : fc), e;
 	}
 	function as(e) {
 		if (typeof e == "object" && e) {
 			if (typeof e.then == "function") return is(e);
-			if (e.$$typeof === ae) return;
+			if (e.$$typeof === ie) return;
 			if (e.$$typeof === N) return va(e);
 		}
 		throw Error(i(438, String(e)));
@@ -3191,7 +3191,7 @@ var d = /* @__PURE__ */ o(((e) => {
 		if (t ??= {
 			data: [],
 			index: 0
-		}, n === null && (n = rs(), Io.updateQueue = n), n.memoCache = t, n = t.data[t.index], n === void 0) for (n = t.data[t.index] = Array(e), r = 0; r < e; r++) n[r] = z;
+		}, n === null && (n = rs(), Io.updateQueue = n), n.memoCache = t, n = t.data[t.index], n === void 0) for (n = t.data[t.index] = Array(e), r = 0; r < e; r++) n[r] = B;
 		return t.index++, n;
 	}
 	function ss(e, t) {
@@ -3354,21 +3354,21 @@ var d = /* @__PURE__ */ o(((e) => {
 					o.listeners.push(e);
 				}
 			};
-			V.T === null ? o.isTransition = !1 : n(!0), r(o), n = t.pending, n === null ? (o.next = t.pending = o, bs(t, o)) : (o.next = n.next, t.pending = n.next = o);
+			H.T === null ? o.isTransition = !1 : n(!0), r(o), n = t.pending, n === null ? (o.next = t.pending = o, bs(t, o)) : (o.next = n.next, t.pending = n.next = o);
 		}
 	}
 	function bs(e, t) {
 		var n = t.action, r = t.payload, i = e.state;
 		if (t.isTransition) {
-			var a = V.T, o = {};
-			o.types = a === null ? null : a.types, V.T = o;
+			var a = H.T, o = {};
+			o.types = a === null ? null : a.types, H.T = o;
 			try {
-				var s = n(i, r), c = V.S;
+				var s = n(i, r), c = H.S;
 				c !== null && c(o, s), xs(e, t, s);
 			} catch (n) {
 				Cs(e, t, n);
 			} finally {
-				a !== null && o.types !== null && (a.types = o.types), V.T = a;
+				a !== null && o.types !== null && (a.types = o.types), H.T = a;
 			}
 		} else try {
 			a = n(i, r), xs(e, t, a);
@@ -3576,12 +3576,12 @@ var d = /* @__PURE__ */ o(((e) => {
 		return Pr(n, t) ? n : yo.current === null ? !(Fo & 106) || Fo & 1073741824 && !($u & 261930) ? (kc = !0, e.memoizedState = n) : (e = Nd(), Io.lanes |= e, sd |= e, t) : (e = Ks(e, n, r), Pr(e, t) || (kc = !0), e);
 	}
 	function Js(e, t, n, r, i) {
-		var a = H.p;
-		H.p = a !== 0 && 8 > a ? a : 8;
-		var o = V.T, s = {};
-		s.types = o === null ? null : o.types, V.T = s, oc(e, !1, t, n);
+		var a = le.p;
+		le.p = a !== 0 && 8 > a ? a : 8;
+		var o = H.T, s = {};
+		s.types = o === null ? null : o.types, H.T = s, oc(e, !1, t, n);
 		try {
-			var c = i(), l = V.S;
+			var c = i(), l = H.S;
 			l !== null && l(s, c), typeof c == "object" && c && typeof c.then == "function" ? ac(e, t, Ia(c, r), Md(e)) : ac(e, t, r, Md(e));
 		} catch (n) {
 			ac(e, t, {
@@ -3590,7 +3590,7 @@ var d = /* @__PURE__ */ o(((e) => {
 				reason: n
 			}, Md());
 		} finally {
-			H.p = a, o !== null && s.types !== null && (o.types = s.types), V.T = o;
+			le.p = a, o !== null && s.types !== null && (o.types = s.types), H.T = o;
 		}
 	}
 	function Ys() {}
@@ -4475,7 +4475,7 @@ var d = /* @__PURE__ */ o(((e) => {
 								break a;
 							}
 						}
-						throw t = le(e) || e, Error(i(306, t, ""));
+						throw t = ce(e) || e, Error(i(306, t, ""));
 					}
 				}
 				return t;
@@ -6095,7 +6095,7 @@ var d = /* @__PURE__ */ o(((e) => {
 		}
 	}, Yu = typeof WeakMap == "function" ? WeakMap : Map, Xu = 0, Zu = null, Qu = null, $u = 0, ed = 0, td = null, nd = !1, rd = !1, id = !1, ad = 0, od = 0, sd = 0, cd = 0, ld = 0, ud = 0, dd = 0, fd = null, pd = null, md = !1, hd = 0, gd = 0, _d = Infinity, vd = null, yd = null, bd = 0, xd = null, Sd = null, Cd = 0, wd = 0, Td = null, Ed = null, Dd = null, Od = null, kd = null, Ad = 0, jd = null;
 	function Md() {
-		return Xu & 2 && $u !== 0 ? $u & -$u : V.T === null ? ht() : Ff();
+		return Xu & 2 && $u !== 0 ? $u & -$u : H.T === null ? ht() : Ff();
 	}
 	function Nd() {
 		if (ud === 0) {
@@ -6239,19 +6239,19 @@ var d = /* @__PURE__ */ o(((e) => {
 		return n !== -1 && (e.timeoutHandle = -1, yp(n)), n = e.cancelPendingCommit, n !== null && (e.cancelPendingCommit = null, n()), Cd = 0, Vd(), Zu = e, Qu = n = Ei(e.current, null), $u = t, ed = 0, td = null, nd = !1, rd = rt(e, t), id = !1, dd = ud = ld = cd = sd = od = 0, pd = fd = null, md = !1, ad = it(e, t), gi(), n;
 	}
 	function Ud(e, t) {
-		Io = null, V.H = uc, t === Ha || t === Wa ? (t = Xa(), ed = 3) : t === Ua ? (t = Xa(), ed = 4) : ed = t === Oc ? 8 : typeof t == "object" && t && typeof t.then == "function" ? 6 : 1, td = t, Qu === null && (od = 1, Sc(e, Pi(t, e.current)));
+		Io = null, H.H = uc, t === Ha || t === Wa ? (t = Xa(), ed = 3) : t === Ua ? (t = Xa(), ed = 4) : ed = t === Oc ? 8 : typeof t == "object" && t && typeof t.then == "function" ? 6 : 1, td = t, Qu === null && (od = 1, Sc(e, Pi(t, e.current)));
 	}
 	function Wd() {
 		var e = wo.current;
 		return e === null ? !0 : ($u & 4194048) === $u ? To === null : ($u & 62914560) === $u || $u & 536870912 ? e === To : !1;
 	}
 	function Gd() {
-		var e = V.H;
-		return V.H = uc, e === null ? uc : e;
+		var e = H.H;
+		return H.H = uc, e === null ? uc : e;
 	}
 	function Kd() {
-		var e = V.A;
-		return V.A = Ju, e;
+		var e = H.A;
+		return H.A = Ju, e;
 	}
 	function qd() {
 		od = 4, nd || ($u & 4194048) !== $u && wo.current !== null || (rd = !0), !(sd & 134217727) && !(cd & 134217727) || Zu === null || zd(Zu, $u, ud, !1);
@@ -6290,7 +6290,7 @@ var d = /* @__PURE__ */ o(((e) => {
 				Ud(e, t);
 			}
 		while (1);
-		return t && e.shellSuspendCounter++, ua = la = null, Xu = r, V.H = i, V.A = a, Qu === null && (Zu = null, $u = 0, gi()), o;
+		return t && e.shellSuspendCounter++, ua = la = null, Xu = r, H.H = i, H.A = a, Qu === null && (Zu = null, $u = 0, gi()), o;
 	}
 	function Yd() {
 		for (; Qu !== null;) Qd(Qu);
@@ -6363,7 +6363,7 @@ var d = /* @__PURE__ */ o(((e) => {
 				Ud(e, t);
 			}
 		while (1);
-		return ua = la = null, V.H = r, V.A = a, Xu = n, Qu === null ? (Zu = null, $u = 0, gi(), od) : 0;
+		return ua = la = null, H.H = r, H.A = a, Xu = n, Qu === null ? (Zu = null, $u = 0, gi(), od) : 0;
 	}
 	function Zd() {
 		for (; Qu !== null && !Pe();) Qd(Qu);
@@ -6457,11 +6457,11 @@ var d = /* @__PURE__ */ o(((e) => {
 		if (wd = s, s |= hi, lt(e, n, s, r, i, a), Od = null, (n & 335544064) === n ? (kd = ka(e), r = 10262) : (kd = null, r = 10256), (t.subtreeFlags & r) !== 0 || (t.flags & r) !== 0 ? (e.callbackNode = null, e.callbackPriority = 0, bf(Be, function() {
 			return ff(), null;
 		})) : (e.callbackNode = null, e.callbackPriority = 0), Pl = !1, r = !!(t.flags & 13878), t.subtreeFlags & 13878 || r) {
-			r = V.T, V.T = null, i = H.p, H.p = 2, a = Xu, Xu |= 4;
+			r = H.T, H.T = null, i = le.p, le.p = 2, a = Xu, Xu |= 4;
 			try {
 				lu(e, t, n);
 			} finally {
-				Xu = a, H.p = i, V.T = r;
+				Xu = a, le.p = i, H.T = r;
 			}
 		}
 		bd = 1, Pl ? Dd = Pp(o, e.containerInfo, kd, cf, X, sf, lf, ff, of, null, null) : (cf(), X(), lf());
@@ -6480,9 +6480,9 @@ var d = /* @__PURE__ */ o(((e) => {
 			bd = 0;
 			var e = xd, t = Sd, n = Cd, r = !!(t.flags & 13878);
 			if (t.subtreeFlags & 13878 || r) {
-				r = V.T, V.T = null;
-				var i = H.p;
-				H.p = 2;
+				r = H.T, H.T = null;
+				var i = le.p;
+				le.p = 2;
 				var a = Xu;
 				Xu |= 4;
 				try {
@@ -6517,7 +6517,7 @@ var d = /* @__PURE__ */ o(((e) => {
 					}
 					_h = !!lp, up = lp = null;
 				} finally {
-					Xu = a, H.p = i, V.T = r;
+					Xu = a, le.p = i, H.T = r;
 				}
 			}
 			e.current = t, bd = 2;
@@ -6528,15 +6528,15 @@ var d = /* @__PURE__ */ o(((e) => {
 			bd = 0;
 			var e = xd, t = Sd, n = !!(t.flags & 8772);
 			if (t.subtreeFlags & 8772 || n) {
-				n = V.T, V.T = null;
-				var r = H.p;
-				H.p = 2;
+				n = H.T, H.T = null;
+				var r = le.p;
+				le.p = 2;
 				var i = Xu;
 				Xu |= 4;
 				try {
 					du(e, t.alternate, t);
 				} finally {
-					Xu = i, H.p = r, V.T = n;
+					Xu = i, le.p = r, H.T = n;
 				}
 			}
 			bd = 3;
@@ -6552,14 +6552,14 @@ var d = /* @__PURE__ */ o(((e) => {
 				Ke.onCommitFiberRoot(Ge, n, void 0, (n.current.flags & 128) == 128);
 			} catch {}
 			if (i !== null) {
-				n = V.T, a = H.p, H.p = 2, V.T = null;
+				n = H.T, a = le.p, le.p = 2, H.T = null;
 				try {
 					for (var o = t.onRecoverableError, s = 0; s < i.length; s++) {
 						var c = i[s];
 						o(c.value, { componentStack: c.stack });
 					}
 				} finally {
-					V.T = n, H.p = a;
+					H.T = n, le.p = a;
 				}
 			}
 			if (i = Od, o = kd, kd = null, i !== null && (Od = null, o === null && (o = []), e !== null)) for (c = 0; c < i.length; c++) n = (0, i[c])(o), n !== void 0 && e.finished.finally(n);
@@ -6576,9 +6576,9 @@ var d = /* @__PURE__ */ o(((e) => {
 		if (bd !== 5) return !1;
 		var e = xd, t = wd;
 		wd = 0;
-		var n = mt(Cd), r = V.T, a = H.p;
+		var n = mt(Cd), r = H.T, a = le.p;
 		try {
-			H.p = 32 > n ? 32 : n, V.T = null, n = Td, Td = null;
+			le.p = 32 > n ? 32 : n, H.T = null, n = Td, Td = null;
 			var o = xd, s = Cd;
 			if (bd = 0, Sd = xd = null, Cd = 0, Xu & 6) throw Error(i(331));
 			var c = Xu;
@@ -6587,7 +6587,7 @@ var d = /* @__PURE__ */ o(((e) => {
 			} catch {}
 			return !0;
 		} finally {
-			H.p = a, V.T = r, uf(e, t);
+			le.p = a, H.T = r, uf(e, t);
 		}
 	}
 	function pf(e, t, n) {
@@ -8255,8 +8255,8 @@ var d = /* @__PURE__ */ o(((e) => {
 		}
 		return e.nodeType === 9 ? e : e.ownerDocument;
 	}
-	var Cm = H.d;
-	H.d = {
+	var Cm = le.d;
+	le.d = {
 		f: wm,
 		r: Tm,
 		D: Om,
@@ -8719,23 +8719,23 @@ var d = /* @__PURE__ */ o(((e) => {
 	}
 	var _h = !0;
 	function vh(e, t, n, r) {
-		var i = V.T;
-		V.T = null;
-		var a = H.p;
+		var i = H.T;
+		H.T = null;
+		var a = le.p;
 		try {
-			H.p = 2, bh(e, t, n, r);
+			le.p = 2, bh(e, t, n, r);
 		} finally {
-			H.p = a, V.T = i;
+			le.p = a, H.T = i;
 		}
 	}
 	function yh(e, t, n, r) {
-		var i = V.T;
-		V.T = null;
-		var a = H.p;
+		var i = H.T;
+		H.T = null;
+		var a = le.p;
 		try {
-			H.p = 8, bh(e, t, n, r);
+			le.p = 8, bh(e, t, n, r);
 		} finally {
-			H.p = a, V.T = i;
+			le.p = a, H.T = i;
 		}
 	}
 	function bh(e, t, n, r) {
@@ -9080,7 +9080,7 @@ var d = /* @__PURE__ */ o(((e) => {
 	};
 	var qh = n.version;
 	if (qh !== "19.3.0") throw Error(i(527, qh, "19.3.0"));
-	H.findDOMNode = function(e) {
+	le.findDOMNode = function(e) {
 		var t = e._reactInternals;
 		if (t === void 0) throw typeof e.render == "function" ? Error(i(188)) : (e = Object.keys(e).join(","), Error(i(268, e)));
 		return e = u(t), e = e === null ? null : d(e), e = e === null ? null : e.stateNode, e;
@@ -9089,7 +9089,7 @@ var d = /* @__PURE__ */ o(((e) => {
 		bundleType: 0,
 		version: "19.3.0",
 		rendererPackageName: "react-dom",
-		currentDispatcherRef: V,
+		currentDispatcherRef: H,
 		reconcilerVersion: "19.3.0"
 	};
 	if (typeof __REACT_DEVTOOLS_GLOBAL_HOOK__ < "u") {
@@ -9287,7 +9287,7 @@ function P(e, t, n, r, i) {
 	let a = fe((typeof t == "string" ? j(t) : t).pathname || "/", n);
 	if (a == null) return null;
 	let o = i ?? ne(e), s = null, c = de(a);
-	for (let e = 0; s == null && e < o.length; ++e) s = B(o[e], c, r);
+	for (let e = 0; s == null && e < o.length; ++e) s = V(o[e], c, r);
 	return s;
 }
 function ne(e) {
@@ -9309,7 +9309,7 @@ function F(e, t = [], n = [], r = "", i = !1) {
 		let l = be([r, c.relativePath]), u = n.concat(c);
 		e.children && e.children.length > 0 && (E(e.index !== !0, `Index routes must not have child routes. Please remove all child routes from route path "${l}".`), F(e.children, t, u, l, o)), (e.path != null || e.index) && t.push({
 			path: l,
-			score: ce(l, e.index),
+			score: se(l, e.index),
 			routesMeta: u.map((e, t) => {
 				let [n, r] = ue(e.relativePath, e.caseSensitive, t === u.length - 1);
 				return {
@@ -9334,25 +9334,25 @@ function I(e) {
 	return s.push(...o.map((e) => e === "" ? a : [a, e].join("/"))), i && s.push(...o), s.map((t) => e.startsWith("/") && t === "" ? "/" : t);
 }
 function L(e) {
-	e.sort((e, t) => e.score === t.score ? le(e.routesMeta.map((e) => e.childrenIndex), t.routesMeta.map((e) => e.childrenIndex)) : t.score - e.score);
+	e.sort((e, t) => e.score === t.score ? ce(e.routesMeta.map((e) => e.childrenIndex), t.routesMeta.map((e) => e.childrenIndex)) : t.score - e.score);
 }
-var R = /^:[\w-]+$/, re = 3, z = 2, ie = 1, ae = 10, oe = -2, se = (e) => e === "*";
-function ce(e, t) {
+var R = /^:[\w-]+$/, z = 3, B = 2, re = 1, ie = 10, ae = -2, oe = (e) => e === "*";
+function se(e, t) {
 	let n = e.split("/"), r = n.length;
-	return n.some(se) && (r += oe), t && (r += z), n.filter((e) => !se(e)).reduce((e, t) => e + (R.test(t) ? re : t === "" ? ie : ae), r);
+	return n.some(oe) && (r += ae), t && (r += B), n.filter((e) => !oe(e)).reduce((e, t) => e + (R.test(t) ? z : t === "" ? re : ie), r);
 }
-function le(e, t) {
+function ce(e, t) {
 	return e.length === t.length && e.slice(0, -1).every((e, n) => e === t[n]) ? e[e.length - 1] - t[t.length - 1] : 0;
 }
-function B(e, t, n = !1) {
+function V(e, t, n = !1) {
 	let { routesMeta: r } = e, i = {}, a = "/", o = [];
 	for (let e = 0; e < r.length; ++e) {
 		let s = r[e], c = e === r.length - 1, l = a === "/" ? t : t.slice(a.length) || "/", u = {
 			path: s.relativePath,
 			caseSensitive: s.caseSensitive,
 			end: c
-		}, d = s.matcher && s.compiledParams ? H(u, l, s.matcher, s.compiledParams) : V(u, l), f = s.route;
-		if (!d && c && n && !r[r.length - 1].route.index && (d = V({
+		}, d = s.matcher && s.compiledParams ? le(u, l, s.matcher, s.compiledParams) : H(u, l), f = s.route;
+		if (!d && c && n && !r[r.length - 1].route.index && (d = H({
 			path: s.relativePath,
 			caseSensitive: s.caseSensitive,
 			end: !1
@@ -9366,16 +9366,16 @@ function B(e, t, n = !1) {
 	}
 	return o;
 }
-function V(e, t) {
+function H(e, t) {
 	typeof e == "string" && (e = {
 		path: e,
 		caseSensitive: !1,
 		end: !0
 	});
 	let [n, r] = ue(e.path, e.caseSensitive, e.end);
-	return H(e, t, n, r);
+	return le(e, t, n, r);
 }
-function H(e, t, n, r) {
+function le(e, t, n, r) {
 	let i = t.match(n);
 	if (!i) return null;
 	let a = i[0], o = xe(a, 1), s = i.slice(1);
@@ -10554,7 +10554,7 @@ function jn(e, { relative: t } = {}) {
 	let { basename: r } = wn("useViewTransitionState"), i = lt(e, { relative: t });
 	if (!n.isTransitioning) return !1;
 	let a = fe(n.currentLocation.pathname, r) || n.currentLocation.pathname, o = fe(n.nextLocation.pathname, r) || n.nextLocation.pathname;
-	return V(i.pathname, o) != null || V(i.pathname, a) != null;
+	return H(i.pathname, o) != null || H(i.pathname, a) != null;
 }
 //#endregion
 //#region src/theme.css
@@ -11151,8 +11151,8 @@ function Dr({ api: e, language: t, openExternal: n, onLocale: r, children: i }) 
 			reason: e,
 			since: t.kind === "restarting" ? t.since : Date.now()
 		});
-	}, [L]), re = (0, y.useRef)(null), z = (0, y.useCallback)(() => {
-		if (re.current) return re.current;
+	}, [L]), z = (0, y.useRef)(null), B = (0, y.useCallback)(() => {
+		if (z.current) return z.current;
 		let t = (async () => {
 			let t = null, n = (await Promise.allSettled([
 				e.call("GET", "/access").then((e) => {
@@ -11187,35 +11187,35 @@ function Dr({ api: e, language: t, openExternal: n, onLocale: r, children: i }) 
 			}
 			C(!1);
 		})().finally(() => {
-			re.current = null;
+			z.current = null;
 		});
-		return re.current = t, t;
+		return z.current = t, t;
 	}, [
 		e,
 		l,
 		L
 	]);
 	(0, y.useEffect)(() => () => clearTimeout(I.current), []), (0, y.useEffect)(() => {
-		z();
+		B();
 		let e = setInterval(() => {
-			document.hidden || z();
+			document.hidden || B();
 		}, 1e4);
 		return () => clearInterval(e);
-	}, [z]), (0, y.useEffect)(() => {
+	}, [B]), (0, y.useEffect)(() => {
 		if (P.kind !== "restarting") return;
 		let e = !0, t, n = () => {
 			if (!e) return;
 			let r = Date.now() - P.since < 15e3 ? 1500 : 3e3;
 			t = setTimeout(() => {
-				e && (document.hidden ? n() : z().finally(n));
+				e && (document.hidden ? n() : B().finally(n));
 			}, r);
 		};
 		return n(), () => {
 			e = !1, clearTimeout(t);
 		};
-	}, [P, z]), (0, y.useEffect)(() => e.subscribe?.(() => {
-		z();
-	}), [e, z]), (0, y.useEffect)(() => {
+	}, [P, B]), (0, y.useEffect)(() => e.subscribe?.(() => {
+		B();
+	}), [e, B]), (0, y.useEffect)(() => {
 		Vn.clear();
 		for (let e of f) !e.online && !e.badges.includes("this") && Vn.add(e.node_id);
 	}, [f]), (0, y.useEffect)(() => {
@@ -11226,10 +11226,10 @@ function Dr({ api: e, language: t, openExternal: n, onLocale: r, children: i }) 
 		let t = matchMedia("(prefers-color-scheme: dark)");
 		return t.addEventListener("change", e), () => t.removeEventListener("change", e);
 	}, [s]);
-	let ie = (0, y.useCallback)(async (e) => {
+	let re = (0, y.useCallback)(async (e) => {
 		T(!0), D("");
 		try {
-			await e(), await z();
+			await e(), await B();
 		} catch (e) {
 			Kn(e) ? F.current.kind !== "restarting" && L({
 				kind: "restarting",
@@ -11239,7 +11239,7 @@ function Dr({ api: e, language: t, openExternal: n, onLocale: r, children: i }) 
 		} finally {
 			T(!1);
 		}
-	}, [z, L]), ae = (0, y.useCallback)((t) => {
+	}, [B, L]), ie = (0, y.useCallback)((t) => {
 		let n = t === "system";
 		if (n) try {
 			localStorage.removeItem("cranibox.language");
@@ -11247,9 +11247,9 @@ function Dr({ api: e, language: t, openExternal: n, onLocale: r, children: i }) 
 		else Sr("cranibox.language", t), o(t);
 		let i = n ? null : t === "en" ? "en" : "zh-cn", a = Xn() ? Zn("set_language", { language: i ?? "system" }).catch(() => void 0) : Promise.resolve();
 		Promise.allSettled([Cr(e, { language: i }), a]).finally(() => r?.(t));
-	}, [e, r]), oe = (0, y.useCallback)((t) => {
+	}, [e, r]), ae = (0, y.useCallback)((t) => {
 		c(t), Cr(e, { theme: t });
-	}, [e]), se = (0, y.useMemo)(() => {
+	}, [e]), oe = (0, y.useMemo)(() => {
 		let t = f.map((e) => ({
 			...e,
 			badges: e.badges.filter((e) => e !== "hub")
@@ -11258,9 +11258,9 @@ function Dr({ api: e, language: t, openExternal: n, onLocale: r, children: i }) 
 			api: e,
 			t: l,
 			locale: a,
-			setLocale: ae,
+			setLocale: ie,
 			theme: s,
-			setTheme: oe,
+			setTheme: ae,
 			status: u,
 			devices: t,
 			approvals: m,
@@ -11278,8 +11278,8 @@ function Dr({ api: e, language: t, openExternal: n, onLocale: r, children: i }) 
 			notice: O,
 			setNotice: k,
 			setError: D,
-			refresh: z,
-			run: ie,
+			refresh: B,
+			run: re,
 			thisDevice: r,
 			pairing: ee,
 			setPairing: A,
@@ -11293,9 +11293,9 @@ function Dr({ api: e, language: t, openExternal: n, onLocale: r, children: i }) 
 		e,
 		l,
 		a,
-		ae,
+		ie,
 		s,
-		oe,
+		ae,
 		u,
 		f,
 		m,
@@ -11311,13 +11311,13 @@ function Dr({ api: e, language: t, openExternal: n, onLocale: r, children: i }) 
 		E,
 		w,
 		O,
-		z,
-		ie,
+		B,
+		re,
 		n,
 		ee
 	]);
 	return /* @__PURE__ */ (0, W.jsx)(Tr.Provider, {
-		value: se,
+		value: oe,
 		children: i
 	});
 }
@@ -20364,7 +20364,7 @@ function Bf({ client: e, language: t = "en", local: n, serviceClient: r, relayNo
 			relay: e
 		});
 	}
-	let R = L.find((e) => e.id === d) || L[0], re = !!R && !R.local && (!R.direct || ee === "relay"), z = re && (R?.relay?.online ? R.relay.desktop_relay ? "" : c("请升级目标设备客户端以启用桌面中继。", "Update the target client to enable desktop relay.") : c("设备离线，等待重新连接。", "Device offline. Waiting for it to reconnect."));
+	let R = L.find((e) => e.id === d) || L[0], z = !!R && !R.local && (!R.direct || ee === "relay"), B = z && (R?.relay?.online ? R.relay.desktop_relay ? "" : c("请升级目标设备客户端以启用桌面中继。", "Update the target client to enable desktop relay.") : c("设备离线，等待重新连接。", "Device offline. Waiting for it to reconnect."));
 	(0, y.useEffect)(() => {
 		p && !L.some((e) => e.id === p.node && e.local === p.local && (!p.relay || e.relay)) && m(null);
 	}, [
@@ -20373,7 +20373,7 @@ function Bf({ client: e, language: t = "en", local: n, serviceClient: r, relayNo
 		p,
 		i
 	]);
-	async function ie(e) {
+	async function re(e) {
 		if (!te.current) {
 			te.current = !0, v(!0), x(""), C("");
 			try {
@@ -20385,8 +20385,8 @@ function Bf({ client: e, language: t = "en", local: n, serviceClient: r, relayNo
 			}
 		}
 	}
-	async function ae(t) {
-		t.preventDefault(), await ie(async () => {
+	async function ie(t) {
+		t.preventDefault(), await re(async () => {
 			if (r) {
 				let e = await r({
 					operation: "check",
@@ -20405,21 +20405,21 @@ function Bf({ client: e, language: t = "en", local: n, serviceClient: r, relayNo
 			j.current && (++M.current, u(t), T(!1), C(c("本机桌面共享已开启。请在设备网络的“入站授权”中授予桌面权限。", "Local sharing enabled. Grant desktop access under Incoming access in Device network.")), window.dispatchEvent(new Event("cranibox:peers-changed")));
 		});
 	}
-	async function oe() {
+	async function ae() {
 		if (!R) return;
 		let t = R;
-		await ie(async () => {
+		await re(async () => {
 			if (t.local) {
 				if (!l?.desktop) throw Error(c("请先配置本机桌面共享。", "Configure local desktop sharing first."));
-			} else if (!re && !(await e({
+			} else if (!z && !(await e({
 				operation: "probe",
 				node: t.id
 			})).nodes[0]?.desktop) throw Error(c("目标设备尚未开启桌面共享，或未授予当前设备桌面权限。", "The target has not enabled desktop sharing or granted this device desktop access."));
-			if (z) throw Error(z);
+			if (B) throw Error(B);
 			j.current && m({
 				node: t.id,
 				local: t.local,
-				...re ? { relay: !0 } : {}
+				...z ? { relay: !0 } : {}
 			});
 		});
 	}
@@ -20491,8 +20491,8 @@ function Bf({ client: e, language: t = "en", local: n, serviceClient: r, relayNo
 							className: "direct-heading desktop-target",
 							children: [/* @__PURE__ */ (0, W.jsxs)("div", { children: [/* @__PURE__ */ (0, W.jsx)("h3", { children: R.name }), /* @__PURE__ */ (0, W.jsx)("p", { children: R.local ? c("本机桌面", "Local desktop") : R.detail })] }), !p && /* @__PURE__ */ (0, W.jsxs)("button", {
 								className: "direct-primary",
-								disabled: _ || !!z || R.local && !l?.desktop,
-								onClick: () => void oe(),
+								disabled: _ || !!B || R.local && !l?.desktop,
+								onClick: () => void ae(),
 								children: [/* @__PURE__ */ (0, W.jsx)(xo, {
 									size: 16,
 									"aria-hidden": "true"
@@ -20504,7 +20504,7 @@ function Bf({ client: e, language: t = "en", local: n, serviceClient: r, relayNo
 							children: [
 								R.direct && R.relay && /* @__PURE__ */ (0, W.jsxs)("label", { children: [c("连接方式", "Connection route"), /* @__PURE__ */ (0, W.jsxs)("select", {
 									"aria-label": c("连接方式", "Connection route"),
-									value: re ? "relay" : "direct",
+									value: z ? "relay" : "direct",
 									onChange: (e) => {
 										A(e.target.value), m(null);
 									},
@@ -20519,9 +20519,9 @@ function Bf({ client: e, language: t = "en", local: n, serviceClient: r, relayNo
 								/* @__PURE__ */ (0, W.jsx)("p", {
 									className: "direct-note",
 									role: "status",
-									children: z || (re ? c("通过中继连接，无需开放目标设备端口。", "Connect through the relay without opening ports on the target.") : c("通过已保存的地址直接连接设备。", "Connect directly using the saved device address."))
+									children: B || (z ? c("通过中继连接，无需开放目标设备端口。", "Connect through the relay without opening ports on the target.") : c("通过已保存的地址直接连接设备。", "Connect directly using the saved device address."))
 								}),
-								re && n && /* @__PURE__ */ (0, W.jsxs)("p", {
+								z && n && /* @__PURE__ */ (0, W.jsxs)("p", {
 									className: "direct-note",
 									children: [c("请在目标设备的入站授权中，为此 NodeID 授予桌面权限：", "Grant desktop access on the target to this NodeID: "), /* @__PURE__ */ (0, W.jsx)("code", { children: n.id })]
 								})
@@ -20548,7 +20548,7 @@ function Bf({ client: e, language: t = "en", local: n, serviceClient: r, relayNo
 									children: [/* @__PURE__ */ (0, W.jsx)(Ts, {
 										size: 14,
 										"aria-hidden": "true"
-									}), re ? c("目标设备授权 · Workspace 中继", "Target-owned access · Workspace relay") : c("目标设备授权 · 私网直连", "Target-owned access · Private direct route")]
+									}), z ? c("目标设备授权 · Workspace 中继", "Target-owned access · Workspace relay") : c("目标设备授权 · 私网直连", "Target-owned access · Private direct route")]
 								})
 							]
 						})
@@ -20589,7 +20589,7 @@ function Bf({ client: e, language: t = "en", local: n, serviceClient: r, relayNo
 								}), c("配置共享", "Configure sharing")]
 							}), l.desktop && /* @__PURE__ */ (0, W.jsx)("button", {
 								disabled: _,
-								onClick: () => void ie(async () => {
+								onClick: () => void re(async () => {
 									let t = await e({
 										operation: "desktop",
 										desktop: null
@@ -20609,7 +20609,7 @@ function Bf({ client: e, language: t = "en", local: n, serviceClient: r, relayNo
 					}),
 					w && /* @__PURE__ */ (0, W.jsxs)("form", {
 						"aria-label": c("核对桌面共享配置", "Review desktop sharing"),
-						onSubmit: ae,
+						onSubmit: ie,
 						children: [
 							/* @__PURE__ */ (0, W.jsx)("h4", { children: c("核对桌面共享配置", "Review desktop sharing") }),
 							/* @__PURE__ */ (0, W.jsxs)("label", { children: [c("桌面服务", "Desktop protocol"), /* @__PURE__ */ (0, W.jsxs)("select", {
@@ -25622,38 +25622,38 @@ var M_ = class {
 				}
 			}
 			M.isOverline() && (D.push("xterm-overline"), _ === " " && (_ = "\xA0")), M.isStrikethrough() && D.push("xterm-strikethrough"), P && (h.style.textDecoration = "underline");
-			let I = M.getFgColor(), L = M.getFgColorMode(), R = M.getBgColor(), re = M.getBgColorMode(), z = !!M.isInverse();
-			if (z) {
+			let I = M.getFgColor(), L = M.getFgColorMode(), R = M.getBgColor(), z = M.getBgColorMode(), B = !!M.isInverse();
+			if (B) {
 				let e = I;
 				I = R, R = e;
 				let t = L;
-				L = re, re = t;
+				L = z, z = t;
 			}
-			let ie, ae, oe = !1;
+			let re, ie, ae = !1;
 			this._decorationService.forEachDecorationAtCell(k, t, void 0, (e) => {
-				e.options.layer !== "top" && oe || (e.backgroundColorRGB && (re = 50331648, R = e.backgroundColorRGB.rgba >> 8 & 16777215, ie = e.backgroundColorRGB), e.foregroundColorRGB && (L = 50331648, I = e.foregroundColorRGB.rgba >> 8 & 16777215, ae = e.foregroundColorRGB), oe = e.options.layer === "top");
-			}), !oe && te && (ie = this._coreBrowserService.isFocused ? p.selectionBackgroundOpaque : p.selectionInactiveBackgroundOpaque, R = ie.rgba >> 8 & 16777215, re = 50331648, oe = !0, p.selectionForeground && (L = 50331648, I = p.selectionForeground.rgba >> 8 & 16777215, ae = p.selectionForeground)), oe && D.push("xterm-decoration-top");
-			let se;
-			switch (re) {
+				e.options.layer !== "top" && ae || (e.backgroundColorRGB && (z = 50331648, R = e.backgroundColorRGB.rgba >> 8 & 16777215, re = e.backgroundColorRGB), e.foregroundColorRGB && (L = 50331648, I = e.foregroundColorRGB.rgba >> 8 & 16777215, ie = e.foregroundColorRGB), ae = e.options.layer === "top");
+			}), !ae && te && (re = this._coreBrowserService.isFocused ? p.selectionBackgroundOpaque : p.selectionInactiveBackgroundOpaque, R = re.rgba >> 8 & 16777215, z = 50331648, ae = !0, p.selectionForeground && (L = 50331648, I = p.selectionForeground.rgba >> 8 & 16777215, ie = p.selectionForeground)), ae && D.push("xterm-decoration-top");
+			let oe;
+			switch (z) {
 				case 16777216:
 				case 33554432:
-					se = p.ansi[R], D.push(`xterm-bg-${R}`);
+					oe = p.ansi[R], D.push(`xterm-bg-${R}`);
 					break;
 				case 50331648:
-					se = v_.toColor(R >> 16, R >> 8 & 255, R & 255), this._addStyle(h, `background-color:#${N_((R >>> 0).toString(16), "0", 6)}`);
+					oe = v_.toColor(R >> 16, R >> 8 & 255, R & 255), this._addStyle(h, `background-color:#${N_((R >>> 0).toString(16), "0", 6)}`);
 					break;
-				default: z ? (se = p.foreground, D.push("xterm-bg-257")) : se = p.background;
+				default: B ? (oe = p.foreground, D.push("xterm-bg-257")) : oe = p.background;
 			}
-			switch (ie || M.isDim() && (ie = y_.multiplyOpacity(se, .5)), L) {
+			switch (re || M.isDim() && (re = y_.multiplyOpacity(oe, .5)), L) {
 				case 16777216:
 				case 33554432:
-					M.isBold() && I < 8 && this._optionsService.rawOptions.drawBoldTextInBrightColors && (I += 8), this._applyMinimumContrast(h, se, p.ansi[I], M, ie, void 0) || D.push(`xterm-fg-${I}`);
+					M.isBold() && I < 8 && this._optionsService.rawOptions.drawBoldTextInBrightColors && (I += 8), this._applyMinimumContrast(h, oe, p.ansi[I], M, re, void 0) || D.push(`xterm-fg-${I}`);
 					break;
 				case 50331648:
 					let e = v_.toColor(I >> 16 & 255, I >> 8 & 255, I & 255);
-					this._applyMinimumContrast(h, se, e, M, ie, ae) || this._addStyle(h, `color:#${N_(I.toString(16), "0", 6)}`);
+					this._applyMinimumContrast(h, oe, e, M, re, ie) || this._addStyle(h, `color:#${N_(I.toString(16), "0", 6)}`);
 					break;
-				default: this._applyMinimumContrast(h, se, p.foreground, M, ie, ae) || z && D.push("xterm-fg-257");
+				default: this._applyMinimumContrast(h, oe, p.foreground, M, re, ie) || B && D.push("xterm-fg-257");
 			}
 			D.length &&= (h.className = D.join(" "), 0), !N && !ee && !ne && A ? g++ : h.textContent = _, T !== this.defaultSpacing && (h.style.letterSpacing = `${T}px`), d.push(h), k = j;
 		}
@@ -31115,17 +31115,17 @@ var Kb = class {
 function sx({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: a, onRename: o, onEnd: s, onEnded: c, onCheckSession: l, onRecreate: u }) {
 	let { t: d, connect: f } = fc(), p = (0, y.useRef)(null), m = (0, y.useRef)(null), h = (0, y.useRef)(null), g = (0, y.useRef)(null), _ = (0, y.useRef)(null), v = (0, y.useRef)(null), b = (0, y.useRef)(!1), x = (0, y.useRef)(0), S = (0, y.useRef)(!1), C = (0, y.useRef)(void 0), w = (0, y.useRef)(!0), T = (0, y.useRef)(void 0), E = (0, y.useRef)(0), D = (0, y.useRef)(() => {}), O = (0, y.useRef)(c), k = (0, y.useRef)(l), ee = (0, y.useRef)(!1);
 	O.current = c, k.current = l;
-	let [A, j] = (0, y.useState)("disconnected"), [M, te] = (0, y.useState)(""), [N, P] = (0, y.useState)(e.initialCommand || ""), [ne, F] = (0, y.useState)(!!e.initialCommand), [I, L] = (0, y.useState)(14), [R, re] = (0, y.useState)(!1), [z, ie] = (0, y.useState)(!1), ae = (0, y.useRef)(!1), oe = (0, y.useRef)(null), [se, ce] = (0, y.useState)(!1), le = (0, y.useRef)(!1), B = n && !e.ended && A === "connected", V = n && !e.ended && (B || A === "connecting"), H = (0, y.useCallback)(() => {
+	let [A, j] = (0, y.useState)("disconnected"), [M, te] = (0, y.useState)(""), [N, P] = (0, y.useState)(e.initialCommand || ""), [ne, F] = (0, y.useState)(!!e.initialCommand), [I, L] = (0, y.useState)(14), [R, z] = (0, y.useState)(!1), [B, re] = (0, y.useState)(!1), ie = (0, y.useRef)(!1), ae = (0, y.useRef)(null), [oe, se] = (0, y.useState)(!1), ce = (0, y.useRef)(!1), V = n && !e.ended && A === "connected", H = n && !e.ended && (V || A === "connecting"), le = (0, y.useCallback)(() => {
 		w.current = !1, O.current();
 	}, []), ue = (0, y.useCallback)((e = !0) => {
-		e && (w.current = !1, ae.current = !1), x.current++, S.current = !1, window.clearTimeout(C.current), window.clearTimeout(T.current), oe.current?.abort(), oe.current = null, ce(!1), v.current?.close(), v.current = null, b.current && j("disconnected");
+		e && (w.current = !1, ie.current = !1), x.current++, S.current = !1, window.clearTimeout(C.current), window.clearTimeout(T.current), ae.current?.abort(), ae.current = null, se(!1), v.current?.close(), v.current = null, b.current && j("disconnected");
 	}, []), de = (0, y.useCallback)(() => {
 		b.current && w.current && (window.clearTimeout(T.current), j("connecting"), T.current = window.setTimeout(() => D.current(), Math.min(1e3 * 2 ** E.current++, 15e3)));
 	}, []), fe = (0, y.useCallback)(async (t = !1) => {
 		if (S.current || v.current || !n || e.ended || !g.current) return;
-		w.current = !0, window.clearTimeout(T.current), S.current = !0, j("connecting"), te(""), ie(!1);
+		w.current = !0, window.clearTimeout(T.current), S.current = !0, j("connecting"), te(""), re(!1);
 		let r = ++x.current, i = g.current, a = () => {
-			w.current = !1, ae.current = !1, ie(!0);
+			w.current = !1, ie.current = !1, re(!0);
 		};
 		try {
 			p.current?.clientWidth && _.current?.fit();
@@ -31134,30 +31134,30 @@ function sx({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: 
 				n() && (te(d("接入超时，请重试或检查节点。", "Attachment timed out. Retry or check the node.")), ue(!1), de());
 			}, 2e4);
 			let o = !1;
-			oe.current = new AbortController();
+			ae.current = new AbortController();
 			let s = await f({
 				node: e.node,
 				session_id: e.id,
 				takeover: t,
-				signal: oe.current.signal,
+				signal: ae.current.signal,
 				...ix(i.cols, i.rows)
 			}, {
 				waiting: (e) => {
-					n() && (window.clearTimeout(C.current), ce(e), !e && S.current && (C.current = window.setTimeout(() => {
+					n() && (window.clearTimeout(C.current), se(e), !e && S.current && (C.current = window.setTimeout(() => {
 						n() && (ue(!1), de());
 					}, 2e4)));
 				},
 				ready: () => {
-					n() && (window.clearTimeout(C.current), S.current = !1, E.current = 0, ae.current = !0, te(""), j("connected"));
+					n() && (window.clearTimeout(C.current), S.current = !1, E.current = 0, ie.current = !0, te(""), j("connected"));
 				},
 				output: (e) => {
 					n() && i.write(e);
 				},
 				error: (e, t) => {
-					n() && (t && (w.current = !1), ax(e) ? a() : (ox(e) && H(), te(e)));
+					n() && (t && (w.current = !1), ax(e) ? a() : (ox(e) && le(), te(e)));
 				},
 				ended: () => {
-					n() && (w.current = !1, ae.current = !1, k.current());
+					n() && (w.current = !1, ie.current = !1, k.current());
 				},
 				closed: () => {
 					o = !0, n() && (v.current = null, window.clearTimeout(C.current), S.current = !1, j("disconnected"), de());
@@ -31179,7 +31179,7 @@ function sx({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: 
 					w.current = !1;
 					return;
 				}
-				ax(t) ? a() : (te(t), ox(t) ? H() : de());
+				ax(t) ? a() : (te(t), ox(t) ? le() : de());
 			}
 		}
 	}, [
@@ -31190,11 +31190,11 @@ function sx({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: 
 		f,
 		ue,
 		de,
-		H
+		le
 	]);
 	(0, y.useEffect)(() => {
 		D.current = () => {
-			w.current && fe(ae.current);
+			w.current && fe(ie.current);
 		};
 	}, [fe]), (0, y.useEffect)(() => {
 		b.current = !0;
@@ -31237,7 +31237,7 @@ function sx({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: 
 			});
 		}, u = new ResizeObserver(l);
 		u.observe(p.current), l();
-		let d = () => re(document.fullscreenElement === m.current);
+		let d = () => z(document.fullscreenElement === m.current);
 		return document.addEventListener("fullscreenchange", d), () => {
 			b.current = !1, ue(), u.disconnect(), cancelAnimationFrame(c), document.removeEventListener("fullscreenchange", d), a?.removeEventListener("compositionend", o), i.dispose(), s.dispose(), e.dispose(), g.current = null, _.current = null;
 		};
@@ -31249,11 +31249,11 @@ function sx({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: 
 		fe,
 		ue
 	]), (0, y.useEffect)(() => {
-		B && e.startCommand && !ee.current && v.current && (ee.current = !0, v.current.send({
+		V && e.startCommand && !ee.current && v.current && (ee.current = !0, v.current.send({
 			type: "input",
 			data: e.startCommand + "\r"
 		}));
-	}, [B, e.startCommand]), (0, y.useEffect)(() => {
+	}, [V, e.startCommand]), (0, y.useEffect)(() => {
 		if (!t) return;
 		let n = requestAnimationFrame(() => {
 			p.current?.clientWidth && _.current?.fit(), p.current?.clientWidth && A === "connected" && !window.matchMedia("(pointer: coarse)").matches && !document.querySelector("dialog[open], [popover]:popover-open") && document.activeElement?.getAttribute("role") !== "tab" && (e.initialCommand ? h.current?.focus() : g.current?.focus());
@@ -31263,13 +31263,13 @@ function sx({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: 
 		g.current && (g.current.options.fontSize = I, p.current?.clientWidth && _.current?.fit());
 	}, [I]);
 	function pe(e) {
-		return !v.current || !B ? !1 : (v.current.send({
+		return !v.current || !V ? !1 : (v.current.send({
 			type: "input",
 			data: e
 		}), !0);
 	}
 	function me() {
-		B && !le.current && v.current && (N && g.current?.paste(N), pe("\r") && P(""), h.current?.focus());
+		V && !ce.current && v.current && (N && g.current?.paste(N), pe("\r") && P(""), h.current?.focus());
 	}
 	async function he() {
 		try {
@@ -31285,7 +31285,7 @@ function sx({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: 
 			type: "button",
 			"aria-label": e,
 			title: e,
-			disabled: !B,
+			disabled: !V,
 			onPointerDown: (e) => e.preventDefault(),
 			onClick: () => {
 				pe(t) && document.activeElement !== h.current && g.current?.focus();
@@ -31323,15 +31323,15 @@ function sx({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: 
 					className: "terminal-pane-actions",
 					children: [
 						/* @__PURE__ */ (0, W.jsx)(np, {
-							state: B ? "connected" : V ? "connecting" : "disconnected",
+							state: V ? "connected" : H ? "connecting" : "disconnected",
 							label: e.ended ? d("会话已结束", "Session ended") : n ? A === "connecting" ? d("接入中", "Attaching") : A === "disconnected" ? d("后台运行中", "Running in background") : void 0 : d("设备离线", "Device offline")
 						}),
 						!e.ended && /* @__PURE__ */ (0, W.jsx)(tp, {
 							local: !0,
-							icon: V ? Zs : Uo,
+							icon: H ? Zs : Uo,
 							disabled: !n,
-							label: V ? d("脱离", "Detach") : d("重新接回", "Reattach"),
-							onClick: () => V ? ue() : void fe()
+							label: H ? d("脱离", "Detach") : d("重新接回", "Reattach"),
+							onClick: () => H ? ue() : void fe()
 						}),
 						/* @__PURE__ */ (0, W.jsxs)(Of, {
 							label: d("终端操作 ", "Terminal actions ") + e.name,
@@ -31344,7 +31344,7 @@ function sx({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: 
 								}),
 								/* @__PURE__ */ (0, W.jsx)("button", {
 									role: "menuitem",
-									disabled: e.ended || V || !n,
+									disabled: e.ended || H || !n,
 									onClick: () => void fe(!0),
 									children: d("接管已有连接", "Take over attachment")
 								}),
@@ -31402,7 +31402,7 @@ function sx({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: 
 					onClick: () => te("")
 				})]
 			}),
-			se && /* @__PURE__ */ (0, W.jsx)(rf, {
+			oe && /* @__PURE__ */ (0, W.jsx)(rf, {
 				target: e.node,
 				session: e.id
 			}),
@@ -31413,10 +31413,10 @@ function sx({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: 
 					className: "terminal-screen",
 					ref: p,
 					"aria-label": d("交互式终端 ", "Interactive terminal ") + e.name
-				}), !V && /* @__PURE__ */ (0, W.jsxs)("div", {
+				}), !H && /* @__PURE__ */ (0, W.jsxs)("div", {
 					className: "terminal-detached",
 					role: "status",
-					children: [/* @__PURE__ */ (0, W.jsx)("span", { children: e.ended ? d("会话已结束", "Session ended") : n ? z ? d("此会话正在另一个窗口或设备上使用。接管后，那边会断开，会话继续运行。", "This session is open in another window or device. Taking over disconnects it there; the session keeps running.") : d("后台运行中，可重新接回", "Running in background. Reattach to continue.") : d("设备离线，恢复后自动接回", "Device offline. Reattaching automatically when it returns.") }), e.ended ? /* @__PURE__ */ (0, W.jsxs)(W.Fragment, { children: [/* @__PURE__ */ (0, W.jsx)(tp, {
+					children: [/* @__PURE__ */ (0, W.jsx)("span", { children: e.ended ? d("会话已结束", "Session ended") : n ? B ? d("此会话正在另一个窗口或设备上使用。接管后，那边会断开，会话继续运行。", "This session is open in another window or device. Taking over disconnects it there; the session keeps running.") : d("后台运行中，可重新接回", "Running in background. Reattach to continue.") : d("设备离线，恢复后自动接回", "Device offline. Reattaching automatically when it returns.") }), e.ended ? /* @__PURE__ */ (0, W.jsxs)(W.Fragment, { children: [/* @__PURE__ */ (0, W.jsx)(tp, {
 						local: !0,
 						tone: "primary",
 						icon: Yo,
@@ -31427,7 +31427,7 @@ function sx({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: 
 						local: !0,
 						onClick: a,
 						children: d("关闭标签", "Close tab")
-					})] }) : n && (z ? /* @__PURE__ */ (0, W.jsx)(tp, {
+					})] }) : n && (B ? /* @__PURE__ */ (0, W.jsx)(tp, {
 						local: !0,
 						tone: "primary",
 						icon: Uo,
@@ -31498,17 +31498,17 @@ function sx({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: 
 							ref: h,
 							value: N,
 							rows: 1,
-							disabled: !B,
+							disabled: !V,
 							autoCorrect: "off",
 							autoCapitalize: "off",
 							spellCheck: !1,
 							placeholder: d("输入命令，支持中文与粘贴…", "Write a command, then send…"),
 							onChange: (e) => P(e.target.value),
 							onCompositionStart: () => {
-								le.current = !0;
+								ce.current = !0;
 							},
 							onCompositionEnd: () => {
-								le.current = !1;
+								ce.current = !1;
 							},
 							onKeyDown: (e) => {
 								e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229 && (e.preventDefault(), me());
@@ -31517,7 +31517,7 @@ function sx({ entry: e, visible: t, online: n, machine: r, pending: i, onClose: 
 						/* @__PURE__ */ (0, W.jsx)("button", {
 							className: "terminal-send",
 							type: "submit",
-							disabled: !B,
+							disabled: !V,
 							"aria-label": d("发送命令", "Send command"),
 							title: d("发送命令", "Send command"),
 							children: /* @__PURE__ */ (0, W.jsx)(ps, {
@@ -31551,8 +31551,8 @@ function fx({ visible: e = !0 }) {
 	let { t, includeLocal: n, localNode: r, manage: i } = fc(), { nodes: a, displayName: o } = rl(), s = rr(), { select: c, consume: l, report: u, launch: d } = s, f = s.selection.node || r || "", p = s.selection.id, m = cx({
 		node: f,
 		id: p
-	}), [h, g] = (0, y.useState)(dx), [_, v] = (0, y.useState)(""), [b, x] = (0, y.useState)(null), [S, C] = (0, y.useState)(!0), [w, T] = (0, y.useState)(""), [E, D] = (0, y.useState)(""), [O, k] = (0, y.useState)(!1), [ee, A] = (0, y.useState)(!1), [j, M] = (0, y.useState)(""), [te, N] = (0, y.useState)(""), [P, ne] = (0, y.useState)(""), [F, I] = (0, y.useState)(null), [L, R] = (0, y.useState)(""), re = (0, y.useRef)(!0), z = (0, y.useRef)(!1), ie = (0, y.useRef)(0), ae = (0, y.useRef)(!1), oe = (0, y.useRef)(""), se = (0, y.useRef)(null), ce = (e) => a.find((t) => t.id === e) || a.find((t) => t.aliases?.includes(e)), le = ce(f), B = f ? !!le?.available : n, V = (e) => o(e) || (n ? t("当前工作区", "This workspace") : t("选择设备", "Choose a device")), H = (e) => e ? !!ce(e)?.available : n, ue = b?.sessions || [], de = ue.filter((e) => (e.name + " " + e.cwd).toLowerCase().includes(E.toLowerCase())), fe = h.find((e) => cx(e) === m), pe = (0, y.useRef)(h), me = (0, y.useRef)(H);
-	pe.current = h, me.current = H, (0, y.useEffect)(() => {
+	}), [h, g] = (0, y.useState)(dx), [_, v] = (0, y.useState)(""), [b, x] = (0, y.useState)(null), [S, C] = (0, y.useState)(!0), [w, T] = (0, y.useState)(""), [E, D] = (0, y.useState)(""), [O, k] = (0, y.useState)(!1), [ee, A] = (0, y.useState)(!1), [j, M] = (0, y.useState)(""), [te, N] = (0, y.useState)(""), [P, ne] = (0, y.useState)(""), [F, I] = (0, y.useState)(null), [L, R] = (0, y.useState)(""), z = (0, y.useRef)(!0), B = (0, y.useRef)(!1), re = (0, y.useRef)(0), ie = (0, y.useRef)(!1), ae = (0, y.useRef)(""), oe = (0, y.useRef)(null), se = (e) => a.find((t) => t.id === e) || a.find((t) => t.aliases?.includes(e)), ce = se(f), V = f ? !!ce?.available : n, H = (e) => o(e) || (n ? t("当前工作区", "This workspace") : t("选择设备", "Choose a device")), le = (e) => e ? !!se(e)?.available : n, ue = b?.sessions || [], de = ue.filter((e) => (e.name + " " + e.cwd).toLowerCase().includes(E.toLowerCase())), fe = h.find((e) => cx(e) === m), pe = (0, y.useRef)(h), me = (0, y.useRef)(le);
+	pe.current = h, me.current = le, (0, y.useEffect)(() => {
 		let e = (e) => (a.find((t) => t.id === e) || a.find((t) => t.aliases?.includes(e)))?.id || e;
 		g((t) => t.some((t) => e(t.node) !== t.node) ? t.map((t) => ({
 			...t,
@@ -31582,20 +31582,20 @@ function fx({ visible: e = !0 }) {
 		}).filter((e, t, n) => n.findIndex((t) => cx(t) === cx(e)) === t) : e);
 	}, [r]);
 	let he = (0, y.useCallback)(async (e = !1) => {
-		let t = ++ie.current;
+		let t = ++re.current;
 		e && C(!0);
 		try {
 			let e = [.../* @__PURE__ */ new Set([f, ...pe.current.map((e) => e.node)])].filter((e) => me.current(e)), n = await Promise.allSettled(e.map(async (e) => ({
 				node: e,
 				value: await i(e, { operation: "list" })
 			})));
-			if (!re.current || t !== ie.current) return;
+			if (!z.current || t !== re.current) return;
 			let r = /* @__PURE__ */ new Map();
 			n.forEach((t, n) => {
 				t.status === "fulfilled" ? r.set(t.value.node, t.value.value) : e[n] === f && T(t.reason instanceof Error ? t.reason.message : String(t.reason));
 			});
 			let a = r.get(f);
-			a ? (se.current = f, x(a)) : B || x(null), g((e) => e.map((e) => {
+			a ? (oe.current = f, x(a)) : V || x(null), g((e) => e.map((e) => {
 				let t = r.get(e.node);
 				if (!t) return e;
 				let n = t.sessions.find((t) => t.id === e.id);
@@ -31610,24 +31610,24 @@ function fx({ visible: e = !0 }) {
 				};
 			}));
 		} catch (e) {
-			re.current && t === ie.current && T(e instanceof Error ? e.message : String(e));
+			z.current && t === re.current && T(e instanceof Error ? e.message : String(e));
 		} finally {
-			re.current && t === ie.current && C(!1);
+			z.current && t === re.current && C(!1);
 		}
 	}, [
 		f,
-		B,
+		V,
 		i
 	]);
-	(0, y.useEffect)(() => (re.current = !0, () => {
-		re.current = !1, ie.current++;
+	(0, y.useEffect)(() => (z.current = !0, () => {
+		z.current = !1, re.current++;
 	}), []), (0, y.useEffect)(() => {
-		se.current = null, x(null), D(""), T(""), he(!0);
+		oe.current = null, x(null), D(""), T(""), he(!0);
 		let e = globalThis.setInterval(() => {
-			!document.hidden && !z.current && he();
+			!document.hidden && !B.current && he();
 		}, 15e3);
 		return () => {
-			ie.current++, globalThis.clearInterval(e);
+			re.current++, globalThis.clearInterval(e);
 		};
 	}, [he]), (0, y.useEffect)(() => {
 		try {
@@ -31641,7 +31641,7 @@ function fx({ visible: e = !0 }) {
 		} catch {}
 		_ && !h.some((e) => cx(e) === _) && v("");
 	}, [h, _]), (0, y.useEffect)(() => {
-		if (!ae.current && (ae.current = !0, !p && !s.selection.node && h.length && !d)) {
+		if (!ie.current && (ie.current = !0, !p && !s.selection.node && h.length && !d)) {
 			let e = h[0];
 			c({
 				node: e.node,
@@ -31655,7 +31655,7 @@ function fx({ visible: e = !0 }) {
 		c,
 		d
 	]), (0, y.useEffect)(() => {
-		if (oe.current !== m && (oe.current = ""), S || !p || fe || !b || oe.current === m) return;
+		if (ae.current !== m && (ae.current = ""), S || !p || fe || !b || ae.current === m) return;
 		let e = b.sessions.find((e) => e.id === p && e.status === "running");
 		e && h.length < ux && g((t) => t.some((e) => cx(e) === m) ? t : [...t, {
 			node: f,
@@ -31701,7 +31701,7 @@ function fx({ visible: e = !0 }) {
 		n && fe && m !== i ? (v(i), A(!1)) : (_ === i && v(m), ge(r));
 	}
 	function ve(e) {
-		e === m && (oe.current = e);
+		e === m && (ae.current = e);
 		let t = h.filter((t) => cx(t) !== e);
 		g(t), e === _ && v(""), e === m && ge(t.find((e) => e.node === f) || t[0] || {
 			node: f,
@@ -31717,8 +31717,8 @@ function fx({ visible: e = !0 }) {
 			inline: "nearest"
 		});
 	}, [m, e]), (0, y.useEffect)(() => {
-		if (!(!d || !e || S || z.current || f !== (d.node === void 0 ? f : d.node || r || "") || B && se.current !== f) && (l(d.serial), !d.session)) {
-			if (!B || !b?.installed) T(f && f !== r ? t("节点终端暂不可用，请检查客户端连接。", "Terminals are unavailable. Check the node connection.") : t("工作区终端暂不可用，请检查 herdr。", "Workspace terminals are unavailable. Check herdr."));
+		if (!(!d || !e || S || B.current || f !== (d.node === void 0 ? f : d.node || r || "") || V && oe.current !== f) && (l(d.serial), !d.session)) {
+			if (!V || !b?.installed) T(f && f !== r ? t("节点终端暂不可用，请检查客户端连接。", "Terminals are unavailable. Check the node connection.") : t("工作区终端暂不可用，请检查 herdr。", "Workspace terminals are unavailable. Check herdr."));
 			else {
 				if (!d.command && !d.fresh) {
 					let e = b.sessions.find((e) => e.id === p && e.status === "running") || b.sessions.find((e) => e.status === "running");
@@ -31727,12 +31727,12 @@ function fx({ visible: e = !0 }) {
 						return;
 					}
 				}
-				h.length >= ux ? T(t("最多同时打开 4 个标签。先关闭一个标签，后台会话会保留。", "Up to 4 tabs can be open. Close a tab to keep its session running.")) : (z.current = !0, k(!0), T(""), i(f, {
+				h.length >= ux ? T(t("最多同时打开 4 个标签。先关闭一个标签，后台会话会保留。", "Up to 4 tabs can be open. Close a tab to keep its session running.")) : (B.current = !0, k(!0), T(""), i(f, {
 					operation: "create",
 					name: d.name || Se(f, d.cwd, d.fresh ? d.command : void 0),
 					cwd: d.cwd || null
 				}).then((e) => {
-					re.current && (g((t) => [...t, {
+					z.current && (g((t) => [...t, {
 						node: f,
 						id: e.session.id,
 						name: e.session.name,
@@ -31743,9 +31743,9 @@ function fx({ visible: e = !0 }) {
 						id: e.session.id
 					}), he());
 				}).catch((e) => {
-					re.current && T(e instanceof Error ? e.message : String(e));
+					z.current && T(e instanceof Error ? e.message : String(e));
 				}).finally(() => {
-					z.current = !1, re.current && k(!1);
+					B.current = !1, z.current && k(!1);
 				}));
 			}
 		}
@@ -31756,7 +31756,7 @@ function fx({ visible: e = !0 }) {
 		f,
 		r,
 		b,
-		B,
+		V,
 		p,
 		h.length,
 		l
@@ -31772,22 +31772,22 @@ function fx({ visible: e = !0 }) {
 		});
 	}
 	function Se(e, t = "", n = "") {
-		let r = (t.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || V(e)).slice(0, 65), i = n ? (n + " · " + r).slice(0, 65) : r, a = /* @__PURE__ */ new Set([...h.filter((t) => t.node === e).map((e) => e.name), ...e === f ? ue.map((e) => e.name) : []]), o = 1;
+		let r = (t.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || H(e)).slice(0, 65), i = n ? (n + " · " + r).slice(0, 65) : r, a = /* @__PURE__ */ new Set([...h.filter((t) => t.node === e).map((e) => e.name), ...e === f ? ue.map((e) => e.name) : []]), o = 1;
 		for (; a.has(i + " " + o);) o++;
 		return i + " " + o;
 	}
 	async function Ce(e = f, n = "", r = "", a = "", o) {
-		if (z.current) return !1;
-		z.current = !0, ie.current++, k(!0), T("");
+		if (B.current) return !1;
+		B.current = !0, re.current++, k(!0), T("");
 		try {
-			if (!H(e)) throw Error(t("设备离线，请恢复连接后再试。", "Device offline. Try again when it reconnects."));
+			if (!le(e)) throw Error(t("设备离线，请恢复连接后再试。", "Device offline. Try again when it reconnects."));
 			if (!o && h.length >= ux) throw Error(t("先关闭一个标签再创建；后台会话不会停止。", "Close a tab before creating another. Its session keeps running."));
 			let s = await i(e, {
 				operation: "create",
 				name: r.trim() || Se(e, n),
 				cwd: n.trim() || null
 			});
-			if (!re.current) return !1;
+			if (!z.current) return !1;
 			let c = {
 				node: e,
 				id: s.session.id,
@@ -31797,9 +31797,9 @@ function fx({ visible: e = !0 }) {
 			};
 			return g((e) => o ? e.map((e) => cx(e) === cx(o) ? c : e) : [...e, c]), o && _ === cx(o) && v(cx(c)), ge(c), !0;
 		} catch (e) {
-			return re.current && T(e instanceof Error ? e.message : String(e)), !1;
+			return z.current && T(e instanceof Error ? e.message : String(e)), !1;
 		} finally {
-			z.current = !1, re.current && (k(!1), he());
+			B.current = !1, z.current && (k(!1), he());
 		}
 	}
 	function we(e) {
@@ -31809,19 +31809,19 @@ function fx({ visible: e = !0 }) {
 		} : t));
 	}
 	async function Te() {
-		if (!F || z.current) return;
+		if (!F || B.current) return;
 		if (F.operation === "create") {
 			await Ce(f, te, j, P) && I(null);
 			return;
 		}
 		let e = F.node;
-		z.current = !0, k(!0), T("");
+		B.current = !0, k(!0), T("");
 		try {
 			if (await i(e, {
 				operation: F.operation,
 				id: F.session.id,
 				...F.operation === "rename" ? { name: L.trim() } : {}
-			}), !re.current) return;
+			}), !z.current) return;
 			let t = cx({
 				node: e,
 				id: F.session.id
@@ -31831,9 +31831,9 @@ function fx({ visible: e = !0 }) {
 				name: L.trim()
 			} : e)), I(null), await he();
 		} catch (e) {
-			re.current && T(e instanceof Error ? e.message : String(e));
+			z.current && T(e instanceof Error ? e.message : String(e));
 		} finally {
-			z.current = !1, re.current && k(!1);
+			B.current = !1, z.current && k(!1);
 		}
 	}
 	let Ee = (e) => ({
@@ -31843,7 +31843,7 @@ function fx({ visible: e = !0 }) {
 		last_attached_at: null
 	}), De = /* @__PURE__ */ (0, W.jsxs)("div", {
 		className: "terminal-target",
-		title: V(f),
+		title: H(f),
 		children: [/* @__PURE__ */ (0, W.jsx)(jc, {
 			node: f,
 			size: 18
@@ -31861,17 +31861,17 @@ function fx({ visible: e = !0 }) {
 				/* @__PURE__ */ (0, W.jsx)("option", {
 					value: "",
 					disabled: !n,
-					children: n ? V("") + t(" · 在线", " · Online") : t("选择设备", "Choose a device")
+					children: n ? H("") + t(" · 在线", " · Online") : t("选择设备", "Choose a device")
 				}),
-				f && !le && /* @__PURE__ */ (0, W.jsxs)("option", {
+				f && !ce && /* @__PURE__ */ (0, W.jsxs)("option", {
 					value: f,
 					disabled: !0,
-					children: [V(f), t(" · 离线", " · Offline")]
+					children: [H(f), t(" · 离线", " · Offline")]
 				}),
 				a.map((e) => /* @__PURE__ */ (0, W.jsxs)("option", {
 					value: e.id,
 					disabled: !e.available,
-					children: [V(e.id), e.available ? t(" · 在线", " · Online") : t(" · 离线", " · Offline")]
+					children: [H(e.id), e.available ? t(" · 在线", " · Online") : t(" · 离线", " · Offline")]
 				}, e.id))
 			]
 		})] })]
@@ -31894,7 +31894,7 @@ function fx({ visible: e = !0 }) {
 					local: !0,
 					icon: Yo,
 					label: t("新建会话", "New session"),
-					disabled: !B || !b?.installed || O || h.length >= ux,
+					disabled: !V || !b?.installed || O || h.length >= ux,
 					onClick: () => void Ce()
 				})]
 			})]
@@ -31918,11 +31918,11 @@ function fx({ visible: e = !0 }) {
 				})
 			]
 		}),
-		!B && /* @__PURE__ */ (0, W.jsx)("p", {
+		!V && /* @__PURE__ */ (0, W.jsx)("p", {
 			className: "terminal-list-note",
 			children: f ? t("此设备的终端暂不可用，请检查连接与授权。", "Terminals are unavailable. Check the device connection and grants.") : t("选择已授权的直连设备以查看会话。", "Choose an authorized direct device to view its sessions.")
 		}),
-		B && b && !b.installed && /* @__PURE__ */ (0, W.jsx)("p", {
+		V && b && !b.installed && /* @__PURE__ */ (0, W.jsx)("p", {
 			className: "terminal-list-note",
 			children: f && f !== r ? t("节点终端暂不可用，请更新客户端后刷新。", "Terminals are unavailable. Update the node client, then refresh.") : t("工作区未安装 herdr，请安装后刷新。", "Install herdr in this workspace, then refresh.")
 		}),
@@ -32022,14 +32022,14 @@ function fx({ visible: e = !0 }) {
 								local: !0,
 								icon: Yo,
 								label: t("新建会话", "New session"),
-								disabled: !B || !b?.installed || O || h.length >= ux,
+								disabled: !V || !b?.installed || O || h.length >= ux,
 								onClick: () => void Ce()
 							}), /* @__PURE__ */ (0, W.jsx)(Of, {
 								icon: Si,
 								label: t("新建会话选项", "New session options"),
 								children: /* @__PURE__ */ (0, W.jsx)("button", {
 									role: "menuitem",
-									disabled: !B || !b?.installed || O || h.length >= ux,
+									disabled: !V || !b?.installed || O || h.length >= ux,
 									onClick: be,
 									children: t("新建（更多选项）…", "New with options…")
 								})
@@ -32064,7 +32064,7 @@ function fx({ visible: e = !0 }) {
 											"aria-selected": n === m,
 											"aria-controls": "pane-" + e.id,
 											id: "tab-" + e.id,
-											title: V(e.node) + " · " + e.name,
+											title: H(e.node) + " · " + e.name,
 											onClick: (t) => {
 												t.detail && t.currentTarget.blur(), ye(e);
 											},
@@ -32133,8 +32133,8 @@ function fx({ visible: e = !0 }) {
 									onRecreate: () => void Ce(t.node, t.cwd, "", "", t),
 									entry: t,
 									visible: e && (n === m || !!fe && n === _),
-									online: H(t.node),
-									machine: V(t.node),
+									online: le(t.node),
+									machine: H(t.node),
 									onClose: () => ve(n),
 									onRename: () => xe("rename", Ee(t), t.node),
 									onEnd: () => xe("end", Ee(t), t.node)
@@ -32157,7 +32157,7 @@ function fx({ visible: e = !0 }) {
 									local: !0,
 									tone: "primary",
 									icon: Yo,
-									disabled: !B || !b?.installed || O || h.length >= ux,
+									disabled: !V || !b?.installed || O || h.length >= ux,
 									onClick: () => void Ce(),
 									children: t("新建会话", "New session")
 								}),
@@ -32170,7 +32170,7 @@ function fx({ visible: e = !0 }) {
 					}),
 					/* @__PURE__ */ (0, W.jsxs)("footer", {
 						className: "terminal-statusbar",
-						children: [/* @__PURE__ */ (0, W.jsxs)("span", { children: [/* @__PURE__ */ (0, W.jsx)("span", { className: "connection-dot " + (B ? "" : "warning") }), V(f)] }), /* @__PURE__ */ (0, W.jsxs)("span", { children: [
+						children: [/* @__PURE__ */ (0, W.jsxs)("span", { children: [/* @__PURE__ */ (0, W.jsx)("span", { className: "connection-dot " + (V ? "" : "warning") }), H(f)] }), /* @__PURE__ */ (0, W.jsxs)("span", { children: [
 							h.length,
 							"/",
 							ux,
@@ -32206,7 +32206,7 @@ function fx({ visible: e = !0 }) {
 							children: [/* @__PURE__ */ (0, W.jsx)(jc, {
 								node: F.operation === "create" ? f : F.node,
 								size: 16
-							}), V(F.operation === "create" ? f : F.node)]
+							}), H(F.operation === "create" ? f : F.node)]
 						}),
 						F.operation === "create" ? /* @__PURE__ */ (0, W.jsxs)(W.Fragment, { children: [
 							/* @__PURE__ */ (0, W.jsxs)("label", {
@@ -33817,7 +33817,7 @@ function nS({ node: e }) {
 		b(!0), S(""), ee(!1), O(!1);
 		try {
 			if (n === "apply") {
-				let i = o ? a : a || z, s = r || ae;
+				let i = o ? a : a || B, s = r || ie;
 				if (!s) return;
 				let c = {
 					node: e,
@@ -33858,17 +33858,17 @@ function nS({ node: e }) {
 		done: n("已完成", "Done"),
 		failed: n("更新失败", "Update failed"),
 		rolled_back: n("已回滚", "Rolled back")
-	}, R = v || !!g || M, re = o?.shell, z = !!re?.can_install && (o?.self ? Xn() : !!o?.remote_full), ie = z ? o?.available_full ?? o?.available : o?.available, ae = ie?.[f], oe = z && !!o?.available?.[f] && !ae, se = !!ae && $x(ae, o?.runtime.version || o?.version || "0.0.0"), ce = {
+	}, R = v || !!g || M, z = o?.shell, B = !!z?.can_install && (o?.self ? Xn() : !!o?.remote_full), re = B ? o?.available_full ?? o?.available : o?.available, ie = re?.[f], ae = B && !!o?.available?.[f] && !ie, oe = !!ie && $x(ie, o?.runtime.version || o?.version || "0.0.0"), se = {
 		latest: n("稳定版", "Stable"),
 		dev: n("开发版", "Development"),
 		next: n("预发布版", "Preview")
-	}, le = {
+	}, ce = {
 		auto: n("自动（npm）", "Automatic (npm)"),
 		npm: n("npm 官方", "npm registry"),
 		npmmirror: n("国内 npm 镜像", "npm mirror (China)"),
 		github: "GitHub Releases"
 	};
-	function B(e) {
+	function V(e) {
 		h(e), Sr(d, e), S(""), (o?.available || o?.available_error) && (s({
 			...o,
 			available: null,
@@ -33876,7 +33876,7 @@ function nS({ node: e }) {
 			available_error: null
 		}), F(!0, !0, e));
 	}
-	let V = !o?.self && !o?.delegated && o?.direct_release, H = c?.phase === "done" && !!o?.runtime.version && o.runtime.version !== c.to, ue = c?.total && c.total > 0 ? Math.max(0, Math.min(100, c.downloaded / c.total * 100)) : void 0;
+	let H = !o?.self && !o?.delegated && o?.direct_release, le = c?.phase === "done" && !!o?.runtime.version && o.runtime.version !== c.to, ue = c?.total && c.total > 0 ? Math.max(0, Math.min(100, c.downloaded / c.total * 100)) : void 0;
 	return /* @__PURE__ */ (0, W.jsxs)(Mc, {
 		label: n("更新", "Updates"),
 		className: "cx-update-panel cx-stack",
@@ -33936,22 +33936,22 @@ function nS({ node: e }) {
 							o.runtime.arch
 						] })] }),
 						/* @__PURE__ */ (0, W.jsxs)("div", { children: [/* @__PURE__ */ (0, W.jsx)("dt", { children: n("状态", "State") }), /* @__PURE__ */ (0, W.jsx)("dd", { children: o.runtime.state === "pending" ? n("等待确认", "Awaiting confirmation") : o.runtime.state === "confirmed" ? n("已确认", "Confirmed") : "—" })] }),
-						re && /* @__PURE__ */ (0, W.jsxs)("div", { children: [/* @__PURE__ */ (0, W.jsx)("dt", { children: n("桌面应用", "Desktop app") }), /* @__PURE__ */ (0, W.jsx)("dd", { children: re.version || "—" })] })
+						z && /* @__PURE__ */ (0, W.jsxs)("div", { children: [/* @__PURE__ */ (0, W.jsx)("dt", { children: n("桌面应用", "Desktop app") }), /* @__PURE__ */ (0, W.jsx)("dd", { children: z.version || "—" })] })
 					]
 				}),
-				re?.outdated && !(z && se) && /* @__PURE__ */ (0, W.jsxs)(Y, {
+				z?.outdated && !(B && oe) && /* @__PURE__ */ (0, W.jsxs)(Y, {
 					tone: "info",
 					children: [
 						n("桌面应用版本较旧，部分功能需要完整更新。", "The desktop app is older than this version; some features need a full update."),
 						" ",
-						z && o.runtime.version ? /* @__PURE__ */ (0, W.jsx)("button", {
+						B && o.runtime.version ? /* @__PURE__ */ (0, W.jsx)("button", {
 							className: "cx-btn small",
 							disabled: R || !o.runtime.can_update,
 							onClick: () => void I("apply", o.runtime.version, !0),
 							children: n("完整更新", "Full update")
 						}) : /* @__PURE__ */ (0, W.jsx)("span", {
 							className: "cx-muted",
-							children: o.self ? re.reason : n("请在那台设备上打开 Cranibox 完成更新。", "Open Cranibox on that device to finish the update.")
+							children: o.self ? z.reason : n("请在那台设备上打开 Cranibox 完成更新。", "Open Cranibox on that device to finish the update.")
 						})
 					]
 				}),
@@ -33974,23 +33974,23 @@ function nS({ node: e }) {
 						children: [n("这台设备目前无法自行更新。", "This device cannot update itself right now."), /* @__PURE__ */ (0, W.jsx)("ul", { children: e.map((e, t) => /* @__PURE__ */ (0, W.jsx)("li", { children: Qx(e, n) }, t)) })]
 					});
 				})(),
-				V && /* @__PURE__ */ (0, W.jsxs)("div", {
+				H && /* @__PURE__ */ (0, W.jsxs)("div", {
 					className: "cx-stack",
 					children: [/* @__PURE__ */ (0, W.jsxs)("div", {
 						className: "cx-between",
 						children: [/* @__PURE__ */ (0, W.jsxs)("div", { children: [/* @__PURE__ */ (0, W.jsx)("strong", { children: n("从本机直传", "Send from this device") }), /* @__PURE__ */ (0, W.jsxs)("p", {
 							className: "cx-small cx-muted",
 							children: [
-								V.full ? n("桌面应用和运行时", "Desktop and runtime") : n("仅运行时", "Runtime only"),
+								H.full ? n("桌面应用和运行时", "Desktop and runtime") : n("仅运行时", "Runtime only"),
 								" · ",
-								(V.size / 1048576).toFixed(1),
+								(H.size / 1048576).toFixed(1),
 								" MiB"
 							]
 						})] }), /* @__PURE__ */ (0, W.jsx)("button", {
 							className: "cx-btn primary",
 							disabled: R || !o.runtime.can_update,
-							onClick: () => void I("apply", V.version, V.full, !0),
-							children: n("直传并更新到 ", "Send and update to ") + V.version
+							onClick: () => void I("apply", H.version, H.full, !0),
+							children: n("直传并更新到 ", "Send and update to ") + H.version
 						})]
 					}), /* @__PURE__ */ (0, W.jsx)("span", {
 						className: "cx-small cx-muted",
@@ -34009,7 +34009,7 @@ function nS({ node: e }) {
 							},
 							children: Hx.map((e) => /* @__PURE__ */ (0, W.jsxs)("option", {
 								value: e,
-								children: [ce[e], ie?.[e] && " · " + ie[e]]
+								children: [se[e], re?.[e] && " · " + re[e]]
 							}, e))
 						})]
 					}), /* @__PURE__ */ (0, W.jsxs)("label", {
@@ -34017,10 +34017,10 @@ function nS({ node: e }) {
 						children: [n("下载来源", "Download source"), /* @__PURE__ */ (0, W.jsx)("select", {
 							value: m,
 							disabled: R,
-							onChange: (e) => B(e.target.value),
+							onChange: (e) => V(e.target.value),
 							children: Ux.map((e) => /* @__PURE__ */ (0, W.jsx)("option", {
 								value: e,
-								children: le[e]
+								children: ce[e]
 							}, e))
 						})]
 					})]
@@ -34029,23 +34029,23 @@ function nS({ node: e }) {
 					tone: "info",
 					children: o.available_error === "Target does not support update source selection" ? n("目标设备版本较旧，请选择「自动（npm）」或先在目标设备安装新版。", "This device uses an older updater. Select Automatic (npm) or upgrade it locally first.") : o.available_error
 				}),
-				oe && /* @__PURE__ */ (0, W.jsx)(Y, {
+				ae && /* @__PURE__ */ (0, W.jsx)(Y, {
 					tone: "info",
 					children: n("此来源已有运行时，配套的桌面应用尚未就绪。请切换下载来源或稍后重试。", "This source has the runtime but the matching desktop app is unavailable. Choose another source or check again later.")
 				}),
-				m === "github" && ie && !ae && !oe && /* @__PURE__ */ (0, W.jsx)("p", {
+				m === "github" && re && !ie && !ae && /* @__PURE__ */ (0, W.jsx)("p", {
 					className: "cx-muted cx-small",
 					children: n("GitHub Releases 暂无该频道的可用安装包。", "GitHub Releases has no package for this channel yet.")
 				}),
-				o.available && ae && !se && /* @__PURE__ */ (0, W.jsx)("p", {
+				o.available && ie && !oe && /* @__PURE__ */ (0, W.jsx)("p", {
 					className: "cx-muted cx-small",
 					children: n("当前版本已是该频道的最新版本或更高。", "Already at or ahead of this channel.")
 				}),
-				!o.self && !z && re && /* @__PURE__ */ (0, W.jsx)("p", {
+				!o.self && !B && z && /* @__PURE__ */ (0, W.jsx)("p", {
 					className: "cx-muted cx-small",
 					children: n("此设备仅支持远程更新运行时，桌面应用将保留现有版本。", "Remote updates on this device replace only the runtime.")
 				}),
-				z && se && /* @__PURE__ */ (0, W.jsx)("p", {
+				B && oe && /* @__PURE__ */ (0, W.jsx)("p", {
 					className: "cx-muted cx-small",
 					children: n("将同时更新桌面应用，完成后 Cranibox 会整体重启。", "The desktop app is updated too; Cranibox then restarts.")
 				}),
@@ -34060,9 +34060,9 @@ function nS({ node: e }) {
 						}),
 						o.available && /* @__PURE__ */ (0, W.jsx)("button", {
 							className: "cx-btn primary",
-							disabled: R || !o.runtime.can_update || !se,
+							disabled: R || !o.runtime.can_update || !oe,
 							onClick: () => void I("apply"),
-							children: ae ? se ? n("更新到 " + ae, "Update to " + ae) : n("已是最新", "Up to date") : n("暂无可用版本", "No version available")
+							children: ie ? oe ? n("更新到 " + ie, "Update to " + ie) : n("已是最新", "Up to date") : n("暂无可用版本", "No version available")
 						}),
 						o.runtime.managed && !o.delegated && /* @__PURE__ */ (0, W.jsx)("button", {
 							className: "cx-btn",
@@ -34090,7 +34090,7 @@ function nS({ node: e }) {
 						className: "cx-muted cx-small",
 						children: [
 							" ",
-							H && n("上次更新：", "Previous update: "),
+							le && n("上次更新：", "Previous update: "),
 							c.from || "—",
 							" → ",
 							c.to || c.spec
@@ -36475,18 +36475,18 @@ function XS({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a 
 //#endregion
 //#region src/devices/DirectAccessPanel.tsx
 function ZS({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a }) {
-	let o = (e, t) => n.startsWith("zh") ? e : t, [s, c] = (0, y.useState)(!1), [l, u] = (0, y.useState)(""), [d, f] = (0, y.useState)(!1), [p, m] = (0, y.useState)(!1), [h, g] = (0, y.useState)(!1), [_, v] = (0, y.useState)(!1), [b, x] = (0, y.useState)(!1), [S, C] = (0, y.useState)(!1), [w, T] = (0, y.useState)(!1), [E, D] = (0, y.useState)(!1), [O, k] = (0, y.useState)(!1), [ee, A] = (0, y.useState)(!1), [j, M] = (0, y.useState)({}), [te, N] = (0, y.useState)({}), [P, ne] = (0, y.useState)(), [F, I] = (0, y.useState)(!1), [L, R] = (0, y.useState)(""), re = (0, y.useRef)(null), z = (0, y.useRef)(null), ie = (0, y.useRef)(null), ae = (0, y.useRef)(null), oe = (0, y.useRef)(!0), se = (0, y.useRef)(0), ce = (0, y.useId)(), le = (0, y.useId)();
-	(0, y.useEffect)(() => (oe.current = !0, () => {
-		oe.current = !1, se.current++;
+	let o = (e, t) => n.startsWith("zh") ? e : t, [s, c] = (0, y.useState)(!1), [l, u] = (0, y.useState)(""), [d, f] = (0, y.useState)(!1), [p, m] = (0, y.useState)(!1), [h, g] = (0, y.useState)(!1), [_, v] = (0, y.useState)(!1), [b, x] = (0, y.useState)(!1), [S, C] = (0, y.useState)(!1), [w, T] = (0, y.useState)(!1), [E, D] = (0, y.useState)(!1), [O, k] = (0, y.useState)(!1), [ee, A] = (0, y.useState)(!1), [j, M] = (0, y.useState)({}), [te, N] = (0, y.useState)({}), [P, ne] = (0, y.useState)(), [F, I] = (0, y.useState)(!1), [L, R] = (0, y.useState)(""), z = (0, y.useRef)(null), B = (0, y.useRef)(null), re = (0, y.useRef)(null), ie = (0, y.useRef)(null), ae = (0, y.useRef)(!0), oe = (0, y.useRef)(0), se = (0, y.useId)(), ce = (0, y.useId)();
+	(0, y.useEffect)(() => (ae.current = !0, () => {
+		ae.current = !1, oe.current++;
 	}), []), (0, y.useEffect)(() => {
-		s && ie.current?.focus();
+		s && re.current?.focus();
 	}, [s]), (0, y.useEffect)(() => {
-		P ? re.current?.showModal() : re.current?.close();
+		P ? z.current?.showModal() : z.current?.close();
 	}, [P]);
-	function B() {
-		se.current++, ne(void 0), I(!1), R(""), requestAnimationFrame(() => ae.current?.focus());
+	function V() {
+		oe.current++, ne(void 0), I(!1), R(""), requestAnimationFrame(() => ie.current?.focus());
 	}
-	async function V(t) {
+	async function H(t) {
 		t.preventDefault(), await i(async () => {
 			let t = await e({
 				operation: "grant",
@@ -36504,19 +36504,19 @@ function ZS({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a 
 					spaces: _
 				}
 			});
-			oe.current && (a(t.catalog), c(!1), u(""), f(!1), m(!1), D(!1), k(!1), C(!1), T(!1), g(!1), x(!1), v(!1), A(!1), I(!1), R(""), se.current++, ne({
+			ae.current && (a(t.catalog), c(!1), u(""), f(!1), m(!1), D(!1), k(!1), C(!1), T(!1), g(!1), x(!1), v(!1), A(!1), I(!1), R(""), oe.current++, ne({
 				node: t.node,
 				token: t.token
 			}));
 		});
 	}
-	async function H() {
+	async function le() {
 		if (!P) return;
-		let e = se.current;
+		let e = oe.current;
 		try {
-			await navigator.clipboard.writeText(P.token), oe.current && e === se.current && (I(!0), R(""));
+			await navigator.clipboard.writeText(P.token), ae.current && e === oe.current && (I(!0), R(""));
 		} catch {
-			oe.current && e === se.current && (z.current?.focus(), z.current?.select(), R(o("无法自动复制。Token 已选中，请手动复制。", "Automatic copy unavailable. The token is selected for manual copying.")));
+			ae.current && e === oe.current && (B.current?.focus(), B.current?.select(), R(o("无法自动复制。Token 已选中，请手动复制。", "Automatic copy unavailable. The token is selected for manual copying.")));
 		}
 	}
 	function ue(t, n) {
@@ -36529,7 +36529,7 @@ function ZS({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a 
 					node: n.node,
 					code: r
 				});
-				if (!oe.current) return;
+				if (!ae.current) return;
 				M((e) => ({
 					...e,
 					[n.node]: ""
@@ -36538,7 +36538,7 @@ function ZS({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a 
 					[n.node]: ""
 				})), a(t.catalog);
 			} catch (e) {
-				oe.current && N((t) => ({
+				ae.current && N((t) => ({
 					...t,
 					[n.node]: e instanceof Error ? e.message : String(e)
 				}));
@@ -36610,7 +36610,7 @@ function ZS({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a 
 					size: 18,
 					"aria-hidden": "true"
 				}), o("入站授权", "Incoming access")] }), /* @__PURE__ */ (0, W.jsx)("p", { children: o("决定哪些设备可以访问此接入端。出站连接和入站授权分别管理。", "Choose which devices may access this endpoint. Incoming grants are managed separately from outbound connections.") })] }), /* @__PURE__ */ (0, W.jsxs)("button", {
-					ref: ae,
+					ref: ie,
 					disabled: r,
 					onClick: () => {
 						c((e) => !e), u(""), f(!1), m(!1), D(!1), k(!1), C(!1), T(!1), g(!1), x(!1), v(!1);
@@ -36658,12 +36658,12 @@ function ZS({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a 
 			}),
 			s && /* @__PURE__ */ (0, W.jsxs)("form", {
 				className: "direct-grant-form",
-				onSubmit: V,
+				onSubmit: H,
 				children: [
 					/* @__PURE__ */ (0, W.jsxs)("label", { children: [
 						o("被授权设备 ID", "Caller node ID"),
 						/* @__PURE__ */ (0, W.jsx)("input", {
-							ref: ie,
+							ref: re,
 							required: !0,
 							pattern: "[A-Za-z0-9_-]{1,64}",
 							maxLength: 64,
@@ -36848,7 +36848,7 @@ function ZS({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a 
 									operation: "revoke",
 									node: t.node
 								});
-								oe.current && a(n);
+								ae.current && a(n);
 							});
 						},
 						children: [/* @__PURE__ */ (0, W.jsx)(qs, {
@@ -36862,25 +36862,25 @@ function ZS({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a 
 				})]
 			}),
 			/* @__PURE__ */ (0, W.jsx)("dialog", {
-				ref: re,
+				ref: z,
 				className: "direct-token-dialog",
-				"aria-labelledby": ce,
+				"aria-labelledby": se,
 				onCancel: (e) => {
-					e.preventDefault(), B();
+					e.preventDefault(), V();
 				},
 				onClose: () => {
-					P && B();
+					P && V();
 				},
 				children: P && /* @__PURE__ */ (0, W.jsxs)(W.Fragment, { children: [
 					/* @__PURE__ */ (0, W.jsxs)("div", {
 						className: "direct-heading",
 						children: [/* @__PURE__ */ (0, W.jsx)("h3", {
-							id: ce,
+							id: se,
 							children: o("保存授权 Token", "Save access token")
 						}), /* @__PURE__ */ (0, W.jsx)("button", {
 							autoFocus: !0,
 							"aria-label": o("关闭 Token 窗口", "Close token window"),
-							onClick: B,
+							onClick: V,
 							children: /* @__PURE__ */ (0, W.jsx)(lc, {
 								size: 18,
 								"aria-hidden": "true"
@@ -36894,12 +36894,12 @@ function ZS({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a 
 						children: [o("被授权设备：", "Granted device: "), P.node]
 					}),
 					/* @__PURE__ */ (0, W.jsx)("label", {
-						htmlFor: le,
+						htmlFor: ce,
 						children: o("新授权 Token", "New access token")
 					}),
 					/* @__PURE__ */ (0, W.jsx)("textarea", {
-						id: le,
-						ref: z,
+						id: ce,
+						ref: B,
 						readOnly: !0,
 						value: P.token,
 						rows: 3,
@@ -36918,14 +36918,14 @@ function ZS({ client: e, catalog: t, language: n, busy: r, run: i, onCatalog: a 
 					/* @__PURE__ */ (0, W.jsxs)("div", {
 						className: "direct-actions",
 						children: [/* @__PURE__ */ (0, W.jsxs)("button", {
-							onClick: () => void H(),
+							onClick: () => void le(),
 							children: [/* @__PURE__ */ (0, W.jsx)(Hi, {
 								size: 16,
 								"aria-hidden": "true"
 							}), F ? o("已复制", "Copied") : o("复制 Token", "Copy token")]
 						}), /* @__PURE__ */ (0, W.jsx)("button", {
 							className: "direct-primary",
-							onClick: B,
+							onClick: V,
 							children: o("已保存，关闭", "Saved, close")
 						})]
 					})
@@ -37215,26 +37215,26 @@ function rC() {
 	return [];
 }
 function iC({ client: e, language: t = "en", onOpenTerminal: n }) {
-	let r = (e, n) => t.startsWith("zh") ? e : n, [i, a] = (0, y.useState)(), [o, s] = (0, y.useState)(""), [c, l] = (0, y.useState)(!1), [u, d] = (0, y.useState)(eC), [f, p] = (0, y.useState)(!1), [m, h] = (0, y.useState)(""), [g, _] = (0, y.useState)(!0), [v, b] = (0, y.useState)(!1), [x, S] = (0, y.useState)(""), [C, w] = (0, y.useState)(), [T, E] = (0, y.useState)(!1), [D, O] = (0, y.useState)(""), [k, ee] = (0, y.useState)("[]"), [A, j] = (0, y.useState)(""), [M, te] = (0, y.useState)("60"), [N, P] = (0, y.useState)(rC), [ne, F] = (0, y.useState)(""), [I, L] = (0, y.useState)(""), [R, re] = (0, y.useState)(0), z = (0, y.useRef)(!0), ie = (0, y.useRef)(!1), ae = (0, y.useRef)(0), oe = (0, y.useRef)(0), se = (0, y.useRef)(null), ce = i?.routes.find((e) => e.node === o) || i?.routes[0], le = N.filter((e) => e.node === ce?.node), B = le.find((e) => e.id === ne) || le.at(-1), V = C?.node === ce?.node ? C : void 0, H = (e) => {
-		++oe.current, a(e), w(void 0), ++ae.current, E(!1), window.dispatchEvent(new Event("cranibox:peers-changed"));
+	let r = (e, n) => t.startsWith("zh") ? e : n, [i, a] = (0, y.useState)(), [o, s] = (0, y.useState)(""), [c, l] = (0, y.useState)(!1), [u, d] = (0, y.useState)(eC), [f, p] = (0, y.useState)(!1), [m, h] = (0, y.useState)(""), [g, _] = (0, y.useState)(!0), [v, b] = (0, y.useState)(!1), [x, S] = (0, y.useState)(""), [C, w] = (0, y.useState)(), [T, E] = (0, y.useState)(!1), [D, O] = (0, y.useState)(""), [k, ee] = (0, y.useState)("[]"), [A, j] = (0, y.useState)(""), [M, te] = (0, y.useState)("60"), [N, P] = (0, y.useState)(rC), [ne, F] = (0, y.useState)(""), [I, L] = (0, y.useState)(""), [R, z] = (0, y.useState)(0), B = (0, y.useRef)(!0), re = (0, y.useRef)(!1), ie = (0, y.useRef)(0), ae = (0, y.useRef)(0), oe = (0, y.useRef)(null), se = i?.routes.find((e) => e.node === o) || i?.routes[0], ce = N.filter((e) => e.node === se?.node), V = ce.find((e) => e.id === ne) || ce.at(-1), H = C?.node === se?.node ? C : void 0, le = (e) => {
+		++ae.current, a(e), w(void 0), ++ie.current, E(!1), window.dispatchEvent(new Event("cranibox:peers-changed"));
 	}, ue = (0, y.useCallback)(async () => {
-		let t = ++oe.current;
+		let t = ++ae.current;
 		try {
 			let n = await e({ operation: "list" });
-			z.current && t === oe.current && (a(n), w(void 0), ++ae.current, E(!1), h(""));
+			B.current && t === ae.current && (a(n), w(void 0), ++ie.current, E(!1), h(""));
 		} catch (e) {
-			z.current && t === oe.current && h(tC(e));
+			B.current && t === ae.current && h(tC(e));
 		} finally {
-			z.current && t === oe.current && _(!1);
+			B.current && t === ae.current && _(!1);
 		}
 	}, [e]);
-	(0, y.useEffect)(() => (z.current = !0, ue(), () => {
-		z.current = !1, ++ae.current;
+	(0, y.useEffect)(() => (B.current = !0, ue(), () => {
+		B.current = !1, ++ie.current;
 	}), [ue]), (0, y.useEffect)(() => {
 		let e = () => void ue();
 		return window.addEventListener("cranibox:network-routes-changed", e), () => window.removeEventListener("cranibox:network-routes-changed", e);
 	}, [ue]), (0, y.useEffect)(() => {
-		c && se.current?.focus();
+		c && oe.current?.focus();
 	}, [c]), (0, y.useEffect)(() => {
 		try {
 			sessionStorage.setItem(nC, JSON.stringify(N.map(({ node: e, id: t }) => ({
@@ -37243,8 +37243,8 @@ function iC({ client: e, language: t = "en", onOpenTerminal: n }) {
 			}))));
 		} catch {}
 	}, [N]), (0, y.useEffect)(() => {
-		if (!B || !ce) return;
-		let t = !1, n = !1, r, { id: i, node: a } = B;
+		if (!V || !se) return;
+		let t = !1, n = !1, r, { id: i, node: a } = V;
 		async function o() {
 			if (!(n || t || document.hidden)) {
 				n = !0;
@@ -37272,19 +37272,19 @@ function iC({ client: e, language: t = "en", onOpenTerminal: n }) {
 		};
 	}, [
 		e,
-		B?.id,
-		ce?.node,
+		V?.id,
+		se?.node,
 		R
 	]);
 	async function de(e) {
-		if (!ie.current) {
-			ie.current = !0, b(!0), h(""), S("");
+		if (!re.current) {
+			re.current = !0, b(!0), h(""), S("");
 			try {
 				await e();
 			} catch (e) {
-				z.current && h(tC(e));
+				B.current && h(tC(e));
 			} finally {
-				ie.current = !1, z.current && b(!1);
+				re.current = !1, B.current && b(!1);
 			}
 		}
 	}
@@ -37296,41 +37296,41 @@ function iC({ client: e, language: t = "en", onOpenTerminal: n }) {
 				node: t,
 				url: u.url.trim()
 			});
-			z.current && (H(n), s(t), l(!1), d(eC), S(r("连接已保存。检查连接后即可查看目标设备授予的能力。", "Connection saved. Check it to see the capabilities granted by the target.")));
+			B.current && (le(n), s(t), l(!1), d(eC), S(r("连接已保存。检查连接后即可查看目标设备授予的能力。", "Connection saved. Check it to see the capabilities granted by the target.")));
 		});
 	}
 	async function pe() {
-		if (!ce || T) return;
-		let t = ce.node, n = ++ae.current;
+		if (!se || T) return;
+		let t = se.node, n = ++ie.current;
 		E(!0);
 		try {
 			let r = await e({
 				operation: "probe",
 				node: t
 			});
-			z.current && n === ae.current && w({
+			B.current && n === ie.current && w({
 				node: t,
 				peer: r.nodes[0],
 				connection: r.connection,
 				checked: Date.now()
 			});
 		} catch (e) {
-			z.current && n === ae.current && w({
+			B.current && n === ie.current && w({
 				node: t,
 				error: tC(e),
 				checked: Date.now()
 			});
 		} finally {
-			z.current && n === ae.current && E(!1);
+			B.current && n === ie.current && E(!1);
 		}
 	}
 	async function me(t) {
-		t.preventDefault(), ce && await de(async () => {
+		t.preventDefault(), se && await de(async () => {
 			let t = JSON.parse(k);
 			if (!Array.isArray(t) || !t.every((e) => typeof e == "string")) throw Error(r("参数必须是字符串 JSON 数组。", "Arguments must be a JSON array of strings."));
 			let n = await e({
 				operation: "exec",
-				node: ce.node,
+				node: se.node,
 				request: {
 					program: D,
 					args: t,
@@ -37339,7 +37339,7 @@ function iC({ client: e, language: t = "en", onOpenTerminal: n }) {
 					timeout_secs: Number(M)
 				}
 			});
-			z.current && (P((e) => [...e, n].slice(-20)), F(n.id));
+			B.current && (P((e) => [...e, n].slice(-20)), F(n.id));
 		});
 	}
 	return /* @__PURE__ */ (0, W.jsxs)("section", {
@@ -37380,7 +37380,7 @@ function iC({ client: e, language: t = "en", onOpenTerminal: n }) {
 					disabled: v,
 					onClick: () => void de(async () => {
 						let t = await e({ operation: "identity" });
-						z.current && H(t);
+						B.current && le(t);
 					}),
 					children: r("创建直连身份", "Create direct identity")
 				})] })
@@ -37404,7 +37404,7 @@ function iC({ client: e, language: t = "en", onOpenTerminal: n }) {
 				language: t,
 				busy: v,
 				run: de,
-				onCatalog: H
+				onCatalog: le
 			}),
 			c && /* @__PURE__ */ (0, W.jsxs)("form", {
 				className: "direct-editor",
@@ -37432,7 +37432,7 @@ function iC({ client: e, language: t = "en", onOpenTerminal: n }) {
 					/* @__PURE__ */ (0, W.jsxs)("div", {
 						className: "direct-fields",
 						children: [/* @__PURE__ */ (0, W.jsxs)("label", { children: [r("目标节点 ID", "Target node ID"), /* @__PURE__ */ (0, W.jsx)("input", {
-							ref: se,
+							ref: oe,
 							required: !0,
 							readOnly: f,
 							pattern: "[A-Za-z0-9_-]{1,64}",
@@ -37501,21 +37501,21 @@ function iC({ client: e, language: t = "en", onOpenTerminal: n }) {
 					"aria-label": r("直连设备列表", "Direct device list"),
 					children: i.routes.map((e) => /* @__PURE__ */ (0, W.jsxs)("button", {
 						disabled: v,
-						"aria-pressed": ce?.node === e.node,
+						"aria-pressed": se?.node === e.node,
 						onClick: () => {
-							s(e.node), F(""), l(!1), d(eC), ++ae.current, E(!1);
+							s(e.node), F(""), l(!1), d(eC), ++ie.current, E(!1);
 						},
 						children: [/* @__PURE__ */ (0, W.jsx)(vi, {
 							size: 18,
 							"aria-hidden": "true"
 						}), /* @__PURE__ */ (0, W.jsxs)("span", { children: [/* @__PURE__ */ (0, W.jsx)("strong", { children: e.node }), /* @__PURE__ */ (0, W.jsx)("small", { children: e.url })] })]
 					}, e.node))
-				}), ce && /* @__PURE__ */ (0, W.jsxs)("div", {
+				}), se && /* @__PURE__ */ (0, W.jsxs)("div", {
 					className: "direct-detail",
 					children: [
 						/* @__PURE__ */ (0, W.jsxs)("div", {
 							className: "direct-heading",
-							children: [/* @__PURE__ */ (0, W.jsxs)("div", { children: [/* @__PURE__ */ (0, W.jsx)("h3", { children: ce.node }), /* @__PURE__ */ (0, W.jsx)("p", { children: ce.url })] }), /* @__PURE__ */ (0, W.jsxs)("button", {
+							children: [/* @__PURE__ */ (0, W.jsxs)("div", { children: [/* @__PURE__ */ (0, W.jsx)("h3", { children: se.node }), /* @__PURE__ */ (0, W.jsx)("p", { children: se.url })] }), /* @__PURE__ */ (0, W.jsxs)("button", {
 								disabled: v || T,
 								onClick: () => void pe(),
 								children: [/* @__PURE__ */ (0, W.jsx)(rs, {
@@ -37525,27 +37525,27 @@ function iC({ client: e, language: t = "en", onOpenTerminal: n }) {
 							})]
 						}),
 						/* @__PURE__ */ (0, W.jsx)($S, {
-							route: ce,
+							route: se,
 							client: e,
 							language: t,
 							busy: v,
 							run: de,
-							onCatalog: H
-						}, ce.node),
-						V ? /* @__PURE__ */ (0, W.jsxs)("div", {
+							onCatalog: le
+						}, se.node),
+						H ? /* @__PURE__ */ (0, W.jsxs)("div", {
 							className: "direct-probe",
 							children: [/* @__PURE__ */ (0, W.jsx)("p", {
-								role: V.error ? "alert" : "status",
-								children: V.error || [
-									V.peer?.os,
-									V.peer?.arch,
-									V.peer?.exec ? r("允许执行命令", "Commands granted") : r("未授予命令权限", "Commands not granted"),
-									V.peer?.terminal_sessions ? r("允许终端会话", "Terminal sessions granted") : r("未授予终端权限", "Terminal sessions not granted"),
-									V.peer?.computer && r("允许 Agent 桌面操作", "Computer Use granted"),
-									V.peer?.browser && r("允许 Agent 浏览器操作", "Browser Use granted"),
-									V.peer?.projects ? r("允许项目目录", "Project catalog granted") : r("未授予项目目录权限", "Project catalog not granted")
+								role: H.error ? "alert" : "status",
+								children: H.error || [
+									H.peer?.os,
+									H.peer?.arch,
+									H.peer?.exec ? r("允许执行命令", "Commands granted") : r("未授予命令权限", "Commands not granted"),
+									H.peer?.terminal_sessions ? r("允许终端会话", "Terminal sessions granted") : r("未授予终端权限", "Terminal sessions not granted"),
+									H.peer?.computer && r("允许 Agent 桌面操作", "Computer Use granted"),
+									H.peer?.browser && r("允许 Agent 浏览器操作", "Browser Use granted"),
+									H.peer?.projects ? r("允许项目目录", "Project catalog granted") : r("未授予项目目录权限", "Project catalog not granted")
 								].filter(Boolean).join(" · ")
-							}), /* @__PURE__ */ (0, W.jsxs)("small", { children: [r("上次检查：", "Last checked: "), new Date(V.checked).toLocaleTimeString()] })]
+							}), /* @__PURE__ */ (0, W.jsxs)("small", { children: [r("上次检查：", "Last checked: "), new Date(H.checked).toLocaleTimeString()] })]
 						}) : /* @__PURE__ */ (0, W.jsx)("p", {
 							className: "direct-note",
 							children: r("尚未检查连接；授权和在线情况以目标设备实时响应为准。", "Connection not checked. The target determines current availability and permissions.")
@@ -37554,8 +37554,8 @@ function iC({ client: e, language: t = "en", onOpenTerminal: n }) {
 							className: "direct-actions",
 							children: [
 								n && /* @__PURE__ */ (0, W.jsxs)("button", {
-									disabled: v || !V?.peer?.terminal_sessions || !!V.error,
-									onClick: () => n(ce.node),
+									disabled: v || !H?.peer?.terminal_sessions || !!H.error,
+									onClick: () => n(se.node),
 									children: [/* @__PURE__ */ (0, W.jsx)(Us, {
 										size: 16,
 										"aria-hidden": "true"
@@ -37565,9 +37565,9 @@ function iC({ client: e, language: t = "en", onOpenTerminal: n }) {
 									disabled: v,
 									onClick: () => {
 										p(!0), d({
-											node: ce.node,
-											url: ce.url,
-											allow_private_http: ce.allow_private_http,
+											node: se.node,
+											url: se.url,
+											allow_private_http: se.allow_private_http,
 											token: ""
 										}), l(!0);
 									},
@@ -37579,9 +37579,9 @@ function iC({ client: e, language: t = "en", onOpenTerminal: n }) {
 										await xx(r("移除此接入端保存的连接？目标设备的授权和后台 Shell 不受影响。", "Remove this saved connection? Target grants and background shells remain active.")) && de(async () => {
 											let t = await e({
 												operation: "forget",
-												node: ce.node
+												node: se.node
 											});
-											z.current && H(t);
+											B.current && le(t);
 										});
 									},
 									children: [/* @__PURE__ */ (0, W.jsx)(qs, {
@@ -37591,20 +37591,20 @@ function iC({ client: e, language: t = "en", onOpenTerminal: n }) {
 								})
 							]
 						}),
-						V?.peer?.browser && /* @__PURE__ */ (0, W.jsx)(aS, {
+						H?.peer?.browser && /* @__PURE__ */ (0, W.jsx)(aS, {
 							client: e,
-							node: ce.node,
+							node: se.node,
 							language: t
-						}, ce.node),
+						}, se.node),
 						/* @__PURE__ */ (0, W.jsx)(QS, {
-							route: ce,
-							connection: V?.connection,
+							route: se,
+							connection: H?.connection,
 							client: e,
 							busy: v,
 							run: de,
-							onCatalog: H,
+							onCatalog: le,
 							t: r
-						}, ce.node),
+						}, se.node),
 						/* @__PURE__ */ (0, W.jsxs)("form", {
 							className: "direct-command",
 							onSubmit: me,
@@ -37643,7 +37643,7 @@ function iC({ client: e, language: t = "en", onOpenTerminal: n }) {
 								/* @__PURE__ */ (0, W.jsxs)("button", {
 									className: "direct-primary",
 									type: "submit",
-									disabled: v || V?.peer?.exec === !1,
+									disabled: v || H?.peer?.exec === !1,
 									children: [/* @__PURE__ */ (0, W.jsx)(Us, {
 										size: 16,
 										"aria-hidden": "true"
@@ -37651,13 +37651,13 @@ function iC({ client: e, language: t = "en", onOpenTerminal: n }) {
 								})
 							]
 						}),
-						!!le.length && /* @__PURE__ */ (0, W.jsxs)("div", {
+						!!ce.length && /* @__PURE__ */ (0, W.jsxs)("div", {
 							className: "direct-jobs",
 							children: [
 								/* @__PURE__ */ (0, W.jsxs)("label", { children: [r("任务记录", "Task records"), /* @__PURE__ */ (0, W.jsx)("select", {
-									value: B?.id || "",
+									value: V?.id || "",
 									onChange: (e) => F(e.target.value),
-									children: [...le].reverse().map((e) => /* @__PURE__ */ (0, W.jsx)("option", {
+									children: [...ce].reverse().map((e) => /* @__PURE__ */ (0, W.jsx)("option", {
 										value: e.id,
 										children: e.id
 									}, e.id))
@@ -37666,52 +37666,52 @@ function iC({ client: e, language: t = "en", onOpenTerminal: n }) {
 									className: "direct-note",
 									children: r("仅在当前浏览器标签页保存最近 20 个任务 ID；刷新可恢复查询，关闭页面不会取消任务。节点退出后任务记录丢失，完成的任务记录至少保留 10 分钟。", "This tab keeps the latest 20 task IDs across reloads. Closing it does not cancel tasks. Node exit clears records; completed records are kept for at least 10 minutes.")
 								}),
-								B && /* @__PURE__ */ (0, W.jsxs)(W.Fragment, { children: [
+								V && /* @__PURE__ */ (0, W.jsxs)(W.Fragment, { children: [
 									/* @__PURE__ */ (0, W.jsxs)("div", {
 										className: "direct-heading",
 										children: [/* @__PURE__ */ (0, W.jsxs)("p", {
 											role: "status",
-											children: [B.outcome, B.exit_code == null ? "" : " · exit " + B.exit_code]
+											children: [V.outcome, V.exit_code == null ? "" : " · exit " + V.exit_code]
 										}), /* @__PURE__ */ (0, W.jsxs)("div", {
 											className: "direct-actions",
 											children: [/* @__PURE__ */ (0, W.jsx)("button", {
 												"aria-label": r("刷新任务输出", "Refresh task output"),
-												onClick: () => re((e) => e + 1),
+												onClick: () => z((e) => e + 1),
 												children: /* @__PURE__ */ (0, W.jsx)(rs, {
 													size: 16,
 													"aria-hidden": "true"
 												})
 											}), /* @__PURE__ */ (0, W.jsx)("button", {
-												disabled: v || B.outcome !== "running",
+												disabled: v || V.outcome !== "running",
 												onClick: () => void de(async () => {
 													await e({
 														operation: "cancel",
-														node: B.node,
-														id: B.id
-													}), z.current && re((e) => e + 1);
+														node: V.node,
+														id: V.id
+													}), B.current && z((e) => e + 1);
 												}),
 												children: r("取消任务", "Cancel task")
 											})]
 										})]
 									}),
-									(I || B.error) && /* @__PURE__ */ (0, W.jsx)("p", {
+									(I || V.error) && /* @__PURE__ */ (0, W.jsx)("p", {
 										className: "direct-error",
 										role: "alert",
-										children: I || B.error
+										children: I || V.error
 									}),
-									B.truncated && /* @__PURE__ */ (0, W.jsx)("p", {
+									V.truncated && /* @__PURE__ */ (0, W.jsx)("p", {
 										role: "status",
 										children: r("输出超过 64 KiB，已截断。", "Output exceeded 64 KiB and was truncated.")
 									}),
 									/* @__PURE__ */ (0, W.jsxs)("label", { children: [r("标准输出", "Standard output"), /* @__PURE__ */ (0, W.jsx)("pre", {
 										tabIndex: 0,
 										"aria-label": r("标准输出", "Standard output"),
-										children: B.stdout || "—"
+										children: V.stdout || "—"
 									})] }),
 									/* @__PURE__ */ (0, W.jsxs)("label", { children: [r("错误输出", "Standard error"), /* @__PURE__ */ (0, W.jsx)("pre", {
 										tabIndex: 0,
 										"aria-label": r("错误输出", "Standard error"),
-										children: B.stderr || "—"
+										children: V.stderr || "—"
 									})] })
 								] })
 							]
@@ -39147,112 +39147,33 @@ function EC({ commands: e, onClose: t, t: n }) {
 //#endregion
 //#region src/app/Setup.tsx
 var DC = [
+	"devices",
 	"permissions",
-	"identity",
-	"devices"
+	"identity"
 ];
 function OC(e) {
-	return [
-		{
-			id: "remote-desktop",
-			icon: xo,
-			title: e("远程桌面", "Remote desktop"),
-			badge: e("隐私黑屏 · 硬件直连", "Privacy blackout · Direct"),
-			detail: e("内嵌 TailRemote（WebRTC 硬件加速 + 自动打洞直连），低延迟跨平台操控 Mac / Windows / Linux / 手机；支持隐私黑屏防窥、断开自动锁屏与跨屏移窗。", "Embedded TailRemote (hardware WebRTC + NAT traversal) for low-latency control across Mac, Windows, Linux & Android, with privacy blackout, auto-lock on disconnect, and cross-screen window moving.")
-		},
-		{
-			id: "extend-screen",
-			icon: yo,
-			title: e("无线扩展屏幕", "Wireless extended screen"),
-			badge: e("Sidecar 副屏体验", "Sidecar-style display"),
-			detail: e("本机一键创建虚拟屏并扩展到另一台带物理屏幕的电脑；本机保持正常亮屏不黑屏，物理鼠标滑出屏幕边缘即可无缝操作副屏。", "Create a virtual display and extend it onto another computer with a physical monitor. Your main display stays active while your physical mouse slides seamlessly onto the extended screen.")
-		},
-		{
-			id: "agent-shell",
-			icon: Fs,
-			title: e("Agent Shell 与跨机终端", "Agent Shell & remote terminals"),
-			badge: e("Agent 基座", "Agent foundation"),
-			detail: e("一键打开任意设备的持久化终端会话，并为 Claude Code、Codex 等 AI Agent 提供跨设备 Shell 命令执行、项目协作与后台任务能力。", "Open persistent terminal sessions on any paired device and give AI agents like Claude Code and Codex cross-device shell execution, project access, and task automation.")
-		},
-		{
-			id: "file-transfer",
-			icon: fa,
-			title: e("点对点加密文件传输", "Encrypted peer file transfer"),
-			badge: e("不经云盘中转", "Direct P2P"),
-			detail: e("设备间拖拽即可端到端加密直传大文件与项目目录，无需第三方云盘；Agent 也可在授权范围内跨设备读写与同步文件。", "Drag and drop files directly between devices over end-to-end encryption without cloud storage, and let authorized agents read, write, and sync project files across machines.")
-		},
-		{
-			id: "approval-audit",
-			icon: Ts,
-			title: e("审批审核与权限隔离", "Approvals & access governance"),
-			badge: e("最小权限 · 远程审批", "Least privilege · Remote review"),
-			detail: e("按设备、按能力独立配置「允许 / 每次询问 / 关闭」；高风险命令、电脑操控与远程更新支持主力机远程审批，所有操作完整审计留痕。", "Set Allow, Ask, or Off per device and capability. High-risk commands, computer control, and updates require explicit review — including remote approval from your main device — with full audit logs.")
-		},
-		{
-			id: "zero-account",
-			icon: Ja,
-			title: e("零账号私网 & 订阅共享", "Zero-account mesh & shared models"),
-			badge: e("端到端加密", "E2E encrypted"),
-			detail: e("无需注册云端账号，扫码或配对链接即组成私有加密网络；同一身份下的设备自动发现彼此并同步模型订阅与凭据。", "No central account needed — pair via QR code or link into a private encrypted mesh. Devices of the same identity discover each other automatically and sync model subscriptions.")
-		}
-	];
+	return e === "permissions" || e === "identity" ? e : "devices";
 }
-function kC({ t: e }) {
-	let t = OC(e);
-	return /* @__PURE__ */ (0, W.jsxs)("section", {
-		className: "cx-setup-features-wrap",
-		"aria-label": e("核心功能一览", "Core capabilities"),
-		children: [/* @__PURE__ */ (0, W.jsxs)("div", {
-			className: "cx-setup-features-head",
-			children: [/* @__PURE__ */ (0, W.jsx)("strong", { children: e("CraniBox 能为你做什么", "What CraniBox gives your devices") }), /* @__PURE__ */ (0, W.jsx)("span", {
-				className: "cx-muted cx-small",
-				children: e("端到端加密互联 · 屏幕协作 · AI Agent 安全基座", "Encrypted mesh · Screen collaboration · Safe AI agent foundation")
-			})]
-		}), /* @__PURE__ */ (0, W.jsx)("div", {
-			className: "cx-setup-features",
-			children: t.map((e) => /* @__PURE__ */ (0, W.jsxs)("div", {
-				className: "cx-setup-feature",
-				children: [/* @__PURE__ */ (0, W.jsxs)("div", {
-					className: "cx-setup-feature-top",
-					children: [/* @__PURE__ */ (0, W.jsx)("span", {
-						className: "cx-card-icon",
-						children: /* @__PURE__ */ (0, W.jsx)(e.icon, {
-							size: 17,
-							"aria-hidden": "true"
-						})
-					}), /* @__PURE__ */ (0, W.jsxs)("div", {
-						className: "cx-grow",
-						children: [/* @__PURE__ */ (0, W.jsx)("strong", { children: e.title }), /* @__PURE__ */ (0, W.jsx)("span", {
-							className: "cx-setup-feature-badge",
-							children: e.badge
-						})]
-					})]
-				}), /* @__PURE__ */ (0, W.jsx)("p", {
-					className: "cx-muted",
-					children: e.detail
-				})]
-			}, e.id))
-		})]
-	});
-}
-function AC() {
-	let { t: e, api: t, setPairing: n, thisDevice: r } = K(), i = ot(), [a, o] = (0, y.useState)("permissions"), s = async (e = !1) => {
-		Sr("cranibox.onboarded", "1"), i("/app/home", { replace: !0 }), await Cr(t, { onboarded: !0 }), e && n(!0);
-	}, c = {
-		permissions: e("功能与权限", "Capabilities & permissions"),
-		identity: e("身份与审批安全", "Identity & safety"),
-		devices: e("设备互联与上手", "Connect devices")
+function kC() {
+	let { t: e, api: t, setPairing: n, thisDevice: r } = K(), i = ot(), [a, o] = En(), s = OC(a.get("step")), c = (e) => {
+		o(e === "devices" ? {} : { step: e }, { replace: !0 });
+	}, l = async (e = "/app/home", n) => {
+		Sr("cranibox.onboarded", "1"), i(e, { replace: !0 }), await Cr(t, { onboarded: !0 }), n?.();
+	}, u = {
+		devices: e("设备互联与上手", "Connect & get started"),
+		permissions: e("本机权限与能力", "Capabilities & permissions"),
+		identity: e("身份与安全备份", "Identity & safety")
 	};
 	return /* @__PURE__ */ (0, W.jsxs)("div", {
 		className: "cx-setup",
 		children: [
 			/* @__PURE__ */ (0, W.jsxs)("div", {
 				className: "cx-page-head",
-				children: [/* @__PURE__ */ (0, W.jsxs)("div", { children: [/* @__PURE__ */ (0, W.jsx)("h1", { children: e("欢迎使用 CraniBox", "Welcome to CraniBox") }), /* @__PURE__ */ (0, W.jsxs)("p", { children: [e("用一套端到端加密私网，把远程桌面、无线扩展屏与 AI Agent 基座能力统一到所有设备上。", "Bring remote desktop, wireless extended screens, and AI agent foundations together across your devices in one encrypted mesh."), r ? " · " + el(r.name, r.node_id, e).label : ""] })] }), /* @__PURE__ */ (0, W.jsx)("div", {
+				children: [/* @__PURE__ */ (0, W.jsxs)("div", { children: [/* @__PURE__ */ (0, W.jsx)("h1", { children: e("欢迎使用 CraniBox", "Welcome to CraniBox") }), /* @__PURE__ */ (0, W.jsxs)("p", { children: [e("把你的电脑、服务器和手机连成私有加密网络：远程桌面、无线扩展副屏、传文件，并安全地让 AI Agent 跨设备干活。", "Connect your computers, servers, and phones into a private encrypted network for remote desktop, wireless extended screens, file transfer, and safe AI agent automation."), r ? " · " + el(r.name, r.node_id, e).label : ""] })] }), /* @__PURE__ */ (0, W.jsx)("div", {
 					className: "cx-actions",
 					children: /* @__PURE__ */ (0, W.jsx)("button", {
 						className: "cx-btn ghost",
-						onClick: () => void s(),
+						onClick: () => void l(),
 						children: e("跳过向导", "Skip setup")
 					})
 				})]
@@ -39261,110 +39182,204 @@ function AC() {
 				className: "cx-steps",
 				"aria-label": e("设置步骤", "Setup steps"),
 				children: DC.map((e, t) => /* @__PURE__ */ (0, W.jsx)("li", {
-					"aria-current": e === a ? "step" : void 0,
-					className: DC.indexOf(a) > t ? "done" : "",
+					"aria-current": e === s ? "step" : void 0,
+					className: DC.indexOf(s) > t ? "done" : "",
 					children: /* @__PURE__ */ (0, W.jsxs)("button", {
-						onClick: () => o(e),
-						children: [/* @__PURE__ */ (0, W.jsx)("span", { children: DC.indexOf(a) > t ? /* @__PURE__ */ (0, W.jsx)(bi, {
+						onClick: () => c(e),
+						children: [/* @__PURE__ */ (0, W.jsx)("span", { children: DC.indexOf(s) > t ? /* @__PURE__ */ (0, W.jsx)(bi, {
 							size: 14,
 							"aria-hidden": "true"
-						}) : t + 1 }), c[e]]
+						}) : t + 1 }), u[e]]
 					})
 				}, e))
 			}),
-			a === "permissions" && /* @__PURE__ */ (0, W.jsx)(NC, { next: () => o("identity") }),
-			a === "identity" && /* @__PURE__ */ (0, W.jsx)(FC, {
-				back: () => o("permissions"),
-				next: () => o("devices")
+			s === "devices" && /* @__PURE__ */ (0, W.jsx)(AC, {
+				next: () => c("permissions"),
+				openPairing: () => n(!0),
+				jump: l
 			}),
-			a === "devices" && /* @__PURE__ */ (0, W.jsx)(jC, {
-				back: () => o("identity"),
-				finish: s
+			s === "permissions" && /* @__PURE__ */ (0, W.jsx)(MC, {
+				back: () => c("devices"),
+				next: () => c("identity")
+			}),
+			s === "identity" && /* @__PURE__ */ (0, W.jsx)(PC, {
+				back: () => c("permissions"),
+				finish: () => l("/app/home")
 			})
 		]
 	});
 }
-function jC({ back: e, finish: t }) {
-	let { t: n } = K();
-	return /* @__PURE__ */ (0, W.jsx)("div", {
+function AC({ next: e, openPairing: t, jump: n }) {
+	let { t: r, devices: i } = K(), a = i.filter((e) => !Kc(e)).sort((e, t) => Number(t.online) - Number(e.online) || (e.name || "").localeCompare(t.name || "")), o = a.filter((e) => e.online), s = o.find(jf), c = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K", l = [
+		{
+			id: "remote-desktop",
+			icon: xo,
+			title: r("远程桌面", "Remote desktop"),
+			summary: r("像坐在电脑前一样低延迟操控另一台电脑；远控时默认开启隐私黑屏防窥，断开自动锁屏。", "Control another computer smoothly from anywhere. Privacy blackout protects the remote screen by default and locks automatically on disconnect."),
+			where: r("左侧「设备」→ 点目标电脑的「桌面」", "Sidebar → Devices → click Desktop on a computer"),
+			actionLabel: r("去设备页", "Open Devices"),
+			onAction: () => void n("/app/devices")
+		},
+		{
+			id: "extend-screen",
+			icon: yo,
+			title: r("无线扩展屏幕", "Wireless extended screen"),
+			summary: r("把另一台带显示器的电脑变成你的无线副屏；本机保持正常亮屏，鼠标滑出边缘直接跨屏。", "Turn another computer with a physical monitor into a wireless second screen. Your main display stays active and your mouse slides right across."),
+			where: r("左侧「设备」→「本机」行点击「扩展屏幕」", "Sidebar → Devices → click Extend screen on this device"),
+			actionLabel: s ? r("立即扩展屏幕", "Extend screen now") : r("去设备页", "Open Devices"),
+			onAction: () => void n("/app/devices", s ? () => Mf(s.node_id) : void 0)
+		},
+		{
+			id: "agent-shell",
+			icon: Fs,
+			title: r("Agent Shell 与跨机终端", "Agent Shell & remote terminals"),
+			summary: r("随时打开任意设备的持久化终端，也可让 Claude Code、Codex 等 AI Agent 跨机器执行命令与协作开发。", "Open persistent terminals on any paired machine, or let AI agents like Claude Code and Codex run commands and work across your devices."),
+			where: r("左侧「工作台 / Agent 中心」或设备页「终端」", "Sidebar → Home / Agents, or Terminal on any device"),
+			actionLabel: r("打开工作台", "Open Home"),
+			onAction: () => void n("/app/home")
+		},
+		{
+			id: "file-transfer",
+			icon: fa,
+			title: r("点对点加密文件传输", "Encrypted peer file transfer"),
+			summary: r("电脑之间直接互传大文件和项目目录，不经第三方网盘；AI Agent 也能在授权范围内跨机读写文件。", "Send large files and folders directly between devices over end-to-end encryption without cloud storage; authorized agents can also sync files across machines."),
+			where: r("左侧「设备」→ 目标设备 →「文件」（支持拖拽）", "Sidebar → Devices → pick a device → Files (drag & drop)"),
+			actionLabel: r("打开传输中心", "Open Transfers"),
+			onAction: () => void n("/app/transfers")
+		},
+		{
+			id: "approval-audit",
+			icon: Ts,
+			title: r("审批审核与权限隔离", "Approvals & access governance"),
+			summary: r("每台设备、每项能力（Shell / 文件 / 桌面 / Computer Use）都能单独设置「允许 / 每次询问 / 关闭」。敏感操作会推送到主力机等你审批，并保留完整操作记录。", "Control Shell, file transfer, remote desktop, and Computer Use per device with Allow, Ask, or Off. Sensitive requests wait for your approval — even remotely from your main device — with full audit logs."),
+			where: r("左侧「待办」查看审批与记录 · 「设置 → 能力与权限」改策略", "Sidebar → Inbox for approvals & logs · Settings → Capabilities for policies"),
+			actionLabel: r("查看待办", "Open Inbox"),
+			wide: !0,
+			onAction: () => void n("/app/inbox")
+		}
+	];
+	return /* @__PURE__ */ (0, W.jsxs)("div", {
 		className: "cx-stack",
-		children: /* @__PURE__ */ (0, W.jsxs)(Mc, {
-			label: n("设备互联与上手", "Connect devices"),
-			children: [
-				/* @__PURE__ */ (0, W.jsxs)("div", {
-					className: "cx-card-head",
-					children: [/* @__PURE__ */ (0, W.jsx)("span", {
-						className: "cx-card-icon",
-						children: /* @__PURE__ */ (0, W.jsx)(Yo, {
-							size: 20,
-							"aria-hidden": "true"
-						})
-					}), /* @__PURE__ */ (0, W.jsxs)("div", {
-						className: "cx-grow",
-						children: [/* @__PURE__ */ (0, W.jsx)("h3", { children: n("连接你的其他设备", "Connect your other devices") }), /* @__PURE__ */ (0, W.jsx)("p", {
-							className: "cx-muted",
-							children: n("在另一台电脑、服务器或手机上安装 CraniBox，然后在这里生成配对二维码或链接；也可输入运行 CraniBox 的服务器地址。同一身份的设备会自动互信并优先打洞直连。", "Install CraniBox on another computer, server, or phone, then create a pairing QR code or link here — or enter a server address. Devices in your identity trust each other and connect directly whenever possible.")
+		children: [
+			/* @__PURE__ */ (0, W.jsxs)(Mc, {
+				label: r("第一步：把设备连起来", "Step 1: Connect your devices"),
+				children: [
+					/* @__PURE__ */ (0, W.jsxs)("div", {
+						className: "cx-card-head",
+						children: [/* @__PURE__ */ (0, W.jsx)("span", {
+							className: "cx-card-icon",
+							children: /* @__PURE__ */ (0, W.jsx)(Yo, {
+								size: 20,
+								"aria-hidden": "true"
+							})
+						}), /* @__PURE__ */ (0, W.jsxs)("div", {
+							className: "cx-grow",
+							children: [/* @__PURE__ */ (0, W.jsxs)("div", {
+								className: "cx-setup-connect-title",
+								children: [/* @__PURE__ */ (0, W.jsx)("h3", { children: r("把你的其他设备连进来", "Connect your other devices") }), a.length > 0 ? /* @__PURE__ */ (0, W.jsx)(J, {
+									tone: o.length > 0 ? "good" : void 0,
+									children: r(`已配对 ${a.length} 台 · ${o.length} 台在线`, `${a.length} paired · ${o.length} online`)
+								}) : /* @__PURE__ */ (0, W.jsx)(J, { children: r("还没有连接其他设备", "No other device paired yet") })]
+							}), /* @__PURE__ */ (0, W.jsx)("p", {
+								className: "cx-muted",
+								children: r("无需注册账号。在另一台电脑、服务器或手机上安装 CraniBox，点击下方按钮生成二维码或配对链接（或直接填服务器地址），几秒钟就能自动直连互通。", "No account needed. Install CraniBox on another computer, server, or phone, then click below to create a QR code or pairing link — or enter a server address. Your devices connect directly within seconds.")
+							})]
 						})]
-					})]
-				}),
-				/* @__PURE__ */ (0, W.jsxs)("ul", {
-					className: "cx-setup-tips",
-					children: [
-						/* @__PURE__ */ (0, W.jsxs)("li", { children: [/* @__PURE__ */ (0, W.jsx)(xo, {
-							size: 15,
-							"aria-hidden": "true"
-						}), /* @__PURE__ */ (0, W.jsxs)("span", { children: [
-							/* @__PURE__ */ (0, W.jsx)("strong", { children: n("远程桌面与隐私黑屏", "Remote desktop & privacy screen") }),
-							"：",
-							n("在「设备」页点击任意在线设备的「桌面」即可低延迟操控；远控时默认黑屏防窥、断开自动锁屏。", "Click Desktop on any online device under Devices for low-latency control with automatic privacy blackout and lock-on-disconnect.")
-						] })] }),
-						/* @__PURE__ */ (0, W.jsxs)("li", { children: [/* @__PURE__ */ (0, W.jsx)(yo, {
-							size: 15,
-							"aria-hidden": "true"
-						}), /* @__PURE__ */ (0, W.jsxs)("span", { children: [
-							/* @__PURE__ */ (0, W.jsx)("strong", { children: n("一键无线扩展屏幕", "One-click wireless extended screen") }),
-							"：",
-							n("在「设备」页「本机」行点击「扩展屏幕」，选一台带物理屏幕的电脑即可将其变为无线副屏。", "Click Extend screen on this device's row to turn another computer with a physical monitor into a wireless second display.")
-						] })] }),
-						/* @__PURE__ */ (0, W.jsxs)("li", { children: [/* @__PURE__ */ (0, W.jsx)(Fs, {
-							size: 15,
-							"aria-hidden": "true"
-						}), /* @__PURE__ */ (0, W.jsxs)("span", { children: [
-							/* @__PURE__ */ (0, W.jsx)("strong", { children: n("Agent Shell、文件与审批", "Agent shell, files & approvals") }),
-							"：",
-							n("在「工作台」或设备页使用跨机终端、拖拽传文件；所有高风险操作都会按你的权限策略拦截并在「待办」等待审批。", "Run remote terminals, drag-and-drop file transfers, and launch AI agents from Home or Devices; sensitive actions wait for your approval in Inbox.")
-						] })] })
-					]
-				}),
-				/* @__PURE__ */ (0, W.jsxs)("div", {
-					className: "cx-actions",
-					style: { marginTop: 14 },
-					children: [
-						/* @__PURE__ */ (0, W.jsx)("button", {
-							className: "cx-btn",
-							onClick: e,
-							children: n("上一步", "Back")
-						}),
-						/* @__PURE__ */ (0, W.jsx)("button", {
-							className: "cx-btn",
-							onClick: () => void t(),
-							children: n("稍后再说", "Later")
-						}),
-						/* @__PURE__ */ (0, W.jsxs)("button", {
+					}),
+					a.length > 0 && /* @__PURE__ */ (0, W.jsx)("div", {
+						className: "cx-setup-peer-chips",
+						"aria-label": r("已配对设备", "Paired devices"),
+						children: a.slice(0, 6).map((e) => /* @__PURE__ */ (0, W.jsxs)("span", {
+							className: "cx-setup-peer-chip",
+							children: [
+								/* @__PURE__ */ (0, W.jsx)(Ac, {
+									device: e,
+									size: 14
+								}),
+								/* @__PURE__ */ (0, W.jsx)("span", { children: el(e.name, e.node_id, r).label }),
+								/* @__PURE__ */ (0, W.jsx)("i", {
+									className: "cb-dot " + (e.online ? "on" : ""),
+									"aria-hidden": "true"
+								})
+							]
+						}, e.node_id))
+					}),
+					/* @__PURE__ */ (0, W.jsx)("div", {
+						className: "cx-actions",
+						style: { marginTop: 14 },
+						children: /* @__PURE__ */ (0, W.jsxs)("button", {
 							className: "cx-btn primary",
-							onClick: () => void t(!0),
+							onClick: t,
 							children: [/* @__PURE__ */ (0, W.jsx)(Yo, {
 								size: 15,
 								"aria-hidden": "true"
-							}), n("添加设备并完成", "Add a device and finish")]
+							}), a.length === 0 ? r("添加设备（扫码 / 链接）", "Add device (QR / link)") : r("继续添加设备", "Add another device")]
 						})
-					]
+					})
+				]
+			}),
+			/* @__PURE__ */ (0, W.jsxs)("section", {
+				className: "cx-setup-features-wrap",
+				"aria-label": r("核心功能与入口", "Core capabilities"),
+				children: [/* @__PURE__ */ (0, W.jsxs)("div", {
+					className: "cx-setup-features-head",
+					children: [/* @__PURE__ */ (0, W.jsx)("strong", { children: r("连好后怎么用？核心功能与入口一览", "What you can do & where to find it") }), /* @__PURE__ */ (0, W.jsx)("span", {
+						className: "cx-muted cx-small",
+						children: r(`任何页面按 ${c} 都能直接搜设备或功能`, `Press ${c} anywhere to jump to any device or action`)
+					})]
+				}), /* @__PURE__ */ (0, W.jsx)("div", {
+					className: "cx-setup-features",
+					children: l.map((e) => /* @__PURE__ */ (0, W.jsxs)("div", {
+						className: "cx-setup-feature" + (e.wide ? " wide" : ""),
+						children: [
+							/* @__PURE__ */ (0, W.jsxs)("div", {
+								className: "cx-setup-feature-top",
+								children: [/* @__PURE__ */ (0, W.jsx)("span", {
+									className: "cx-card-icon",
+									children: /* @__PURE__ */ (0, W.jsx)(e.icon, {
+										size: 17,
+										"aria-hidden": "true"
+									})
+								}), /* @__PURE__ */ (0, W.jsx)("strong", { children: e.title })]
+							}),
+							/* @__PURE__ */ (0, W.jsx)("p", {
+								className: "cx-muted",
+								children: e.summary
+							}),
+							/* @__PURE__ */ (0, W.jsxs)("div", {
+								className: "cx-setup-feature-foot",
+								children: [/* @__PURE__ */ (0, W.jsxs)("span", {
+									className: "cx-setup-where",
+									children: [/* @__PURE__ */ (0, W.jsx)("strong", { children: r("入口", "Where") }), e.where]
+								}), /* @__PURE__ */ (0, W.jsxs)("button", {
+									className: "cx-btn small ghost",
+									onClick: e.onAction,
+									children: [
+										e.actionLabel,
+										" ",
+										/* @__PURE__ */ (0, W.jsx)(ni, {
+											size: 13,
+											"aria-hidden": "true"
+										})
+									]
+								})]
+							})
+						]
+					}, e.id))
+				})]
+			}),
+			/* @__PURE__ */ (0, W.jsx)("div", {
+				className: "cx-actions cx-setup-foot",
+				children: /* @__PURE__ */ (0, W.jsx)("button", {
+					className: "cx-btn primary",
+					onClick: e,
+					children: r("下一步", "Next")
 				})
-			]
-		})
+			})
+		]
 	});
 }
-function MC(e, t, n, r, i) {
+function jC(e, t, n, r, i) {
 	let a = (t) => e?.items.find((e) => e.id === t), o = (e, t) => !!e?.actions.includes(t), s = [], c = a("desktop");
 	if (c) {
 		let e = c.permissions.some((e) => e.id === "screen_recording" && e.state === "denied"), t = c.permissions.some((e) => e.id === "accessibility" && e.state === "denied"), r = c.sharing.enabled && c.provider.running;
@@ -39372,7 +39387,7 @@ function MC(e, t, n, r, i) {
 			id: "desktop",
 			icon: xo,
 			title: i("远程桌面与扩展屏", "Remote desktop & extended screen"),
-			detail: i("通过内嵌 TailRemote（WebRTC 硬件加速）同时驱动「远程桌面」与「无线扩展屏幕」，支持隐私黑屏与跨屏移窗。", "Powers both Remote desktop and Wireless extended screen via embedded TailRemote (hardware WebRTC), including privacy screen and cross-screen window moving."),
+			detail: i("允许其他设备远程查看/控制这台电脑，或把这台电脑设为扩展屏；自带隐私黑屏与跨屏移窗。", "Let your other devices remotely control this screen or use it with wireless extended display, including privacy blackout and cross-screen window moving."),
 			state: r ? "ready" : c.provider.installed ? "todo" : "manual",
 			note: e ? i("远程查看与扩展屏需要屏幕录制权限。", "Remote viewing and extended screen need Screen Recording.") : t ? i("远程控制与跨屏移窗需要辅助功能权限。", "Remote control and moving windows need Accessibility.") : c.provider.running ? void 0 : c.provider.kind === "tailremote" ? i("点击开启将启动内嵌 TailRemote 并共享此屏幕。", "Turn on to start embedded TailRemote and share this screen.") : Hc(c.error, i) || void 0,
 			fix: async () => {
@@ -39415,81 +39430,80 @@ function MC(e, t, n, r, i) {
 		fix: () => r(!0)
 	}), s;
 }
-function NC({ next: e }) {
-	let { t, api: n } = K(), [r, i] = (0, y.useState)(null), [a, o] = (0, y.useState)(null), [s, c] = (0, y.useState)(""), [l, u] = (0, y.useState)(""), [d, f] = (0, y.useState)(null), p = (0, y.useCallback)(async () => {
+function MC({ back: e, next: t }) {
+	let { t: n, api: r } = K(), [i, a] = (0, y.useState)(null), [o, s] = (0, y.useState)(null), [c, l] = (0, y.useState)(""), [u, d] = (0, y.useState)(""), [f, p] = (0, y.useState)(null), m = (0, y.useCallback)(async () => {
 		try {
-			i(await n.call("GET", "/capabilities"));
+			a(await r.call("GET", "/capabilities"));
 		} catch (e) {
-			u(e instanceof Error ? e.message : String(e));
+			d(e instanceof Error ? e.message : String(e));
 		}
 		if (Xn()) try {
-			o(await Zn("status"));
+			s(await Zn("status"));
 		} catch {}
-	}, [n]), m = Ox(r), h = !!m?.permissions.some(Dx), g = kx(p, h), _ = (0, y.useCallback)(async (e, t, r) => {
-		await n.call("POST", "/capabilities/" + encodeURIComponent(e.id) + "/" + t, r ?? {});
-	}, [n]), v = MC(r, a, _, (0, y.useCallback)(async (e) => {
-		o(await Zn("autostart", { enabled: e }));
-	}, []), t);
-	async function b(e, n) {
-		if (m) {
-			c("macos-perm"), u("");
+	}, [r]), h = Ox(i), g = !!h?.permissions.some(Dx), _ = kx(m, g), v = (0, y.useCallback)(async (e, t, n) => {
+		await r.call("POST", "/capabilities/" + encodeURIComponent(e.id) + "/" + t, n ?? {});
+	}, [r]), b = jC(i, o, v, (0, y.useCallback)(async (e) => {
+		s(await Zn("autostart", { enabled: e }));
+	}, []), n);
+	async function x(e, t) {
+		if (h) {
+			l("macos-perm"), d("");
 			try {
-				await _(m, e, n);
+				await v(h, e, t);
 			} catch (e) {
-				u(Hc(e instanceof Error ? e.message : String(e), t));
+				d(Hc(e instanceof Error ? e.message : String(e), n));
 			}
-			c(""), await g();
+			l(""), await _();
 		}
 	}
-	async function x(e, n = !1) {
-		if (u(""), n && m?.id === "desktop" && m.actions.includes("request_permissions")) {
-			let e = m.permissions.filter((e) => e.state === "denied");
+	async function S(e, t = !1) {
+		if (d(""), t && h?.id === "desktop" && h.actions.includes("request_permissions")) {
+			let e = h.permissions.filter((e) => e.state === "denied");
 			if (e.length) {
-				c("macos-perm");
+				l("macos-perm");
 				try {
-					await _(m, "request_permissions", e.length === 1 ? { permission: e[0].id } : {});
+					await v(h, "request_permissions", e.length === 1 ? { permission: e[0].id } : {});
 				} catch (e) {
-					u(Hc(e instanceof Error ? e.message : String(e), t));
+					d(Hc(e instanceof Error ? e.message : String(e), n));
 				}
 			}
 		}
-		for (let n of e) {
-			let e = v.find((e) => e.id === n);
+		for (let t of e) {
+			let e = b.find((e) => e.id === t);
 			if (e?.fix && e.state !== "ready") {
-				c(n);
+				l(t);
 				try {
 					await e.fix();
-				} catch (n) {
-					u(e.title + ": " + Hc(n instanceof Error ? n.message : String(n), t));
+				} catch (t) {
+					d(e.title + ": " + Hc(t instanceof Error ? t.message : String(t), n));
 				}
 			}
 		}
-		c(""), await g();
+		l(""), await _();
 	}
-	async function S() {
-		c("computer"), u("");
+	async function C() {
+		l("computer"), d("");
 		try {
-			f(await n.call("POST", "/capabilities/computer/install_plan", {}));
+			p(await r.call("POST", "/capabilities/computer/install_plan", {}));
 		} catch (e) {
-			u(e instanceof Error ? e.message : String(e));
+			d(e instanceof Error ? e.message : String(e));
 		}
-		c("");
+		l("");
 	}
-	async function C(e) {
-		c("computer"), u("");
+	async function w(e) {
+		l("computer"), d("");
 		try {
-			await n.call("POST", "/capabilities/computer/install", { plan_id: e.plan_id }), f(null);
+			await r.call("POST", "/capabilities/computer/install", { plan_id: e.plan_id }), p(null);
 		} catch (e) {
-			u(e instanceof Error ? e.message : String(e));
+			d(e instanceof Error ? e.message : String(e));
 		}
-		c(""), await g();
+		l(""), await _();
 	}
-	let w = v.filter((e) => e.state === "todo"), T = w.length > 0 || m?.id === "desktop" && m.actions.includes("request_permissions") && m.permissions.some((e) => e.state === "denied");
+	let T = b.filter((e) => e.state === "todo"), E = T.length > 0 || h?.id === "desktop" && h.actions.includes("request_permissions") && h.permissions.some((e) => e.state === "denied");
 	return /* @__PURE__ */ (0, W.jsxs)("section", {
 		className: "cx-setup-section",
-		"aria-label": t("权限与能力", "Permissions"),
+		"aria-label": n("权限与能力", "Permissions"),
 		children: [
-			/* @__PURE__ */ (0, W.jsx)(kC, { t }),
 			/* @__PURE__ */ (0, W.jsxs)("div", {
 				className: "cx-card-head cx-setup-head",
 				children: [
@@ -39502,39 +39516,39 @@ function NC({ next: e }) {
 					}),
 					/* @__PURE__ */ (0, W.jsxs)("div", {
 						className: "cx-grow",
-						children: [/* @__PURE__ */ (0, W.jsx)("h3", { children: t("为这台设备开启能力与系统权限", "Enable capabilities & permissions on this device") }), /* @__PURE__ */ (0, W.jsx)("p", {
+						children: [/* @__PURE__ */ (0, W.jsx)("h3", { children: n("让其他设备和 Agent 也能访问这台电脑", "Let other devices & agents access this device") }), /* @__PURE__ */ (0, W.jsx)("p", {
 							className: "cx-muted",
-							children: t("点「全部开启」会依次启用下面各项能力；Shell 终端与文件传输默认随节点就绪，随时可在「权限」页按设备细粒度管控。", "Turn on all enables everything below in order. Shell terminals and file transfer are ready by default and can be controlled per device under Permissions.")
+							children: n("如果只想用这台电脑去控制别的机器，可先点下方「下一步」跳过；想双向互通（被远控、扩展屏或给 Agent 使用），点「全部开启」即可。Shell 终端与文件传输默认就绪。", "If you only control other machines from here, you can skip ahead. To also let other devices or agents access this computer, click Turn on all. Shell terminals and file transfer are ready by default.")
 						})]
 					}),
 					/* @__PURE__ */ (0, W.jsxs)("button", {
 						className: "cx-btn pill",
-						disabled: !!s || !T,
-						onClick: () => void x(w.map((e) => e.id), !0),
+						disabled: !!c || !E,
+						onClick: () => void S(T.map((e) => e.id), !0),
 						children: [/* @__PURE__ */ (0, W.jsx)(Ns, {
 							size: 15,
 							"aria-hidden": "true"
-						}), T ? t("全部开启", "Turn on all") : h ? t("等待生效", "Pending") : t("已全部开启", "All on")]
+						}), E ? n("全部开启", "Turn on all") : g ? n("等待生效", "Pending") : n("已全部开启", "All on")]
 					})
 				]
 			}),
-			l && /* @__PURE__ */ (0, W.jsx)(Y, { children: l }),
-			!r && !l && /* @__PURE__ */ (0, W.jsx)("p", {
+			u && /* @__PURE__ */ (0, W.jsx)(Y, { children: u }),
+			!i && !u && /* @__PURE__ */ (0, W.jsx)("p", {
 				className: "cx-muted",
 				role: "status",
-				children: t("正在检测…", "Checking…")
+				children: n("正在检测…", "Checking…")
 			}),
-			m && h && /* @__PURE__ */ (0, W.jsxs)("div", {
+			h && g && /* @__PURE__ */ (0, W.jsxs)("div", {
 				className: "cx-setup-perm-card",
-				children: [/* @__PURE__ */ (0, W.jsx)("h3", { children: t("macOS 系统权限", "macOS system permissions") }), /* @__PURE__ */ (0, W.jsx)(Mx, {
-					item: m,
-					busy: !!s,
-					act: b
+				children: [/* @__PURE__ */ (0, W.jsx)("h3", { children: n("macOS 系统权限", "macOS system permissions") }), /* @__PURE__ */ (0, W.jsx)(Mx, {
+					item: h,
+					busy: !!c,
+					act: x
 				})]
 			}),
 			/* @__PURE__ */ (0, W.jsx)("ul", {
 				className: "cx-setup-list cx-grouped-list",
-				children: v.map((e) => /* @__PURE__ */ (0, W.jsxs)("li", { children: [
+				children: b.map((e) => /* @__PURE__ */ (0, W.jsxs)("li", { children: [
 					/* @__PURE__ */ (0, W.jsx)("span", {
 						className: "cx-card-icon " + (e.state === "ready" ? "" : "muted"),
 						children: /* @__PURE__ */ (0, W.jsx)(e.icon, {
@@ -39563,49 +39577,53 @@ function NC({ next: e }) {
 							})
 						]
 					}),
-					/* @__PURE__ */ (0, W.jsx)(PC, {
+					/* @__PURE__ */ (0, W.jsx)(NC, {
 						state: e.state,
-						t,
+						t: n,
 						children: e.id === "computer" && e.state === "manual" ? /* @__PURE__ */ (0, W.jsx)("button", {
 							className: "cx-btn small",
-							disabled: !!s,
-							onClick: () => void S(),
-							children: t("安装…", "Install…")
+							disabled: !!c,
+							onClick: () => void C(),
+							children: n("安装…", "Install…")
 						}) : e.state !== "ready" && e.state !== "unavailable" && /* @__PURE__ */ (0, W.jsx)("button", {
 							className: "cx-btn small",
-							disabled: !!s,
-							onClick: () => void x([e.id]),
-							children: s === e.id ? t("处理中…", "Working…") : t("开启", "Turn on")
+							disabled: !!c,
+							onClick: () => void S([e.id]),
+							children: c === e.id ? n("处理中…", "Working…") : n("开启", "Turn on")
 						})
 					})
 				] }, e.id))
 			}),
-			/* @__PURE__ */ (0, W.jsx)("div", {
+			/* @__PURE__ */ (0, W.jsxs)("div", {
 				className: "cx-actions cx-setup-foot",
-				children: /* @__PURE__ */ (0, W.jsx)("button", {
-					className: "cx-btn primary",
+				children: [/* @__PURE__ */ (0, W.jsx)("button", {
+					className: "cx-btn",
 					onClick: e,
-					children: t("下一步", "Next")
-				})
+					children: n("上一步", "Back")
+				}), /* @__PURE__ */ (0, W.jsx)("button", {
+					className: "cx-btn primary",
+					onClick: t,
+					children: n("下一步", "Next")
+				})]
 			}),
-			d && /* @__PURE__ */ (0, W.jsx)(Px, {
-				plan: d,
-				busy: !!s,
-				t,
-				onClose: () => f(null),
-				onRun: () => void C(d)
+			f && /* @__PURE__ */ (0, W.jsx)(Px, {
+				plan: f,
+				busy: !!c,
+				t: n,
+				onClose: () => p(null),
+				onRun: () => void w(f)
 			})
 		]
 	});
 }
-function PC({ state: e, t, children: n }) {
+function NC({ state: e, t, children: n }) {
 	return e === "ready" ? /* @__PURE__ */ (0, W.jsx)(J, {
 		tone: "good",
 		icon: bi,
 		children: t("已开启", "On")
 	}) : e === "unavailable" ? /* @__PURE__ */ (0, W.jsx)(J, { children: t("不可用", "Unavailable") }) : /* @__PURE__ */ (0, W.jsx)(W.Fragment, { children: n });
 }
-function FC({ back: e, next: t }) {
+function PC({ back: e, finish: t }) {
 	let { t: n } = K(), { identity: r, setIdentity: i } = uC();
 	return /* @__PURE__ */ (0, W.jsx)("div", {
 		className: "cx-stack",
@@ -39627,7 +39645,7 @@ function FC({ back: e, next: t }) {
 							children: [" · ", r.code]
 						})] }), /* @__PURE__ */ (0, W.jsx)("p", {
 							className: "cx-muted",
-							children: n("不需要注册账号：这台设备已经创建了你的身份，之后配对的设备会加入同一身份。再设置一个恢复口令：设备丢失或被盗时，用它移除那台设备。口令不保存在任何设备上。", "No account needed: this device already created your identity, and devices you pair join it. Set a recovery passphrase too: if a device is lost or stolen, it removes that device. The passphrase is never stored on any device.")
+							children: n("不需要注册账号：这台设备已经创建了你的加密身份，所有配对设备自动加入同一身份并同步模型订阅。建议设一个恢复口令——万一某台电脑丢失，可以用它一键移除那台设备（口令不上传、不保存在任何设备上）。", "No account needed: this device created your encrypted identity, and paired devices join it automatically and share model subscriptions. Set an optional recovery passphrase so you can remove a lost or stolen device anytime (never uploaded or stored on any device).")
 						})]
 					})]
 				}),
@@ -39638,7 +39656,7 @@ function FC({ back: e, next: t }) {
 						"aria-hidden": "true"
 					}), /* @__PURE__ */ (0, W.jsx)("p", {
 						className: "cx-muted cx-small",
-						children: n("安全机制默认生效：每台设备可独立设置 Shell、文件传输、远程桌面与 Computer Use 的访问策略（允许 / 每次询问 / 关闭），高风险操作支持跨设备远程审批，并保留完整操作审计记录。", "Built-in governance: configure Allow, Ask, or Off independently per device for Shell, file transfer, remote desktop, and Computer Use, with remote approval for sensitive actions and full audit logs.")
+						children: n("安全机制默认生效：每台设备的 Shell、文件传输、远程桌面与 Computer Use 均可独立设为「允许 / 每次询问 / 关闭」，高风险操作会在「待办」等你审批并保留完整审计记录。", "Built-in governance: configure Allow, Ask, or Off independently per device for Shell, file transfer, remote desktop, and Computer Use, with approval prompts in Inbox and full audit logs.")
 					})]
 				}),
 				r?.recovery ? /* @__PURE__ */ (0, W.jsxs)("p", {
@@ -39662,8 +39680,8 @@ function FC({ back: e, next: t }) {
 						children: n("上一步", "Back")
 					}), /* @__PURE__ */ (0, W.jsx)("button", {
 						className: "cx-btn primary",
-						onClick: t,
-						children: r?.recovery ? n("下一步", "Next") : n("暂不设置，下一步", "Skip for now")
+						onClick: () => void t(),
+						children: r?.recovery ? n("完成并进入工作台", "Finish & open Home") : n("暂不设置，完成向导", "Skip & finish")
 					})]
 				})
 			]
@@ -39672,10 +39690,10 @@ function FC({ back: e, next: t }) {
 }
 //#endregion
 //#region src/app/Studio.tsx
-function IC(e, t) {
+function FC(e, t) {
 	return el(e.name, e.node_id, t).label;
 }
-var LC = (e) => Kc(e) || e.online, RC = (e) => LC(e) && e.caps.terminals !== !1, zC = (e, t) => Number(Kc(t)) - Number(Kc(e)) || Number(t.online) - Number(e.online) || e.name.localeCompare(t.name), BC = {
+var IC = (e) => Kc(e) || e.online, LC = (e) => IC(e) && e.caps.terminals !== !1, RC = (e, t) => Number(Kc(t)) - Number(Kc(e)) || Number(t.online) - Number(e.online) || e.name.localeCompare(t.name), zC = {
 	codex: "codex",
 	"claude-code": "claude",
 	hermes: "hermes",
@@ -39689,7 +39707,7 @@ var LC = (e) => Kc(e) || e.online, RC = (e) => LC(e) && e.caps.terminals !== !1,
 	kimi: "kimi",
 	"cursor-agent": "cursor-agent"
 };
-function VC(e) {
+function BC(e) {
 	let { api: t, agents: n } = K(), [r, i] = (0, y.useState)(0), [a, o] = (0, y.useState)();
 	(0, y.useEffect)(() => {
 		if (!e) return;
@@ -39713,11 +39731,11 @@ function VC(e) {
 		e,
 		r
 	]);
-	let s = !!e && (a?.node !== e || a.revision !== r), c = s ? void 0 : a?.found, l = (e) => e === "deepseek-harness" && !c?.includes("dsh") && c?.includes("deepseek-harness") ? "deepseek-harness" : BC[e], u = n.map((t) => ({
+	let s = !!e && (a?.node !== e || a.revision !== r), c = s ? void 0 : a?.found, l = (e) => e === "deepseek-harness" && !c?.includes("dsh") && c?.includes("deepseek-harness") ? "deepseek-harness" : zC[e], u = n.map((t) => ({
 		...t,
 		installed: c ? c.includes(l(t.id)?.split(" ")[0]) : e === "self" && t.installed
 	}));
-	for (let e of Object.keys(BC)) !u.some((t) => t.id === e) && c?.includes(BC[e]) && u.push({
+	for (let e of Object.keys(zC)) !u.some((t) => t.id === e) && c?.includes(zC[e]) && u.push({
 		id: e,
 		installed: !0,
 		managed: !1,
@@ -39733,16 +39751,16 @@ function VC(e) {
 		rescan: () => i((e) => e + 1)
 	};
 }
-var HC = (e) => qn[e] || e;
-function UC(e = "", t = "") {
+var VC = (e) => qn[e] || e;
+function HC(e = "", t = "") {
 	return "?" + new URLSearchParams({
 		start: e,
 		target: t
 	});
 }
-function WC() {
+function UC() {
 	let [e, t] = En();
-	return e.has("start") ? /* @__PURE__ */ (0, W.jsx)(GC, {
+	return e.has("start") ? /* @__PURE__ */ (0, W.jsx)(WC, {
 		agent: e.get("start") || "",
 		target: e.get("target") || "",
 		close: () => {
@@ -39751,8 +39769,8 @@ function WC() {
 		}
 	}, e.toString()) : null;
 }
-function GC({ agent: e, target: t, close: n }) {
-	let { t: r, devices: i, thisDevice: a } = K(), o = i.filter(RC).sort(zC), [s, c] = (0, y.useState)(t || a?.node_id || o[0]?.node_id || ""), [l, u] = (0, y.useState)(e), [d, f] = (0, y.useState)(""), p = o.find((e) => e.node_id === s), m = !!p && Kc(p), { catalog: h, launch: g, verified: _, loading: v } = VC(m ? "self" : p?.node_id || ""), b = h.filter((e) => Object.hasOwn(BC, e.id) && (!m && !_ && !v || e.installed)), x = b.find((e) => e.id === l), S = il(), { openTerminal: C } = rr();
+function WC({ agent: e, target: t, close: n }) {
+	let { t: r, devices: i, thisDevice: a } = K(), o = i.filter(LC).sort(RC), [s, c] = (0, y.useState)(t || a?.node_id || o[0]?.node_id || ""), [l, u] = (0, y.useState)(e), [d, f] = (0, y.useState)(""), p = o.find((e) => e.node_id === s), m = !!p && Kc(p), { catalog: h, launch: g, verified: _, loading: v } = BC(m ? "self" : p?.node_id || ""), b = h.filter((e) => Object.hasOwn(zC, e.id) && (!m && !_ && !v || e.installed)), x = b.find((e) => e.id === l), S = il(), { openTerminal: C } = rr();
 	return /* @__PURE__ */ (0, W.jsx)(zc, {
 		title: r("新建会话", "New session"),
 		onClose: n,
@@ -39782,7 +39800,7 @@ function GC({ agent: e, target: t, close: n }) {
 						}), o.map((e) => /* @__PURE__ */ (0, W.jsxs)("option", {
 							value: e.node_id,
 							children: [
-								IC(e, r),
+								FC(e, r),
 								" · ",
 								qc(e, r)
 							]
@@ -39806,7 +39824,7 @@ function GC({ agent: e, target: t, close: n }) {
 							}),
 							b.map((e) => /* @__PURE__ */ (0, W.jsx)("option", {
 								value: e.id,
-								children: HC(e.id)
+								children: VC(e.id)
 							}, e.id))
 						]
 					})]
@@ -39840,16 +39858,16 @@ function GC({ agent: e, target: t, close: n }) {
 		}) : /* @__PURE__ */ (0, W.jsx)("p", { children: r("没有可用的终端，请先检查设备连接和共享权限。", "No terminal available. Check device connections and sharing permissions.") })
 	});
 }
-function KC({ target: e }) {
+function GC({ target: e }) {
 	let { t } = K();
 	return /* @__PURE__ */ (0, W.jsxs)(U, {
 		className: "cx-btn primary",
-		to: UC("", e),
+		to: HC("", e),
 		children: [/* @__PURE__ */ (0, W.jsx)(Yo, { size: 16 }), t("新建会话", "New session")]
 	});
 }
-function qC() {
-	let { t: e, devices: t, thisDevice: n, setPairing: r, deviceName: i } = K(), a = t.filter((e) => !Kc(e)).sort(zC), o = a.slice(0, 4), s = o.length, c = o.map((e, t) => ({
+function KC() {
+	let { t: e, devices: t, thisDevice: n, setPairing: r, deviceName: i } = K(), a = t.filter((e) => !Kc(e)).sort(RC), o = a.slice(0, 4), s = o.length, c = o.map((e, t) => ({
 		x: t % 2 ? 79 : 21,
 		y: s <= 2 || s === 3 && t === 1 ? 50 : t < 2 ? 29 : 71
 	}));
@@ -39891,13 +39909,13 @@ function qC() {
 								className: "cx-brand-mark",
 								"aria-hidden": "true"
 							}),
-							/* @__PURE__ */ (0, W.jsx)("b", { children: IC(n, e) }),
+							/* @__PURE__ */ (0, W.jsx)("b", { children: FC(n, e) }),
 							/* @__PURE__ */ (0, W.jsxs)("small", { children: [/* @__PURE__ */ (0, W.jsx)("i", { className: "cb-dot on" }), e("本机", "This device")] })
 						]
 					}),
 					o.map((t, n) => /* @__PURE__ */ (0, W.jsxs)(U, {
 						to: MS(t),
-						title: IC(t, e),
+						title: FC(t, e),
 						className: "cb-node " + (t.online ? "live" : "idle"),
 						style: {
 							left: c[n].x + "%",
@@ -39911,7 +39929,7 @@ function qC() {
 							}), /* @__PURE__ */ (0, W.jsx)("i", { className: "cb-dot " + (t.online ? "on" : "") })]
 						}), /* @__PURE__ */ (0, W.jsxs)("span", {
 							className: "cx-grow",
-							children: [/* @__PURE__ */ (0, W.jsx)("b", { children: IC(t, e) }), /* @__PURE__ */ (0, W.jsx)("small", { children: qc(t, e, i) })]
+							children: [/* @__PURE__ */ (0, W.jsx)("b", { children: FC(t, e) }), /* @__PURE__ */ (0, W.jsx)("small", { children: qc(t, e, i) })]
 						})]
 					}, t.node_id)),
 					s < 2 && /* @__PURE__ */ (0, W.jsxs)("button", {
@@ -39931,8 +39949,8 @@ function qC() {
 		]
 	});
 }
-function JC({ agent: e, compact: t = !1 }) {
-	let { t: n, api: r, refresh: i } = K(), [a, o] = (0, y.useState)(!1), [s, c] = (0, y.useState)(!1), [l, u] = (0, y.useState)(""), d = HC(e.id);
+function qC({ agent: e, compact: t = !1 }) {
+	let { t: n, api: r, refresh: i } = K(), [a, o] = (0, y.useState)(!1), [s, c] = (0, y.useState)(!1), [l, u] = (0, y.useState)(""), d = VC(e.id);
 	async function f() {
 		c(!0), u("");
 		try {
@@ -39959,9 +39977,9 @@ function JC({ agent: e, compact: t = !1 }) {
 				onClick: () => o(!0),
 				children: e.managed ? n("断开接入", "Disconnect") : n("接入 MCP", "Connect MCP")
 			}),
-			e.installed && Object.hasOwn(BC, e.id) && /* @__PURE__ */ (0, W.jsxs)(U, {
+			e.installed && Object.hasOwn(zC, e.id) && /* @__PURE__ */ (0, W.jsxs)(U, {
 				className: "cx-btn small",
-				to: UC(e.id),
+				to: HC(e.id),
 				children: [n("新建会话", "New session"), /* @__PURE__ */ (0, W.jsx)(ii, { size: 14 })]
 			}),
 			a && /* @__PURE__ */ (0, W.jsxs)(zc, {
@@ -39992,8 +40010,8 @@ function JC({ agent: e, compact: t = !1 }) {
 		]
 	});
 }
-function YC() {
-	let { t: e, devices: t, thisDevice: n } = K(), [r, i] = (0, y.useState)(""), a = t.filter((e) => !Kc(e) && RC(e)).sort(zC), o = a.find((e) => e.node_id === r), { catalog: s, loading: c, launch: l, verified: u, rescan: d } = VC(o?.node_id || "self"), f = s.filter((e) => e.installed), p = s.filter((e) => !e.installed);
+function JC() {
+	let { t: e, devices: t, thisDevice: n } = K(), [r, i] = (0, y.useState)(""), a = t.filter((e) => !Kc(e) && LC(e)).sort(RC), o = a.find((e) => e.node_id === r), { catalog: s, loading: c, launch: l, verified: u, rescan: d } = BC(o?.node_id || "self"), f = s.filter((e) => e.installed), p = s.filter((e) => !e.installed);
 	return /* @__PURE__ */ (0, W.jsxs)(W.Fragment, { children: [
 		/* @__PURE__ */ (0, W.jsxs)("div", {
 			className: "cx-page-head",
@@ -40011,7 +40029,7 @@ function YC() {
 						onClick: d,
 						children: c ? e("检测中…", "Checking…") : e("重新检测", "Scan again")
 					}),
-					/* @__PURE__ */ (0, W.jsx)(KC, { target: o?.node_id })
+					/* @__PURE__ */ (0, W.jsx)(GC, { target: o?.node_id })
 				]
 			})]
 		}),
@@ -40021,12 +40039,12 @@ function YC() {
 				className: "cx-btn small",
 				"aria-pressed": !o,
 				onClick: () => i(""),
-				children: [n && IC(n, e) + " · ", e("本机", "Local")]
+				children: [n && FC(n, e) + " · ", e("本机", "Local")]
 			}), a.map((t) => /* @__PURE__ */ (0, W.jsx)("button", {
 				className: "cx-btn small",
 				"aria-pressed": o === t,
 				onClick: () => i(t.node_id),
-				children: IC(t, e)
+				children: FC(t, e)
 			}, t.node_id))]
 		}),
 		o ? /* @__PURE__ */ (0, W.jsxs)("div", {
@@ -40041,17 +40059,17 @@ function YC() {
 					className: "cb-note",
 					children: e("未检测到支持的 Agent 命令。", "No supported agent commands detected.")
 				}),
-				(c ? [] : u ? f : s).filter((e) => Object.hasOwn(BC, e.id)).map((t) => /* @__PURE__ */ (0, W.jsxs)("div", {
+				(c ? [] : u ? f : s).filter((e) => Object.hasOwn(zC, e.id)).map((t) => /* @__PURE__ */ (0, W.jsxs)("div", {
 					className: "cb-line",
 					children: [
 						/* @__PURE__ */ (0, W.jsx)(Gc, { id: t.id }),
 						/* @__PURE__ */ (0, W.jsxs)("div", {
 							className: "cx-grow",
-							children: [/* @__PURE__ */ (0, W.jsx)("b", { children: HC(t.id) }), /* @__PURE__ */ (0, W.jsx)("small", { children: /* @__PURE__ */ (0, W.jsx)("code", { children: l(t.id) }) })]
+							children: [/* @__PURE__ */ (0, W.jsx)("b", { children: VC(t.id) }), /* @__PURE__ */ (0, W.jsx)("small", { children: /* @__PURE__ */ (0, W.jsx)("code", { children: l(t.id) }) })]
 						}),
 						/* @__PURE__ */ (0, W.jsxs)(U, {
 							className: "cx-btn small",
-							to: UC(t.id, o.node_id),
+							to: HC(t.id, o.node_id),
 							children: [e("新建会话", "New session"), /* @__PURE__ */ (0, W.jsx)(ii, { size: 14 })]
 						})
 					]
@@ -40065,7 +40083,7 @@ function YC() {
 					" ",
 					/* @__PURE__ */ (0, W.jsx)("small", { children: f.length })
 				] }),
-				f.map((e) => /* @__PURE__ */ (0, W.jsx)(JC, { agent: e }, e.id)),
+				f.map((e) => /* @__PURE__ */ (0, W.jsx)(qC, { agent: e }, e.id)),
 				!f.length && /* @__PURE__ */ (0, W.jsx)("p", {
 					className: "cb-note",
 					children: e("暂未检测到本机 Agent。安装后刷新，或从新建会话选择其他设备。", "No agents detected locally. Refresh after installation or start a session on another device.")
@@ -40073,11 +40091,11 @@ function YC() {
 			]
 		}), p.length > 0 && /* @__PURE__ */ (0, W.jsxs)("div", {
 			className: "cb-panel",
-			children: [/* @__PURE__ */ (0, W.jsx)("h2", { children: e("支持的其他 Agent", "Other supported agents") }), p.map((e) => /* @__PURE__ */ (0, W.jsx)(JC, { agent: e }, e.id))]
+			children: [/* @__PURE__ */ (0, W.jsx)("h2", { children: e("支持的其他 Agent", "Other supported agents") }), p.map((e) => /* @__PURE__ */ (0, W.jsx)(qC, { agent: e }, e.id))]
 		})] })
 	] });
 }
-function XC({ d: e }) {
+function YC({ d: e }) {
 	let { t, deviceName: n } = K(), { openTerminal: r } = rr(), i = il(), a = Kc(e);
 	return /* @__PURE__ */ (0, W.jsxs)("div", {
 		className: "cb-line",
@@ -40092,11 +40110,11 @@ function XC({ d: e }) {
 				})
 			}), /* @__PURE__ */ (0, W.jsxs)("span", {
 				className: "cx-grow",
-				children: [/* @__PURE__ */ (0, W.jsx)("b", { children: IC(e, t) }), /* @__PURE__ */ (0, W.jsxs)("small", { children: [hc(e) !== "peer" && !a && vc(hc(e), t) + " · ", qc(e, t, n)] })]
+				children: [/* @__PURE__ */ (0, W.jsx)("b", { children: FC(e, t) }), /* @__PURE__ */ (0, W.jsxs)("small", { children: [hc(e) !== "peer" && !a && vc(hc(e), t) + " · ", qc(e, t, n)] })]
 			})]
 		}), /* @__PURE__ */ (0, W.jsxs)("div", {
 			className: "cb-mini",
-			children: [RC(e) && /* @__PURE__ */ (0, W.jsx)("button", {
+			children: [LC(e) && /* @__PURE__ */ (0, W.jsx)("button", {
 				title: t("终端", "Terminal"),
 				"aria-label": t("终端", "Terminal"),
 				className: "cx-icon-btn",
@@ -40124,8 +40142,8 @@ function XC({ d: e }) {
 		})]
 	});
 }
-function ZC({ waiting: e }) {
-	let { t, devices: n, setPairing: r } = K(), { catalog: i } = VC("self"), a = n.filter(LC).sort(zC), o = i.filter((e) => e.installed);
+function XC({ waiting: e }) {
+	let { t, devices: n, setPairing: r } = K(), { catalog: i } = BC("self"), a = n.filter(IC).sort(RC), o = i.filter((e) => e.installed);
 	return /* @__PURE__ */ (0, W.jsxs)("div", {
 		className: "cb-studio",
 		children: [
@@ -40145,7 +40163,7 @@ function ZC({ waiting: e }) {
 						className: "cx-btn",
 						onClick: () => r(!0),
 						children: [/* @__PURE__ */ (0, W.jsx)(Yo, { size: 16 }), t("添加设备", "Add device")]
-					}), /* @__PURE__ */ (0, W.jsx)(KC, {})]
+					}), /* @__PURE__ */ (0, W.jsx)(GC, {})]
 				})]
 			}),
 			/* @__PURE__ */ (0, W.jsx)(PS, {}),
@@ -40161,7 +40179,7 @@ function ZC({ waiting: e }) {
 					/* @__PURE__ */ (0, W.jsx)(wi, { size: 16 })
 				]
 			}),
-			/* @__PURE__ */ (0, W.jsx)(qC, {}),
+			/* @__PURE__ */ (0, W.jsx)(KC, {}),
 			/* @__PURE__ */ (0, W.jsxs)("div", {
 				className: "cb-columns",
 				children: [/* @__PURE__ */ (0, W.jsxs)("section", {
@@ -40171,7 +40189,7 @@ function ZC({ waiting: e }) {
 							to: "/app/devices",
 							children: [t("管理设备", "Devices"), /* @__PURE__ */ (0, W.jsx)(wi, { size: 14 })]
 						})] }),
-						a.slice(0, 5).map((e) => /* @__PURE__ */ (0, W.jsx)(XC, { d: e }, e.node_id)),
+						a.slice(0, 5).map((e) => /* @__PURE__ */ (0, W.jsx)(YC, { d: e }, e.node_id)),
 						!a.length && /* @__PURE__ */ (0, W.jsxs)("button", {
 							className: "cb-add",
 							onClick: () => r(!0),
@@ -40185,7 +40203,7 @@ function ZC({ waiting: e }) {
 							to: "/app/agents",
 							children: [t("管理", "Manage"), /* @__PURE__ */ (0, W.jsx)(wi, { size: 14 })]
 						})] }),
-						o.slice(0, 5).map((e) => /* @__PURE__ */ (0, W.jsx)(JC, {
+						o.slice(0, 5).map((e) => /* @__PURE__ */ (0, W.jsx)(qC, {
 							compact: !0,
 							agent: e
 						}, e.id)),
@@ -40204,8 +40222,8 @@ function ZC({ waiting: e }) {
 		]
 	});
 }
-function QC() {
-	let { t: e, devices: t, thisDevice: n } = K(), { manage: r } = fc(), i = il(), { openTerminal: a } = rr(), [o, s] = (0, y.useState)(n?.node_id || ""), [c, l] = (0, y.useState)(0), [u, d] = (0, y.useState)(), [f, p] = (0, y.useState)(""), m = t.filter(RC).sort(zC), h = m.find((e) => e.node_id === o), g = h ? i(h) : void 0;
+function ZC() {
+	let { t: e, devices: t, thisDevice: n } = K(), { manage: r } = fc(), i = il(), { openTerminal: a } = rr(), [o, s] = (0, y.useState)(n?.node_id || ""), [c, l] = (0, y.useState)(0), [u, d] = (0, y.useState)(), [f, p] = (0, y.useState)(""), m = t.filter(LC).sort(RC), h = m.find((e) => e.node_id === o), g = h ? i(h) : void 0;
 	(0, y.useEffect)(() => {
 		let e = !0;
 		return d(void 0), p(""), g !== void 0 && r(g, { operation: "list" }).then((t) => {
@@ -40229,7 +40247,7 @@ function QC() {
 			className: "cx-page-head",
 			children: [/* @__PURE__ */ (0, W.jsxs)("div", { children: [/* @__PURE__ */ (0, W.jsx)("h1", { children: e("会话", "Sessions") }), /* @__PURE__ */ (0, W.jsx)("p", { children: e("选择设备，接着上次的终端或 Agent 会话工作。", "Choose a device to resume a terminal or agent session.") })] }), /* @__PURE__ */ (0, W.jsxs)(U, {
 				className: "cx-btn primary",
-				to: UC("", h?.node_id),
+				to: HC("", h?.node_id),
 				children: [/* @__PURE__ */ (0, W.jsx)(Yo, { size: 16 }), e("新建会话", "New session")]
 			})]
 		}),
@@ -40239,7 +40257,7 @@ function QC() {
 				className: "cx-btn small",
 				"aria-pressed": o === t.node_id,
 				onClick: () => s(t.node_id),
-				children: [IC(t, e), Kc(t) && e(" · 本机", " · Local")]
+				children: [FC(t, e), Kc(t) && e(" · 本机", " · Local")]
 			}, t.node_id)), /* @__PURE__ */ (0, W.jsx)("button", {
 				className: "cx-icon-btn",
 				"aria-label": e("刷新会话", "Refresh sessions"),
@@ -40276,7 +40294,7 @@ function QC() {
 			title: e("这台设备还没有会话", "No sessions on this device"),
 			actions: /* @__PURE__ */ (0, W.jsx)(U, {
 				className: "cx-btn",
-				to: UC("", h.node_id),
+				to: HC("", h.node_id),
 				children: e("新建会话", "New session")
 			})
 		}) : /* @__PURE__ */ (0, W.jsx)(Ic, {
@@ -40290,7 +40308,7 @@ function QC() {
 }
 //#endregion
 //#region src/app/App.tsx
-var $C = [
+var QC = [
 	"/overview",
 	"/desktop",
 	"/network",
@@ -40301,25 +40319,25 @@ var $C = [
 	"/diagnostics",
 	"/history"
 ];
-function ew(e) {
+function $C(e) {
 	return [
 		{
 			path: "/app/home",
 			section: "studio",
 			title: (e) => e("工作台", "Home"),
-			element: /* @__PURE__ */ (0, W.jsx)(ZC, { waiting: e })
+			element: /* @__PURE__ */ (0, W.jsx)(XC, { waiting: e })
 		},
 		{
 			path: "/app/agents",
 			section: "agents",
 			title: (e) => e("Agent 中心", "Agents"),
-			element: /* @__PURE__ */ (0, W.jsx)(YC, {})
+			element: /* @__PURE__ */ (0, W.jsx)(JC, {})
 		},
 		{
 			path: "/app/sessions",
 			section: "sessions",
 			title: (e) => e("会话", "Sessions"),
-			element: /* @__PURE__ */ (0, W.jsx)(QC, {})
+			element: /* @__PURE__ */ (0, W.jsx)(ZC, {})
 		},
 		{
 			path: "/app/devices",
@@ -40337,7 +40355,7 @@ function ew(e) {
 			path: "/app/setup",
 			section: "devices",
 			title: (e) => e("设置向导", "Setup guide"),
-			element: /* @__PURE__ */ (0, W.jsx)(AC, {})
+			element: /* @__PURE__ */ (0, W.jsx)(kC, {})
 		},
 		{
 			path: "/app/inbox",
@@ -40462,7 +40480,7 @@ function ew(e) {
 		}
 	];
 }
-var tw = [
+var ew = [
 	{
 		id: "studio",
 		to: "/app/home",
@@ -40500,7 +40518,7 @@ var tw = [
 		label: (e) => e("设置", "Settings")
 	}
 ];
-function nw(e, t, n, r, i) {
+function tw(e, t, n, r, i) {
 	return e === "inbox" ? [
 		{
 			to: "/app/inbox",
@@ -40552,16 +40570,16 @@ function nw(e, t, n, r, i) {
 		}] : []
 	] : [];
 }
-function rw() {
+function nw() {
 	return window.workspaceWeb?.preferences?.onboarded === !1 && xr("cranibox.onboarded", "") !== "1";
 }
-function iw(e, t) {
+function rw(e, t) {
 	let n = e.filter((e) => !e.badges.includes("this") && e.online);
 	if (!n.length) return t("暂无其他设备在线", "no other device online");
 	let r = n.filter((e) => e.path === "relay").length;
 	return r ? r === n.length ? t("经中继", "via relay") : t(`${n.length - r} 直连 · ${r} 中继`, `${n.length - r} direct · ${r} relayed`) : t("全部直连", "all direct");
 }
-function aw() {
+function iw() {
 	let e = rt(), t = ot(), n = rr();
 	return (0, y.useEffect)(() => {
 		let r = new URLSearchParams(e.search);
@@ -40571,7 +40589,7 @@ function aw() {
 		}), t("/app/devices", { replace: !0 });
 	}, []), null;
 }
-function ow({ state: e, t, onRetry: n }) {
+function aw({ state: e, t, onRetry: n }) {
 	let [r, i] = (0, y.useState)(() => Date.now()), [a, o] = (0, y.useState)(!1);
 	if ((0, y.useEffect)(() => {
 		if (e.kind !== "restarting") return;
@@ -40610,13 +40628,13 @@ function ow({ state: e, t, onRetry: n }) {
 		]
 	});
 }
-var sw = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K";
-function cw(e) {
-	let t = kr(), n = K(), { t: r, approvals: i, status: a, loading: o, error: s, notice: c, setNotice: l, refresh: u, serviceState: d, theme: f, setTheme: p, locale: m, setLocale: h, devices: g, setPairing: _ } = n, v = yr(), b = md(), x = rt(), S = ot(), { openTerminal: C } = rr(), w = il(), [T, E] = (0, y.useState)(!1), [D, O] = (0, y.useState)(!1), [k, ee] = (0, y.useState)(!1), [A, j] = (0, y.useState)(!1), M = (0, y.useRef)(null), te = (0, y.useRef)(null), N = (0, y.useRef)(null), P = v.available === !0, ne = (b.view?.devices || []).reduce((e, t) => e + t.requests.length, 0), F = i.length + ne, I = ew(F), L = x.pathname, R = L.startsWith("/app/device/"), re = I.find((e) => e.path === L), z = R ? "devices" : re?.section || "devices", ie = wr(f) === "dark";
+var ow = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K";
+function sw(e) {
+	let t = kr(), n = K(), { t: r, approvals: i, status: a, loading: o, error: s, notice: c, setNotice: l, refresh: u, serviceState: d, theme: f, setTheme: p, locale: m, setLocale: h, devices: g, setPairing: _ } = n, v = yr(), b = md(), x = rt(), S = ot(), { openTerminal: C } = rr(), w = il(), [T, E] = (0, y.useState)(!1), [D, O] = (0, y.useState)(!1), [k, ee] = (0, y.useState)(!1), [A, j] = (0, y.useState)(!1), M = (0, y.useRef)(null), te = (0, y.useRef)(null), N = (0, y.useRef)(null), P = v.available === !0, ne = (b.view?.devices || []).reduce((e, t) => e + t.requests.length, 0), F = i.length + ne, I = $C(F), L = x.pathname, R = L.startsWith("/app/device/"), z = I.find((e) => e.path === L), B = R ? "devices" : z?.section || "devices", re = wr(f) === "dark";
 	(0, y.useEffect)(() => {
 		O(!1), M.current?.scrollTo?.(0, 0), window.scrollTo(0, 0);
 	}, [L]), (0, y.useEffect)(() => {
-		document.title = (R ? r("设备", "Device") : re ? re.title(r) : "CraniBox") + " · CraniBox";
+		document.title = (R ? r("设备", "Device") : z ? z.title(r) : "CraniBox") + " · CraniBox";
 	}, [L, r]), (0, y.useEffect)(() => {
 		if (!D) return;
 		let e = () => Array.from(te.current?.querySelectorAll("a[href], button:not(:disabled)") || []);
@@ -40640,7 +40658,7 @@ function cw(e) {
 		};
 		return document.addEventListener("keydown", e), () => document.removeEventListener("keydown", e);
 	}, []);
-	let ae = (0, y.useMemo)(() => {
+	let ie = (0, y.useMemo)(() => {
 		let e = r("设备", "Devices"), i = r("快捷操作", "Quick actions"), a = r("页面", "Pages"), o = r("偏好", "Preferences"), s = g.slice().sort((e, t) => Number(Kc(t)) - Number(Kc(e)) || Number(t.online) - Number(e.online)), c = [];
 		for (let t of s) {
 			let n = el(t.name, t.node_id, r).label, i = Kc(t);
@@ -40695,7 +40713,7 @@ function cw(e) {
 			label: r("新建会话", "New session"),
 			words: "agent terminal 终端",
 			icon: Lo,
-			run: () => S(UC())
+			run: () => S(HC())
 		});
 		for (let e of n.agents.filter((e) => e.installed)) c.push({
 			id: "agent-" + e.id,
@@ -40704,7 +40722,7 @@ function cw(e) {
 			hint: r("新建会话", "New session"),
 			agent: e.id,
 			icon: mi,
-			run: () => S(UC(e.id))
+			run: () => S(HC(e.id))
 		});
 		c.push({
 			id: "add-device",
@@ -40721,7 +40739,7 @@ function cw(e) {
 			icon: Ts,
 			run: () => S("/app/setup")
 		});
-		for (let e of tw) {
+		for (let e of ew) {
 			c.push({
 				id: "section-" + e.id,
 				group: a,
@@ -40729,7 +40747,7 @@ function cw(e) {
 				icon: e.icon,
 				run: () => S(e.to)
 			});
-			for (let t of nw(e.id, r, P, 0, 0).slice(1)) c.push({
+			for (let t of tw(e.id, r, P, 0, 0).slice(1)) c.push({
 				id: "page-" + t.to,
 				group: a,
 				label: e.label(r) + " › " + t.label,
@@ -40740,10 +40758,10 @@ function cw(e) {
 		return c.push({
 			id: "theme",
 			group: o,
-			label: ie ? r("切换到浅色主题", "Switch to the light theme") : r("切换到深色主题", "Switch to the dark theme"),
+			label: re ? r("切换到浅色主题", "Switch to the light theme") : r("切换到深色主题", "Switch to the dark theme"),
 			words: "theme dark light 主题",
-			icon: ie ? Vs : Co,
-			run: () => p(ie ? "light" : "dark")
+			icon: re ? Vs : Co,
+			run: () => p(re ? "light" : "dark")
 		}), c.push({
 			id: "language",
 			group: o,
@@ -40757,7 +40775,7 @@ function cw(e) {
 		g,
 		r,
 		P,
-		ie,
+		re,
 		m,
 		S,
 		t,
@@ -40766,7 +40784,7 @@ function cw(e) {
 		_,
 		p,
 		h
-	]), oe = R ? [] : nw(z, r, P, i.length, ne), se = [
+	]), ae = R ? [] : tw(B, r, P, i.length, ne), oe = [
 		{
 			to: "/overview",
 			icon: gi,
@@ -40804,10 +40822,10 @@ function cw(e) {
 			to: "/history",
 			label: r("操作历史", "History")
 		}
-	], ce = $C.includes(L), le = tw.find((e) => e.id === z), B = (e) => {
+	], se = QC.includes(L), ce = ew.find((e) => e.id === B), V = (e) => {
 		O(!1), requestAnimationFrame(() => (e === "main" ? M.current : N.current)?.focus());
-	}, V = R ? n.deviceName(decodeURIComponent(L.split("/")[3] || "")) : re?.path === "/app/setup" ? re.title(r) : "";
-	function H(e) {
+	}, H = R ? n.deviceName(decodeURIComponent(L.split("/")[3] || "")) : z?.path === "/app/setup" ? z.title(r) : "";
+	function le(e) {
 		return e.workspace && !P ? v.available === null ? /* @__PURE__ */ (0, W.jsx)(Lc, { label: r("正在连接工作区…", "Connecting to the workspace…") }) : /* @__PURE__ */ (0, W.jsx)(Ic, {
 			icon: gi,
 			title: r("这里没有容器工作区", "No container workspace here"),
@@ -40860,7 +40878,7 @@ function cw(e) {
 						}), D && /* @__PURE__ */ (0, W.jsx)("button", {
 							className: "cx-icon-btn",
 							"aria-label": r("关闭导航", "Close navigation"),
-							onClick: () => B("trigger"),
+							onClick: () => V("trigger"),
 							children: /* @__PURE__ */ (0, W.jsx)(lc, {
 								size: 18,
 								"aria-hidden": "true"
@@ -40880,7 +40898,7 @@ function cw(e) {
 							/* @__PURE__ */ (0, W.jsx)("span", { children: r("搜索或跳转…", "Search or jump to…") }),
 							/* @__PURE__ */ (0, W.jsx)("kbd", {
 								"aria-hidden": "true",
-								children: sw
+								children: ow
 							})
 						]
 					}),
@@ -40888,13 +40906,13 @@ function cw(e) {
 						className: "cx-nav",
 						"aria-label": r("主导航", "Main navigation"),
 						children: [
-							tw.filter((e) => e.id !== "settings").map((e) => /* @__PURE__ */ (0, W.jsxs)(U, {
+							ew.filter((e) => e.id !== "settings").map((e) => /* @__PURE__ */ (0, W.jsxs)(U, {
 								to: e.to,
 								className: "cx-nav-link",
 								onClick: () => {
-									D && B("main");
+									D && V("main");
 								},
-								"aria-current": e.id === z ? "page" : void 0,
+								"aria-current": e.id === B ? "page" : void 0,
 								children: [
 									/* @__PURE__ */ (0, W.jsx)(e.icon, {
 										size: 18,
@@ -40944,7 +40962,7 @@ function cw(e) {
 							/* @__PURE__ */ (0, W.jsxs)(U, {
 								className: "cx-nav-link cx-nav-end",
 								to: "/app/settings",
-								"aria-current": z === "settings" ? "page" : void 0,
+								"aria-current": B === "settings" ? "page" : void 0,
 								children: [/* @__PURE__ */ (0, W.jsx)(xs, { size: 18 }), r("设置", "Settings")]
 							})
 						]
@@ -40961,7 +40979,7 @@ function cw(e) {
 									} : a,
 									t: r,
 									onClick: () => ee(!0),
-									detail: iw(g, r),
+									detail: rw(g, r),
 									reconnecting: d.kind === "restarting" ? d.reason : void 0
 								}),
 								/* @__PURE__ */ (0, W.jsx)("button", {
@@ -40976,10 +40994,10 @@ function cw(e) {
 								}),
 								/* @__PURE__ */ (0, W.jsx)("button", {
 									className: "cx-icon-btn small",
-									"aria-label": ie ? r("切换浅色主题", "Switch to light theme") : r("切换深色主题", "Switch to dark theme"),
+									"aria-label": re ? r("切换浅色主题", "Switch to light theme") : r("切换深色主题", "Switch to dark theme"),
 									title: r("主题", "Theme"),
-									onClick: () => p(ie ? "light" : "dark"),
-									children: ie ? /* @__PURE__ */ (0, W.jsx)(Vs, {
+									onClick: () => p(re ? "light" : "dark"),
+									children: re ? /* @__PURE__ */ (0, W.jsx)(Vs, {
 										size: 15,
 										"aria-hidden": "true"
 									}) : /* @__PURE__ */ (0, W.jsx)(Co, {
@@ -40998,7 +41016,7 @@ function cw(e) {
 			D && /* @__PURE__ */ (0, W.jsx)("button", {
 				className: "cx-scrim",
 				"aria-label": r("关闭导航", "Close navigation"),
-				onClick: () => B("trigger")
+				onClick: () => V("trigger")
 			}),
 			/* @__PURE__ */ (0, W.jsxs)("div", {
 				className: "cx-main",
@@ -41024,26 +41042,26 @@ function cw(e) {
 										children: F
 									})]
 								}),
-								/* @__PURE__ */ (0, W.jsx)(le.icon, {
+								/* @__PURE__ */ (0, W.jsx)(ce.icon, {
 									className: "cb-crumb-icon",
 									size: 16
 								}),
-								V ? /* @__PURE__ */ (0, W.jsxs)(W.Fragment, { children: [
+								H ? /* @__PURE__ */ (0, W.jsxs)(W.Fragment, { children: [
 									/* @__PURE__ */ (0, W.jsx)(U, {
-										to: le.to,
-										children: le.label(r)
+										to: ce.to,
+										children: ce.label(r)
 									}),
 									/* @__PURE__ */ (0, W.jsx)("span", {
 										"aria-hidden": "true",
 										children: "/"
 									}),
-									/* @__PURE__ */ (0, W.jsx)("strong", { children: V })
-								] }) : /* @__PURE__ */ (0, W.jsx)("strong", { children: le.label(r) })
+									/* @__PURE__ */ (0, W.jsx)("strong", { children: H })
+								] }) : /* @__PURE__ */ (0, W.jsx)("strong", { children: ce.label(r) })
 							]
 						}), /* @__PURE__ */ (0, W.jsxs)("div", {
 							className: "cx-top-actions",
 							children: [
-								!ce && /* @__PURE__ */ (0, W.jsxs)(W.Fragment, { children: [/* @__PURE__ */ (0, W.jsxs)(U, {
+								!se && /* @__PURE__ */ (0, W.jsxs)(W.Fragment, { children: [/* @__PURE__ */ (0, W.jsxs)(U, {
 									className: "cb-safe",
 									to: "/app/this",
 									children: [/* @__PURE__ */ (0, W.jsx)(Ts, { size: 15 }), r("共享与权限", "Sharing & permissions")]
@@ -41062,7 +41080,7 @@ function cw(e) {
 									},
 									children: /* @__PURE__ */ (0, W.jsx)(rs, { size: 16 })
 								})] }),
-								ce && P && /* @__PURE__ */ (0, W.jsxs)(W.Fragment, { children: [/* @__PURE__ */ (0, W.jsx)("button", {
+								se && P && /* @__PURE__ */ (0, W.jsxs)(W.Fragment, { children: [/* @__PURE__ */ (0, W.jsx)("button", {
 									className: "cx-icon-btn",
 									"aria-label": r("操作日志", "Activity log"),
 									onClick: () => v.setOutputOpen(!0),
@@ -41100,7 +41118,7 @@ function cw(e) {
 						tabIndex: -1,
 						className: "cx-content",
 						children: [
-							/* @__PURE__ */ (0, W.jsx)(ow, {
+							/* @__PURE__ */ (0, W.jsx)(aw, {
 								state: d,
 								t: r,
 								onRetry: u
@@ -41113,7 +41131,7 @@ function cw(e) {
 								}),
 								children: s
 							}),
-							d.kind === "online" && ce && v.error && /* @__PURE__ */ (0, W.jsxs)(Y, {
+							d.kind === "online" && se && v.error && /* @__PURE__ */ (0, W.jsxs)(Y, {
 								tone: "warn",
 								action: /* @__PURE__ */ (0, W.jsx)("button", {
 									className: "cx-btn small",
@@ -41153,28 +41171,28 @@ function cw(e) {
 									})
 								})]
 							}),
-							oe.length > 0 && /* @__PURE__ */ (0, W.jsx)(Pc, {
+							ae.length > 0 && /* @__PURE__ */ (0, W.jsx)(Pc, {
 								label: r("分区", "Sections"),
-								items: oe.map((e) => e.to === "/overview" ? {
+								items: ae.map((e) => e.to === "/overview" ? {
 									...e,
-									to: ce ? L : "/overview"
+									to: se ? L : "/overview"
 								} : e)
 							}),
-							ce && P && /* @__PURE__ */ (0, W.jsx)(Fc, {
+							se && P && /* @__PURE__ */ (0, W.jsx)(Fc, {
 								label: r("工作区", "Workspace"),
-								items: se
+								items: oe
 							}),
 							o ? /* @__PURE__ */ (0, W.jsx)(Lc, { label: r("正在连接你的设备…", "Connecting to your devices…") }) : /* @__PURE__ */ (0, W.jsxs)(Nt, { children: [
 								/* @__PURE__ */ (0, W.jsx)(jt, {
 									path: "/",
 									element: /* @__PURE__ */ (0, W.jsx)(At, {
-										to: rw() ? "/app/setup" : "/app/home",
+										to: nw() ? "/app/setup" : "/app/home",
 										replace: !0
 									})
 								}),
 								I.map((e) => /* @__PURE__ */ (0, W.jsx)(jt, {
 									path: e.path,
-									element: H(e)
+									element: le(e)
 								}, e.path)),
 								/* @__PURE__ */ (0, W.jsx)(jt, {
 									path: "/app/device/:id/:tab?",
@@ -41182,7 +41200,7 @@ function cw(e) {
 								}),
 								/* @__PURE__ */ (0, W.jsx)(jt, {
 									path: "/terminal",
-									element: /* @__PURE__ */ (0, W.jsx)(aw, {})
+									element: /* @__PURE__ */ (0, W.jsx)(iw, {})
 								}),
 								/* @__PURE__ */ (0, W.jsx)(jt, {
 									path: "/app/advanced",
@@ -41207,9 +41225,9 @@ function cw(e) {
 			/* @__PURE__ */ (0, W.jsx)(Sf, {}),
 			/* @__PURE__ */ (0, W.jsx)(Nf, {}),
 			/* @__PURE__ */ (0, W.jsx)(wC, {}),
-			!o && /* @__PURE__ */ (0, W.jsx)(WC, {}),
+			!o && /* @__PURE__ */ (0, W.jsx)(UC, {}),
 			A && /* @__PURE__ */ (0, W.jsx)(EC, {
-				commands: ae,
+				commands: ie,
 				t: r,
 				onClose: () => j(!1)
 			}),
@@ -41218,7 +41236,7 @@ function cw(e) {
 				t: r,
 				onClose: () => ee(!1),
 				children: [
-					/* @__PURE__ */ (0, W.jsx)("p", { children: a?.state === "local" ? r("暂时连不上你的其他设备。本机的一切照常可用，恢复连接后会自动同步。", "None of your other devices are reachable right now. Everything on this device keeps working and syncs once they reconnect.") : a?.state === "offline" ? r("本机节点暂时离线。", "This device's node is offline.") : r("设备之间端到端加密：", "End-to-end encrypted between your devices: ") + iw(g, r) + r("。", ".") }),
+					/* @__PURE__ */ (0, W.jsx)("p", { children: a?.state === "local" ? r("暂时连不上你的其他设备。本机的一切照常可用，恢复连接后会自动同步。", "None of your other devices are reachable right now. Everything on this device keeps working and syncs once they reconnect.") : a?.state === "offline" ? r("本机节点暂时离线。", "This device's node is offline.") : r("设备之间端到端加密：", "End-to-end encrypted between your devices: ") + rw(g, r) + r("。", ".") }),
 					/* @__PURE__ */ (0, W.jsxs)("p", { children: [r("待审批：", "Pending approvals: "), F] }),
 					/* @__PURE__ */ (0, W.jsxs)("div", {
 						className: "cx-actions",
@@ -41243,7 +41261,7 @@ function cw(e) {
 }
 //#endregion
 //#region src/terminal/TerminalStandalone.tsx
-function lw() {
+function cw() {
 	let { openTerminal: e } = rr();
 	return (0, y.useEffect)(() => {
 		let t = () => {
@@ -41269,7 +41287,7 @@ function lw() {
 }
 //#endregion
 //#region src/terminal/WebTerminalEnvironment.tsx
-var uw = async (e, t) => {
+var lw = async (e, t) => {
 	let { signal: n, ...r } = e, { ticket: i } = await hr("/api/terminal/ticket", {
 		...r,
 		...mc(e.node)
@@ -41301,7 +41319,7 @@ var uw = async (e, t) => {
 		}
 	};
 };
-function dw({ children: e }) {
+function uw({ children: e }) {
 	let { snapshot: t, available: n, state: r } = yr(), i = !!t || n === !1 || !!r.error, [a, o] = (0, y.useState)([]);
 	(0, y.useEffect)(() => {
 		let e = !0, t = 0, n = async () => {
@@ -41336,23 +41354,23 @@ function dw({ children: e }) {
 			localNode: t?.local_node?.id,
 			targets: c,
 			manage: s,
-			connect: uw
+			connect: lw
 		},
 		children: e
 	});
 }
 //#endregion
 //#region src/main.tsx
-var fw = Jn(window.workspaceWeb.csrf), pw = location.hash.slice(1);
-/^[a-z]+$/.test(pw) && history.replaceState(null, "", "#/" + pw);
-function mw() {
+var dw = Jn(window.workspaceWeb.csrf), fw = location.hash.slice(1);
+/^[a-z]+$/.test(fw) && history.replaceState(null, "", "#/" + fw);
+function pw() {
 	return /* @__PURE__ */ (0, W.jsxs)(Dr, {
-		api: fw,
+		api: dw,
 		language: window.workspaceWeb.language,
 		onLocale: () => location.reload(),
 		openExternal: Xn() ? (e) => Zn("open_external", { url: e }) : void 0,
-		children: [$n() ? /* @__PURE__ */ (0, W.jsx)(lw, {}) : /* @__PURE__ */ (0, W.jsx)(cw, {}), /* @__PURE__ */ (0, W.jsx)(Sx, {})]
+		children: [$n() ? /* @__PURE__ */ (0, W.jsx)(cw, {}) : /* @__PURE__ */ (0, W.jsx)(sw, {}), /* @__PURE__ */ (0, W.jsx)(Sx, {})]
 	});
 }
-(0, Mn.createRoot)(document.getElementById("root")).render(/* @__PURE__ */ (0, W.jsx)(bn, { children: /* @__PURE__ */ (0, W.jsx)(ir, { children: /* @__PURE__ */ (0, W.jsx)(br, { children: /* @__PURE__ */ (0, W.jsx)(dw, { children: /* @__PURE__ */ (0, W.jsx)(mw, {}) }) }) }) }));
+(0, Mn.createRoot)(document.getElementById("root")).render(/* @__PURE__ */ (0, W.jsx)(bn, { children: /* @__PURE__ */ (0, W.jsx)(ir, { children: /* @__PURE__ */ (0, W.jsx)(br, { children: /* @__PURE__ */ (0, W.jsx)(uw, { children: /* @__PURE__ */ (0, W.jsx)(pw, {}) }) }) }) }));
 //#endregion

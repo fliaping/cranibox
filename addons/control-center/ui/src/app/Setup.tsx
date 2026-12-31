@@ -1,153 +1,199 @@
-import { Check, CircleAlert, FolderSync, Globe, KeyRound, Lock, Monitor, MonitorUp, MousePointerClick, Plus, Power, ShieldCheck, Sparkles, SquareTerminal } from "lucide-react";
+import { ArrowRight, Check, CircleAlert, FolderSync, Globe, KeyRound, Monitor, MonitorUp, MousePointerClick, Plus, Power, ShieldCheck, Sparkles, SquareTerminal } from "lucide-react";
 import { useCallback, useState, type ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import type { Capabilities, Capability, CapabilityAction, InstallPlan } from "../personal/api";
 import { InstallPlanSheet, macProvider, MacPermissionsChecklist, pendingPermission, usePermissionRefresh } from "./Capabilities";
+import { canExtendToDevice, openExtendScreen } from "./ExtendScreen";
 import { useIdentity } from "./Network";
 import { RecoveryCreator } from "./Identity";
 import { inShell, shellCall, type ShellStatus } from "./shell";
 import { savePreferences, store, useApp } from "./store";
-import { Alert, Card, formatDeviceLabel, localizeMessage, Pill, type Translate } from "./ui";
+import { Alert, Card, DeviceIcon, formatDeviceLabel, isThis, localizeMessage, Pill, type Translate } from "./ui";
 
-type Step = "permissions" | "identity" | "devices";
-const steps: Step[] = ["permissions", "identity", "devices"];
+type Step = "devices" | "permissions" | "identity";
+const steps: Step[] = ["devices", "permissions", "identity"];
 type Row = { id: string; icon: typeof Monitor; title: string; detail: string; state: "ready" | "todo" | "manual" | "unavailable"; note?: string; fix?: () => Promise<void> };
-type Highlight = { id: string; icon: typeof Monitor; title: string; badge: string; detail: string };
+type GuideCard = {
+  id: string;
+  icon: typeof Monitor;
+  title: string;
+  summary: string;
+  where: string;
+  actionLabel: string;
+  wide?: boolean;
+  onAction: () => void;
+};
 
-function featureHighlights(t: Translate): Highlight[] {
-  return [
-    {
-      id: "remote-desktop",
-      icon: Monitor,
-      title: t("远程桌面", "Remote desktop"),
-      badge: t("隐私黑屏 · 硬件直连", "Privacy blackout · Direct"),
-      detail: t(
-        "内嵌 TailRemote（WebRTC 硬件加速 + 自动打洞直连），低延迟跨平台操控 Mac / Windows / Linux / 手机；支持隐私黑屏防窥、断开自动锁屏与跨屏移窗。",
-        "Embedded TailRemote (hardware WebRTC + NAT traversal) for low-latency control across Mac, Windows, Linux & Android, with privacy blackout, auto-lock on disconnect, and cross-screen window moving.",
-      ),
-    },
-    {
-      id: "extend-screen",
-      icon: MonitorUp,
-      title: t("无线扩展屏幕", "Wireless extended screen"),
-      badge: t("Sidecar 副屏体验", "Sidecar-style display"),
-      detail: t(
-        "本机一键创建虚拟屏并扩展到另一台带物理屏幕的电脑；本机保持正常亮屏不黑屏，物理鼠标滑出屏幕边缘即可无缝操作副屏。",
-        "Create a virtual display and extend it onto another computer with a physical monitor. Your main display stays active while your physical mouse slides seamlessly onto the extended screen.",
-      ),
-    },
-    {
-      id: "agent-shell",
-      icon: SquareTerminal,
-      title: t("Agent Shell 与跨机终端", "Agent Shell & remote terminals"),
-      badge: t("Agent 基座", "Agent foundation"),
-      detail: t(
-        "一键打开任意设备的持久化终端会话，并为 Claude Code、Codex 等 AI Agent 提供跨设备 Shell 命令执行、项目协作与后台任务能力。",
-        "Open persistent terminal sessions on any paired device and give AI agents like Claude Code and Codex cross-device shell execution, project access, and task automation.",
-      ),
-    },
-    {
-      id: "file-transfer",
-      icon: FolderSync,
-      title: t("点对点加密文件传输", "Encrypted peer file transfer"),
-      badge: t("不经云盘中转", "Direct P2P"),
-      detail: t(
-        "设备间拖拽即可端到端加密直传大文件与项目目录，无需第三方云盘；Agent 也可在授权范围内跨设备读写与同步文件。",
-        "Drag and drop files directly between devices over end-to-end encryption without cloud storage, and let authorized agents read, write, and sync project files across machines.",
-      ),
-    },
-    {
-      id: "approval-audit",
-      icon: ShieldCheck,
-      title: t("审批审核与权限隔离", "Approvals & access governance"),
-      badge: t("最小权限 · 远程审批", "Least privilege · Remote review"),
-      detail: t(
-        "按设备、按能力独立配置「允许 / 每次询问 / 关闭」；高风险命令、电脑操控与远程更新支持主力机远程审批，所有操作完整审计留痕。",
-        "Set Allow, Ask, or Off per device and capability. High-risk commands, computer control, and updates require explicit review — including remote approval from your main device — with full audit logs.",
-      ),
-    },
-    {
-      id: "zero-account",
-      icon: Lock,
-      title: t("零账号私网 & 订阅共享", "Zero-account mesh & shared models"),
-      badge: t("端到端加密", "E2E encrypted"),
-      detail: t(
-        "无需注册云端账号，扫码或配对链接即组成私有加密网络；同一身份下的设备自动发现彼此并同步模型订阅与凭据。",
-        "No central account needed — pair via QR code or link into a private encrypted mesh. Devices of the same identity discover each other automatically and sync model subscriptions.",
-      ),
-    },
-  ];
+function parseStep(raw: string | null): Step {
+  return raw === "permissions" || raw === "identity" ? raw : "devices";
 }
 
-function FeatureOverview({ t }: { t: Translate }) {
-  const items = featureHighlights(t);
-  return <section className="cx-setup-features-wrap" aria-label={t("核心功能一览", "Core capabilities")}>
-    <div className="cx-setup-features-head">
-      <strong>{t("CraniBox 能为你做什么", "What CraniBox gives your devices")}</strong>
-      <span className="cx-muted cx-small">{t("端到端加密互联 · 屏幕协作 · AI Agent 安全基座", "Encrypted mesh · Screen collaboration · Safe AI agent foundation")}</span>
-    </div>
-    <div className="cx-setup-features">
-      {items.map(item => <div key={item.id} className="cx-setup-feature">
-        <div className="cx-setup-feature-top">
-          <span className="cx-card-icon"><item.icon size={17} aria-hidden="true" /></span>
-          <div className="cx-grow">
-            <strong>{item.title}</strong>
-            <span className="cx-setup-feature-badge">{item.badge}</span>
-          </div>
-        </div>
-        <p className="cx-muted">{item.detail}</p>
-      </div>)}
-    </div>
-  </section>;
-}
-
-/** First launch: everything Cranibox needs from this device, asked for in one place. */
+/** First launch: connect devices and understand where everything lives first, then permissions and safety backup. */
 export function SetupGuide() {
   const { t, api, setPairing, thisDevice } = useApp();
   const navigate = useNavigate();
-  const [step, setStep] = useState<Step>("permissions");
-  const finish = async (pair = false) => {
+  const [params, setParams] = useSearchParams();
+  const step = parseStep(params.get("step"));
+  const setStep = (next: Step) => {
+    setParams(next === "devices" ? {} : { step: next }, { replace: true });
+  };
+  const finish = async (target = "/app/home", after?: () => void) => {
     store("cranibox.onboarded", "1");
-    navigate("/app/home", { replace: true });
+    navigate(target, { replace: true });
     await savePreferences(api, { onboarded: true });
-    if (pair) setPairing(true);
+    after?.();
   };
   const labels: Record<Step, string> = {
-    permissions: t("功能与权限", "Capabilities & permissions"),
-    identity: t("身份与审批安全", "Identity & safety"),
-    devices: t("设备互联与上手", "Connect devices"),
+    devices: t("设备互联与上手", "Connect & get started"),
+    permissions: t("本机权限与能力", "Capabilities & permissions"),
+    identity: t("身份与安全备份", "Identity & safety"),
   };
   return <div className="cx-setup">
     <div className="cx-page-head"><div><h1>{t("欢迎使用 CraniBox", "Welcome to CraniBox")}</h1>
-      <p>{t("用一套端到端加密私网，把远程桌面、无线扩展屏与 AI Agent 基座能力统一到所有设备上。", "Bring remote desktop, wireless extended screens, and AI agent foundations together across your devices in one encrypted mesh.")}{thisDevice ? " · " + formatDeviceLabel(thisDevice.name, thisDevice.node_id, t).label : ""}</p></div>
+      <p>{t("把你的电脑、服务器和手机连成私有加密网络：远程桌面、无线扩展副屏、传文件，并安全地让 AI Agent 跨设备干活。", "Connect your computers, servers, and phones into a private encrypted network for remote desktop, wireless extended screens, file transfer, and safe AI agent automation.")}{thisDevice ? " · " + formatDeviceLabel(thisDevice.name, thisDevice.node_id, t).label : ""}</p></div>
       <div className="cx-actions"><button className="cx-btn ghost" onClick={() => void finish()}>{t("跳过向导", "Skip setup")}</button></div></div>
     <ol className="cx-steps" aria-label={t("设置步骤", "Setup steps")}>
       {steps.map((item, index) => <li key={item} aria-current={item === step ? "step" : undefined} className={steps.indexOf(step) > index ? "done" : ""}>
         <button onClick={() => setStep(item)}><span>{steps.indexOf(step) > index ? <Check size={14} aria-hidden="true" /> : index + 1}</span>{labels[item]}</button></li>)}
     </ol>
-    {step === "permissions" && <PermissionsStep next={() => setStep("identity")} />}
-    {step === "identity" && <IdentityStep back={() => setStep("permissions")} next={() => setStep("devices")} />}
-    {step === "devices" && <DevicesStep back={() => setStep("identity")} finish={finish} />}
+    {step === "devices" && <DevicesStep next={() => setStep("permissions")} openPairing={() => setPairing(true)} jump={finish} />}
+    {step === "permissions" && <PermissionsStep back={() => setStep("devices")} next={() => setStep("identity")} />}
+    {step === "identity" && <IdentityStep back={() => setStep("permissions")} finish={() => finish("/app/home")} />}
   </div>;
 }
 
-function DevicesStep({ back, finish }: { back: () => void; finish: (pair?: boolean) => Promise<void> }) {
-  const { t } = useApp();
+function DevicesStep({ next, openPairing, jump }: {
+  next: () => void;
+  openPairing: () => void;
+  jump: (target: string, after?: () => void) => Promise<void>;
+}) {
+  const { t, devices } = useApp();
+  const peers = devices
+    .filter(device => !isThis(device))
+    .sort((a, b) => Number(b.online) - Number(a.online) || (a.name || "").localeCompare(b.name || ""));
+  const onlinePeers = peers.filter(device => device.online);
+  const extendablePeer = onlinePeers.find(canExtendToDevice);
+  const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K";
+
+  const guides: GuideCard[] = [
+    {
+      id: "remote-desktop",
+      icon: Monitor,
+      title: t("远程桌面", "Remote desktop"),
+      summary: t(
+        "像坐在电脑前一样低延迟操控另一台电脑；远控时默认开启隐私黑屏防窥，断开自动锁屏。",
+        "Control another computer smoothly from anywhere. Privacy blackout protects the remote screen by default and locks automatically on disconnect.",
+      ),
+      where: t("左侧「设备」→ 点目标电脑的「桌面」", "Sidebar → Devices → click Desktop on a computer"),
+      actionLabel: t("去设备页", "Open Devices"),
+      onAction: () => void jump("/app/devices"),
+    },
+    {
+      id: "extend-screen",
+      icon: MonitorUp,
+      title: t("无线扩展屏幕", "Wireless extended screen"),
+      summary: t(
+        "把另一台带显示器的电脑变成你的无线副屏；本机保持正常亮屏，鼠标滑出边缘直接跨屏。",
+        "Turn another computer with a physical monitor into a wireless second screen. Your main display stays active and your mouse slides right across.",
+      ),
+      where: t("左侧「设备」→「本机」行点击「扩展屏幕」", "Sidebar → Devices → click Extend screen on this device"),
+      actionLabel: extendablePeer ? t("立即扩展屏幕", "Extend screen now") : t("去设备页", "Open Devices"),
+      onAction: () => void jump("/app/devices", extendablePeer ? () => openExtendScreen(extendablePeer.node_id) : undefined),
+    },
+    {
+      id: "agent-shell",
+      icon: SquareTerminal,
+      title: t("Agent Shell 与跨机终端", "Agent Shell & remote terminals"),
+      summary: t(
+        "随时打开任意设备的持久化终端，也可让 Claude Code、Codex 等 AI Agent 跨机器执行命令与协作开发。",
+        "Open persistent terminals on any paired machine, or let AI agents like Claude Code and Codex run commands and work across your devices.",
+      ),
+      where: t("左侧「工作台 / Agent 中心」或设备页「终端」", "Sidebar → Home / Agents, or Terminal on any device"),
+      actionLabel: t("打开工作台", "Open Home"),
+      onAction: () => void jump("/app/home"),
+    },
+    {
+      id: "file-transfer",
+      icon: FolderSync,
+      title: t("点对点加密文件传输", "Encrypted peer file transfer"),
+      summary: t(
+        "电脑之间直接互传大文件和项目目录，不经第三方网盘；AI Agent 也能在授权范围内跨机读写文件。",
+        "Send large files and folders directly between devices over end-to-end encryption without cloud storage; authorized agents can also sync files across machines.",
+      ),
+      where: t("左侧「设备」→ 目标设备 →「文件」（支持拖拽）", "Sidebar → Devices → pick a device → Files (drag & drop)"),
+      actionLabel: t("打开传输中心", "Open Transfers"),
+      onAction: () => void jump("/app/transfers"),
+    },
+    {
+      id: "approval-audit",
+      icon: ShieldCheck,
+      title: t("审批审核与权限隔离", "Approvals & access governance"),
+      summary: t(
+        "每台设备、每项能力（Shell / 文件 / 桌面 / Computer Use）都能单独设置「允许 / 每次询问 / 关闭」。敏感操作会推送到主力机等你审批，并保留完整操作记录。",
+        "Control Shell, file transfer, remote desktop, and Computer Use per device with Allow, Ask, or Off. Sensitive requests wait for your approval — even remotely from your main device — with full audit logs.",
+      ),
+      where: t("左侧「待办」查看审批与记录 · 「设置 → 能力与权限」改策略", "Sidebar → Inbox for approvals & logs · Settings → Capabilities for policies"),
+      actionLabel: t("查看待办", "Open Inbox"),
+      wide: true,
+      onAction: () => void jump("/app/inbox"),
+    },
+  ];
+
   return <div className="cx-stack">
-    <Card label={t("设备互联与上手", "Connect devices")}>
-      <div className="cx-card-head"><span className="cx-card-icon"><Plus size={20} aria-hidden="true" /></span><div className="cx-grow"><h3>{t("连接你的其他设备", "Connect your other devices")}</h3>
-        <p className="cx-muted">{t("在另一台电脑、服务器或手机上安装 CraniBox，然后在这里生成配对二维码或链接；也可输入运行 CraniBox 的服务器地址。同一身份的设备会自动互信并优先打洞直连。", "Install CraniBox on another computer, server, or phone, then create a pairing QR code or link here — or enter a server address. Devices in your identity trust each other and connect directly whenever possible.")}</p></div></div>
-      <ul className="cx-setup-tips">
-        <li><Monitor size={15} aria-hidden="true" /><span><strong>{t("远程桌面与隐私黑屏", "Remote desktop & privacy screen")}</strong>：{t("在「设备」页点击任意在线设备的「桌面」即可低延迟操控；远控时默认黑屏防窥、断开自动锁屏。", "Click Desktop on any online device under Devices for low-latency control with automatic privacy blackout and lock-on-disconnect.")}</span></li>
-        <li><MonitorUp size={15} aria-hidden="true" /><span><strong>{t("一键无线扩展屏幕", "One-click wireless extended screen")}</strong>：{t("在「设备」页「本机」行点击「扩展屏幕」，选一台带物理屏幕的电脑即可将其变为无线副屏。", "Click Extend screen on this device's row to turn another computer with a physical monitor into a wireless second display.")}</span></li>
-        <li><SquareTerminal size={15} aria-hidden="true" /><span><strong>{t("Agent Shell、文件与审批", "Agent shell, files & approvals")}</strong>：{t("在「工作台」或设备页使用跨机终端、拖拽传文件；所有高风险操作都会按你的权限策略拦截并在「待办」等待审批。", "Run remote terminals, drag-and-drop file transfers, and launch AI agents from Home or Devices; sensitive actions wait for your approval in Inbox.")}</span></li>
-      </ul>
+    <Card label={t("第一步：把设备连起来", "Step 1: Connect your devices")}>
+      <div className="cx-card-head">
+        <span className="cx-card-icon"><Plus size={20} aria-hidden="true" /></span>
+        <div className="cx-grow">
+          <div className="cx-setup-connect-title">
+            <h3>{t("把你的其他设备连进来", "Connect your other devices")}</h3>
+            {peers.length > 0
+              ? <Pill tone={onlinePeers.length > 0 ? "good" : undefined}>{t(`已配对 ${peers.length} 台 · ${onlinePeers.length} 台在线`, `${peers.length} paired · ${onlinePeers.length} online`)}</Pill>
+              : <Pill>{t("还没有连接其他设备", "No other device paired yet")}</Pill>}
+          </div>
+          <p className="cx-muted">{t(
+            "无需注册账号。在另一台电脑、服务器或手机上安装 CraniBox，点击下方按钮生成二维码或配对链接（或直接填服务器地址），几秒钟就能自动直连互通。",
+            "No account needed. Install CraniBox on another computer, server, or phone, then click below to create a QR code or pairing link — or enter a server address. Your devices connect directly within seconds.",
+          )}</p>
+        </div>
+      </div>
+      {peers.length > 0 && <div className="cx-setup-peer-chips" aria-label={t("已配对设备", "Paired devices")}>
+        {peers.slice(0, 6).map(device => <span key={device.node_id} className="cx-setup-peer-chip">
+          <DeviceIcon device={device} size={14} />
+          <span>{formatDeviceLabel(device.name, device.node_id, t).label}</span>
+          <i className={"cb-dot " + (device.online ? "on" : "")} aria-hidden="true" />
+        </span>)}
+      </div>}
       <div className="cx-actions" style={{ marginTop: 14 }}>
-        <button className="cx-btn" onClick={back}>{t("上一步", "Back")}</button>
-        <button className="cx-btn" onClick={() => void finish()}>{t("稍后再说", "Later")}</button>
-        <button className="cx-btn primary" onClick={() => void finish(true)}><Plus size={15} aria-hidden="true" />{t("添加设备并完成", "Add a device and finish")}</button>
+        <button className="cx-btn primary" onClick={openPairing}>
+          <Plus size={15} aria-hidden="true" />
+          {peers.length === 0 ? t("添加设备（扫码 / 链接）", "Add device (QR / link)") : t("继续添加设备", "Add another device")}
+        </button>
       </div>
     </Card>
+
+    <section className="cx-setup-features-wrap" aria-label={t("核心功能与入口", "Core capabilities")}>
+      <div className="cx-setup-features-head">
+        <strong>{t("连好后怎么用？核心功能与入口一览", "What you can do & where to find it")}</strong>
+        <span className="cx-muted cx-small">{t(`任何页面按 ${shortcut} 都能直接搜设备或功能`, `Press ${shortcut} anywhere to jump to any device or action`)}</span>
+      </div>
+      <div className="cx-setup-features">
+        {guides.map(item => <div key={item.id} className={"cx-setup-feature" + (item.wide ? " wide" : "")}>
+          <div className="cx-setup-feature-top">
+            <span className="cx-card-icon"><item.icon size={17} aria-hidden="true" /></span>
+            <strong>{item.title}</strong>
+          </div>
+          <p className="cx-muted">{item.summary}</p>
+          <div className="cx-setup-feature-foot">
+            <span className="cx-setup-where"><strong>{t("入口", "Where")}</strong>{item.where}</span>
+            <button className="cx-btn small ghost" onClick={item.onAction}>{item.actionLabel} <ArrowRight size={13} aria-hidden="true" /></button>
+          </div>
+        </div>)}
+      </div>
+    </section>
+
+    <div className="cx-actions cx-setup-foot">
+      <button className="cx-btn primary" onClick={next}>{t("下一步", "Next")}</button>
+    </div>
   </div>;
 }
 
@@ -162,7 +208,7 @@ function rows(data: Capabilities | null, shell: ShellStatus | null, act: (item: 
     const ready = desktop.sharing.enabled && desktop.provider.running;
     result.push({
       id: "desktop", icon: Monitor, title: t("远程桌面与扩展屏", "Remote desktop & extended screen"),
-      detail: t("通过内嵌 TailRemote（WebRTC 硬件加速）同时驱动「远程桌面」与「无线扩展屏幕」，支持隐私黑屏与跨屏移窗。", "Powers both Remote desktop and Wireless extended screen via embedded TailRemote (hardware WebRTC), including privacy screen and cross-screen window moving."),
+      detail: t("允许其他设备远程查看/控制这台电脑，或把这台电脑设为扩展屏；自带隐私黑屏与跨屏移窗。", "Let your other devices remotely control this screen or use it with wireless extended display, including privacy blackout and cross-screen window moving."),
       state: ready ? "ready" : desktop.provider.installed ? "todo" : "manual",
       note: missingScreen
         ? t("远程查看与扩展屏需要屏幕录制权限。", "Remote viewing and extended screen need Screen Recording.")
@@ -214,7 +260,7 @@ function rows(data: Capabilities | null, shell: ShellStatus | null, act: (item: 
   return result;
 }
 
-function PermissionsStep({ next }: { next: () => void }) {
+function PermissionsStep({ back, next }: { back: () => void; next: () => void }) {
   const { t, api } = useApp();
   const [data, setData] = useState<Capabilities | null>(null), [shell, setShell] = useState<ShellStatus | null>(null);
   const [busy, setBusy] = useState(""), [error, setError] = useState(""), [plan, setPlan] = useState<InstallPlan | null>(null);
@@ -273,9 +319,8 @@ function PermissionsStep({ next }: { next: () => void }) {
   const pending = list.filter(row => row.state === "todo");
   const canEnable = pending.length > 0 || (permCap?.id === "desktop" && permCap.actions.includes("request_permissions") && permCap.permissions.some(p => p.state === "denied"));
   return <section className="cx-setup-section" aria-label={t("权限与能力", "Permissions")}>
-    <FeatureOverview t={t} />
-    <div className="cx-card-head cx-setup-head"><span className="cx-card-icon"><ShieldCheck size={20} aria-hidden="true" /></span><div className="cx-grow"><h3>{t("为这台设备开启能力与系统权限", "Enable capabilities & permissions on this device")}</h3>
-      <p className="cx-muted">{t("点「全部开启」会依次启用下面各项能力；Shell 终端与文件传输默认随节点就绪，随时可在「权限」页按设备细粒度管控。", "Turn on all enables everything below in order. Shell terminals and file transfer are ready by default and can be controlled per device under Permissions.")}</p></div>
+    <div className="cx-card-head cx-setup-head"><span className="cx-card-icon"><ShieldCheck size={20} aria-hidden="true" /></span><div className="cx-grow"><h3>{t("让其他设备和 Agent 也能访问这台电脑", "Let other devices & agents access this device")}</h3>
+      <p className="cx-muted">{t("如果只想用这台电脑去控制别的机器，可先点下方「下一步」跳过；想双向互通（被远控、扩展屏或给 Agent 使用），点「全部开启」即可。Shell 终端与文件传输默认就绪。", "If you only control other machines from here, you can skip ahead. To also let other devices or agents access this computer, click Turn on all. Shell terminals and file transfer are ready by default.")}</p></div>
       <button className="cx-btn pill" disabled={!!busy || !canEnable} onClick={() => void run(pending.map(row => row.id), true)}><Sparkles size={15} aria-hidden="true" />{canEnable ? t("全部开启", "Turn on all") : permMissing ? t("等待生效", "Pending") : t("已全部开启", "All on")}</button></div>
     {error && <Alert>{error}</Alert>}
     {!data && !error && <p className="cx-muted" role="status">{t("正在检测…", "Checking…")}</p>}
@@ -291,7 +336,10 @@ function PermissionsStep({ next }: { next: () => void }) {
           : row.state !== "ready" && row.state !== "unavailable" && <button className="cx-btn small" disabled={!!busy} onClick={() => void run([row.id])}>{busy === row.id ? t("处理中…", "Working…") : t("开启", "Turn on")}</button>}
       </SetupState>
     </li>)}</ul>
-    <div className="cx-actions cx-setup-foot"><button className="cx-btn primary" onClick={next}>{t("下一步", "Next")}</button></div>
+    <div className="cx-actions cx-setup-foot">
+      <button className="cx-btn" onClick={back}>{t("上一步", "Back")}</button>
+      <button className="cx-btn primary" onClick={next}>{t("下一步", "Next")}</button>
+    </div>
     {plan && <InstallPlanSheet plan={plan} busy={!!busy} t={t} onClose={() => setPlan(null)} onRun={() => void runInstall(plan)} />}
   </section>;
 }
@@ -301,25 +349,25 @@ function SetupState({ state, t, children }: { state: Row["state"]; t: Translate;
   return <>{children}</>;
 }
 
-function IdentityStep({ back, next }: { back: () => void; next: () => void }) {
+function IdentityStep({ back, finish }: { back: () => void; finish: () => Promise<void> }) {
   const { t } = useApp();
   const { identity, setIdentity } = useIdentity();
   return <div className="cx-stack">
     <Card label={t("身份与恢复口令", "Identity")}>
       <div className="cx-card-head"><span className="cx-card-icon"><KeyRound size={20} aria-hidden="true" /></span><div className="cx-grow"><h3>{t("你的身份", "Your identity")}{identity && <span className="cx-mono"> · {identity.code}</span>}</h3>
-        <p className="cx-muted">{t("不需要注册账号：这台设备已经创建了你的身份，之后配对的设备会加入同一身份。再设置一个恢复口令：设备丢失或被盗时，用它移除那台设备。口令不保存在任何设备上。", "No account needed: this device already created your identity, and devices you pair join it. Set a recovery passphrase too: if a device is lost or stolen, it removes that device. The passphrase is never stored on any device.")}</p></div></div>
+        <p className="cx-muted">{t("不需要注册账号：这台设备已经创建了你的加密身份，所有配对设备自动加入同一身份并同步模型订阅。建议设一个恢复口令——万一某台电脑丢失，可以用它一键移除那台设备（口令不上传、不保存在任何设备上）。", "No account needed: this device created your encrypted identity, and paired devices join it automatically and share model subscriptions. Set an optional recovery passphrase so you can remove a lost or stolen device anytime (never uploaded or stored on any device).")}</p></div></div>
       <div className="cx-setup-safety-note">
         <ShieldCheck size={16} aria-hidden="true" />
         <p className="cx-muted cx-small">{t(
-          "安全机制默认生效：每台设备可独立设置 Shell、文件传输、远程桌面与 Computer Use 的访问策略（允许 / 每次询问 / 关闭），高风险操作支持跨设备远程审批，并保留完整操作审计记录。",
-          "Built-in governance: configure Allow, Ask, or Off independently per device for Shell, file transfer, remote desktop, and Computer Use, with remote approval for sensitive actions and full audit logs.",
+          "安全机制默认生效：每台设备的 Shell、文件传输、远程桌面与 Computer Use 均可独立设为「允许 / 每次询问 / 关闭」，高风险操作会在「待办」等你审批并保留完整审计记录。",
+          "Built-in governance: configure Allow, Ask, or Off independently per device for Shell, file transfer, remote desktop, and Computer Use, with approval prompts in Inbox and full audit logs.",
         )}</p>
       </div>
       {identity?.recovery ? <p className="cx-muted" style={{ marginTop: 12 }}><Check size={14} aria-hidden="true" /> {identity.recovery_kind === "passphrase" ? t("已设置恢复口令。", "A recovery passphrase is set.") : t("已设置恢复码。", "A recovery code is set.")}</p>
         : identity && <RecoveryCreator onCreated={setIdentity} />}
       <div className="cx-actions" style={{ marginTop: 16 }}>
         <button className="cx-btn" onClick={back}>{t("上一步", "Back")}</button>
-        <button className="cx-btn primary" onClick={next}>{identity?.recovery ? t("下一步", "Next") : t("暂不设置，下一步", "Skip for now")}</button>
+        <button className="cx-btn primary" onClick={() => void finish()}>{identity?.recovery ? t("完成并进入工作台", "Finish & open Home") : t("暂不设置，完成向导", "Skip & finish")}</button>
       </div>
     </Card>
   </div>;
