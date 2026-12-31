@@ -42,10 +42,17 @@ pub(crate) async fn route(
         ("GET", "/access") => {
             let mut value =
                 serde_json::to_value(store.view().map_err(invalid)?).map_err(invalid)?;
-            if let Some(target) = crate::web::standalone::active_extend_target()
-                && let Some(obj) = value.as_object_mut()
+            if let Some(target) = crate::web::standalone::active_extend_target() {
+                if let Some(obj) = value.as_object_mut() {
+                    obj.insert("extending_to".into(), serde_json::Value::String(target));
+                }
+            } else if let Some(draining) = crate::web::standalone::draining_extend_target()
+                && let Some(sessions) = value.get_mut("sessions").and_then(|v| v.as_array_mut())
             {
-                obj.insert("extending_to".into(), serde_json::Value::String(target));
+                sessions.retain(|s| {
+                    !(s.get("from").and_then(|v| v.as_str()) == Some(draining.as_str())
+                        && s.get("capability").and_then(|v| v.as_str()) == Some("desktop"))
+                });
             }
             Ok(value)
         }

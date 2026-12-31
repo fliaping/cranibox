@@ -720,13 +720,31 @@ async fn desktop_page(state: &State, headers: &HeaderMap, mut body: Value) -> Re
 
 static ACTIVE_EXTEND_TARGET: std::sync::OnceLock<std::sync::Mutex<Option<String>>> =
     std::sync::OnceLock::new();
+static DRAINING_EXTEND_TARGET: std::sync::OnceLock<std::sync::Mutex<Option<(String, Instant)>>> =
+    std::sync::OnceLock::new();
 
 fn active_extend_slot() -> &'static std::sync::Mutex<Option<String>> {
     ACTIVE_EXTEND_TARGET.get_or_init(|| std::sync::Mutex::new(None))
 }
 
+fn draining_extend_slot() -> &'static std::sync::Mutex<Option<(String, Instant)>> {
+    DRAINING_EXTEND_TARGET.get_or_init(|| std::sync::Mutex::new(None))
+}
+
 pub(crate) fn active_extend_target() -> Option<String> {
     active_extend_slot().lock().ok().and_then(|g| g.clone())
+}
+
+/// Recently stopped extend target (brief 6s drain window while idle desktop-page sockets close).
+pub(crate) fn draining_extend_target() -> Option<String> {
+    let mut g = draining_extend_slot().lock().ok()?;
+    if let Some((target, at)) = g.as_ref() {
+        if at.elapsed() < Duration::from_secs(6) {
+            return Some(target.clone());
+        }
+        *g = None;
+    }
+    None
 }
 
 async fn local_tailremote_addr(peers: &Path) -> Result<SocketAddr> {
@@ -802,6 +820,9 @@ async fn desktop_extend(state: &State, headers: &HeaderMap, body: Value) -> Resu
     if action == "stop" {
         let prev_target = active_extend_slot().lock().ok().and_then(|mut g| g.take());
         if let Some(target) = prev_target {
+            if let Ok(mut d) = draining_extend_slot().lock() {
+                *d = Some((target.clone(), Instant::now()));
+            }
             let peers = state.peers.clone();
             let _ = tokio::time::timeout(Duration::from_secs(5), async move {
                 if let Ok(route) = agent_workspace_runtime::peers::Store::new(peers).route(&target)
@@ -898,6 +919,9 @@ async fn desktop_extend(state: &State, headers: &HeaderMap, body: Value) -> Resu
     // immediately present as "Extending screen" rather than "Using remote desktop".
     if let Ok(mut g) = active_extend_slot().lock() {
         *g = Some(target.clone());
+    }
+    if let Ok(mut d) = draining_extend_slot().lock() {
+        *d = None;
     }
     let remote = match api
         .post(
