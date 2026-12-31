@@ -468,6 +468,8 @@ private final class ActiveSession {
     private var lastSwitchTask: Task<Void, Never>?
     private var cursorTask: Task<Void, Never>?
     private var lastCursorShape: String?
+    // [CraniBox] Tracks physical host pointer motion onto the streamed display.
+    private let hostCursor = HostCursorTracker()
 
     init(transport: TailRTCSession, capture: MediaCapture, displayID: CGDirectDisplayID, viewer: TSAccess.Node?, direct: Bool, ownerClientIP: String? = nil, authorization: DirectAuthorization?, clientID: String? = nil) {
         self.transport = transport
@@ -701,10 +703,15 @@ private final class ActiveSession {
            transport.sendDataChannelBinary(frame) {
             lastCursorShape = shape
         }
+        // [CraniBox] Emit host physical cursor overlay position when moving on this display.
+        if let cursorFrame = hostCursor.pollFrame(displayID: displayID) {
+            _ = transport.sendDataChannelBinary(cursorFrame)
+        }
     }
 
     private func startCursorPolling() {
         lastCursorShape = nil
+        hostCursor.reset()
         MediaEngine.resetCursorShapeCache()
         syncCursorShape()
         guard cursorTask == nil else { return }

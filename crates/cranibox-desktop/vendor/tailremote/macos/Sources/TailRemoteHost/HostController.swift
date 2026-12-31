@@ -407,6 +407,11 @@ final class HostController {
                     "lockOnDisconnect": privacyLockOnDisconnect,
                     "reason": privacyScreenReason(),
                 ]
+            // [CraniBox] Multi-screen window scheduler endpoints.
+            case ("GET", "/api/windows"):
+                response = try await handleWindowsList()
+            case ("POST", "/api/windows/move"):
+                response = try await handleWindowsMove(req)
             case ("GET", "/api/peers"):
                 guard !req.direct else { throw PlatformError("Tailnet access required.", status: 403) }
                 guard let access, access.online else {

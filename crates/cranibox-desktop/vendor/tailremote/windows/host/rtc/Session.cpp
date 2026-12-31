@@ -166,6 +166,12 @@ void Session::onDataChannelMessageCb(void* ud, const uint8_t* data, size_t len) 
     self->peerEventCount_.fetch_add(1, std::memory_order_relaxed);
     if (data[0] >= TR_WIRE_OP_MOUSE_MOVE && data[0] <= TR_WIRE_OP_PEN) {
         self->input_.receiveBinary(data, len);
+        // [CraniBox] Record remote pointer activity to prevent double cursors.
+        if (data[0] == TR_WIRE_OP_MOUSE_MOVE || data[0] == TR_WIRE_OP_MOUSE_DOWN ||
+            data[0] == TR_WIRE_OP_MOUSE_UP || data[0] == TR_WIRE_OP_PEN) {
+            POINT pt{};
+            if (GetCursorPos(&pt)) self->hostCursor_.noteRemotePointerInput(pt);
+        }
         if (self->textFocus_ &&
             ((len == 11 && data[0] == TR_WIRE_OP_MOUSE_UP && data[2] == 0) ||
              (len == 20 && data[0] == TR_WIRE_OP_PEN && (data[1] & 0x03u) == TR_WIRE_PEN_UP))) {
@@ -248,6 +254,13 @@ void Session::startVideoLocked(VideoCodec codec, H264Profile h264Profile, Captur
         hdr, [this](PixelSize size) {
             std::lock_guard lock(videoMutex_);
             if (size != encodedSize_) updateLimitLocked(size);
+        },
+        // [CraniBox] Emit host physical cursor overlay frame when moving on this monitor.
+        [this] {
+            if (closed_.load(std::memory_order_acquire) || !dcOpen_.load(std::memory_order_acquire)) return;
+            if (auto frame = hostCursor_.pollFrame(input_.bounds())) {
+                sendBinary(*frame);
+            }
         });
     std::lock_guard lock(videoMutex_);
     video_ = std::move(pipeline);

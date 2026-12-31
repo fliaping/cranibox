@@ -15,6 +15,14 @@ const FILES: &[(&str, &[u8])] = &[
         include_bytes!("../vendor/tailremote/web/codec.js"),
     ),
     (
+        "cranibox-host-cursor.js",
+        include_bytes!("../vendor/tailremote/web/cranibox-host-cursor.js"),
+    ),
+    (
+        "cranibox-windows.js",
+        include_bytes!("../vendor/tailremote/web/cranibox-windows.js"),
+    ),
+    (
         "display-mode.js",
         include_bytes!("../vendor/tailremote/web/display-mode.js"),
     ),

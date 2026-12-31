@@ -68,12 +68,13 @@ extension HostController {
             "privacyScreen": privacyScreen,
             "privacyScreenDefault": privacyScreenDefaultEnabled,
             "privacyLockOnDisconnect": privacyLockOnDisconnect,
+            "windowManagerSupported": true,
             "launchAtLogin": system.launchAtLogin,
             "connections": media.sessionCount, "sessions": sessions,
             "displays": displays.list(),
             "virtualDisplays": true,
             "codecs": media.supportedCodecs, "localSettings": req.local,
-            "version": "2.5.1",
+            "version": "2.6.0",
             "direct": directStatusPayload(includeToken: req.local),
             "lan": localLANs.map(\.dictionary)
         ]
@@ -451,6 +452,46 @@ extension HostController {
         try authorizeSessionAccess(req, sessionID: session)
         try await Self.placeWindow(on: id)
         return ["moved": true]
+    }
+
+    // [CraniBox] Cross-display window scheduler routes.
+    func handleWindowsList() async throws -> Any {
+        let list = WindowManager.listWindows(displays: displays).map(\.dictionary)
+        return ["windows": list]
+    }
+
+    func handleWindowsMove(_ req: HostRequest) async throws -> Any {
+        let body = try JSONObject.decode(req.body)
+        guard let session = body["sessionID"] as? String else {
+            throw PlatformError("A session is required.", status: 403)
+        }
+        try authorizeSessionAccess(req, sessionID: session)
+        guard let targetKey = body["targetDisplayId"] as? String,
+              let targetID = displays.resolve(targetKey) else {
+            throw PlatformError("Target display not found.", status: 404)
+        }
+        if try JSONObject.optBool(body, "focusedOnly") == true {
+            let res = try WindowManager.moveFocused(targetDisplayID: targetID)
+            return ["moved": res.moved, "app": res.app]
+        }
+        if let widStr = body["windowId"] as? String, let widVal = UInt32(widStr) {
+            let focus = (try JSONObject.optBool(body, "focus")) ?? true
+            let res = try WindowManager.moveWindow(
+                windowID: CGWindowID(widVal),
+                targetDisplayID: targetID,
+                displays: displays,
+                focus: focus
+            )
+            return ["moved": res.moved, "app": res.app]
+        }
+        let allOther = (try JSONObject.optBool(body, "allOther")) == true
+        let sourceKey = body["sourceDisplayId"] as? String
+        if allOther || sourceKey != nil {
+            let sourceID = sourceKey.flatMap { displays.resolve($0) }
+            let res = try WindowManager.moveAllWindows(fromDisplayID: sourceID, toDisplayID: targetID, displays: displays)
+            return ["moved": res.moved, "app": res.app]
+        }
+        throw PlatformError("Specify windowId, focusedOnly, sourceDisplayId, or allOther.", status: 400)
     }
 
     @MainActor

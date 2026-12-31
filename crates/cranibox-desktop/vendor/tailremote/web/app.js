@@ -10,6 +10,8 @@ import { installMobileUI } from './mobile-ui.js';
 import { installPanels } from './panels.js';
 import { $, initOverlay } from './overlay.js';
 import { initSession } from './session.js';
+import { createHostCursorOverlay } from './cranibox-host-cursor.js';
+import { installWindowScheduler } from './cranibox-windows.js';
 
 function measureViewerHz() {
   return new Promise((resolve) => {
@@ -77,7 +79,7 @@ async function startViewer() {
   const stage = $('stage');
   const toolbar = $('toolbar');
   const panel = $('panel');
-  let host, display, prefs, input, panels, transfer, displaySwitcher, session, overlay;
+  let host, display, prefs, input, panels, transfer, displaySwitcher, session, overlay, hostCursor, windowScheduler;
   let hideTimer;
   let viewerHz = 60;
   let probeInFlight = false;
@@ -99,6 +101,7 @@ async function startViewer() {
     }
     syncCursorBaked();
     displaySwitcher?.refresh();
+    windowScheduler?.refresh();
   };
   const getPrefs = () => prefs;
   let swapCtrlCmd = readStorage('localStorage', 'tailremote.swapCtrlCmd') === '1';
@@ -784,8 +787,10 @@ async function startViewer() {
         hasPlayedFirstFrame = true;
         initialHideUntil = performance.now() + 2800;
         reveal(2800);
+        windowScheduler?.maybeShowOnboardingHint();
       } else {
         scheduleHide();
+        if (display?.isVirtual) windowScheduler?.maybeShowOnboardingHint();
       }
     },
     onVideoPlaying: syncViewerRefresh,
@@ -808,6 +813,7 @@ async function startViewer() {
     getInput: () => input,
     getTransfer: () => transfer,
     getOverlay: () => overlay,
+    getHostCursor: () => hostCursor,
   });
   overlay = initOverlay({
     onWindowsUnavailable,
@@ -897,6 +903,8 @@ async function startViewer() {
   const zoom = touchViewer ? createZoom(stage, video) : createDesktopView(stage, video, $('desktopExtent'), () => (
     display && display.width > 0 ? display.pixelWidth / display.width : 1
   ));
+  // [CraniBox] Host physical mouse pointer overlay for extended/virtual displays.
+  hostCursor = createHostCursorOverlay({ stage, zoom });
   transfer = installTransfer({
     stage,
     zoom,
@@ -972,6 +980,22 @@ async function startViewer() {
     onClosePanel: () => panels.closePanel(),
     restoreStageFocus,
     getMoreLabel: () => t('toolbar.displayTitle'),
+  });
+  // [CraniBox] Multi-screen window scheduler & onboarding hint.
+  windowScheduler = installWindowScheduler({
+    toolbar,
+    button: $('windowMoveButton'),
+    stage,
+    openPanel: (...args) => panels.openPanel(...args),
+    closePanel: () => panels.closePanel(),
+    getPanelContent: () => panels.getPanelContent(),
+    getHost,
+    getDisplay,
+    getCurrent,
+    selectDisplay,
+    input,
+    showToast: (msg, ms) => transfer?.showToast?.(msg, ms),
+    restoreStageFocus,
   });
   const { refreshTouchMode } = installMobileUI({
     touchViewer,

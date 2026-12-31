@@ -1,5 +1,6 @@
 #pragma once
 #include "media/CapturePolicy.h"
+#include "HostCursorTracker.h"
 #include "Input.h"
 #include "focus/TextFocusProbe.h"
 #include "Loopback.h"
@@ -93,6 +94,8 @@ private:
     Rtc& rtc_;
     Display display_;
     Input input_;
+    // [CraniBox] Tracks physical host mouse movement onto streamed displays.
+    HostCursorTracker hostCursor_;
     std::unique_ptr<TextFocusProbe> textFocus_;
     tailrtc_t* transport_ = nullptr;
     tailrtc_video_codec_t negotiatedCodec_ = TAILRTC_CODEC_H264;

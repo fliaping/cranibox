@@ -73,6 +73,7 @@ add_library(tailremote_host STATIC
   host/mdns/DirectMdns.cpp
   host/Firewall.cpp
   host/PrivacyScreen.cpp
+  host/WindowManager.cpp
   host/WakeOnLAN.cpp
   host/I18n.cpp
   host/VirtualDisplay.cpp

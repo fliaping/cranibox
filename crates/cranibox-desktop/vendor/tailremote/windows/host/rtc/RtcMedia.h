@@ -47,7 +47,8 @@ public:
                   std::function<void(bool)> onCursorEmbedded = {},
                   std::function<void(const char*)> onCursorShape = {},
                   bool hdr = false,
-                  std::function<void(PixelSize)> onSize = {});
+                  std::function<void(PixelSize)> onSize = {},
+                  std::function<void()> onCursorTick = {});
     ~VideoPipeline();
 
     void setTargetBitrate(int bps);

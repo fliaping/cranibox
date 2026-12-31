@@ -393,7 +393,7 @@ mod tests {
         assert!(index_resp.contains("src=\"app.js\""));
         assert!(index_resp.contains("\"sameDevice\":false"));
 
-        assert_eq!(status["version"], "2.5.1");
+        assert_eq!(status["version"], "2.6.0");
         assert!(status.get("update").is_none());
         assert!(!index_resp.contains("updateButton"));
         for route in ["/api/update/check", "/api/update/install"] {
@@ -454,6 +454,20 @@ mod tests {
                 privacy_disable.starts_with("HTTP/1.1 200"),
                 "{privacy_disable}"
             );
+
+            // 7. TailVision quality mode + CraniBox window scheduler + host cursor extension modules
+            assert_eq!(status["supportsQualityMode"], true);
+            assert_eq!(status["windowManagerSupported"], true);
+            assert!(index_resp.contains("id=\"windowMoveButton\""));
+            assert!(i18n.get("toolbar.windows").is_some());
+            assert!(i18n.get("win.hintVirtual").is_some());
+            let windows_get = http_get(addr, "/api/windows");
+            assert!(windows_get.starts_with("HTTP/1.1 200"), "{windows_get}");
+            let (_, win_body) = windows_get.split_once("\r\n\r\n").unwrap();
+            let win_json: serde_json::Value = serde_json::from_str(win_body).unwrap();
+            assert!(win_json.get("windows").and_then(|v| v.as_array()).is_some());
+            assert!(http_get(addr, "/cranibox-host-cursor.js").starts_with("HTTP/1.1 200"));
+            assert!(http_get(addr, "/cranibox-windows.js").starts_with("HTTP/1.1 200"));
         }
 
         drop(host);

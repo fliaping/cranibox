@@ -191,6 +191,15 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
         bounds = CGDisplayBounds(display)
         stylus = PlatformStylusState(queue: Self.queue)
         postEvent = { event in
+            // [CraniBox] Record remote pointer activity so HostCursorTracker never shows double cursors.
+            switch event.type {
+            case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
+                 .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
+                 .otherMouseDown, .otherMouseUp:
+                HostCursorTracker.noteRemotePointerInput(at: event.location)
+            default:
+                break
+            }
             if PrivacyScreen.shared.isHidingCursor() {
                 switch event.type {
                 case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,

@@ -23,14 +23,16 @@ VideoPipeline::VideoPipeline(Display display,
                              std::function<void()> onFatalStop,
                              std::function<void(bool)> onCursorEmbedded,
                              std::function<void(const char*)> onCursorShape,
-                             bool hdr, std::function<void(PixelSize)> onSize)
+                             bool hdr, std::function<void(PixelSize)> onSize,
+                             std::function<void()> onCursorTick)
     : targetBitrate_(std::max(300000, initialBitrate)) {
     worker_ = std::jthread([this, display, stats = std::move(stats), codec, h264Profile, fitPolicy, hdr,
                             onPacket = std::move(onPacket), onSize = std::move(onSize),
                             onBoundsChanged = std::move(onBoundsChanged),
                             onFatalStop = std::move(onFatalStop),
                             onCursorEmbedded = std::move(onCursorEmbedded),
-                            onCursorShape = std::move(onCursorShape)](std::stop_token stop) {
+                            onCursorShape = std::move(onCursorShape),
+                            onCursorTick = std::move(onCursorTick)](std::stop_token stop) {
         Display currentDisplay = display;
         bool hdrFallback = false;
         int consecutiveErrors = 0;
@@ -356,6 +358,8 @@ VideoPipeline::VideoPipeline(Display display,
                             lastCursorShape = shape;
                             if (onCursorShape) onCursorShape(shape);
                         }
+                        // [CraniBox] Poll physical host mouse position for extended virtual display overlay.
+                        if (onCursorTick) onCursorTick();
                         if (res == CaptureResult::DesktopSwitch) {
                             return ThreadExit::DesktopSwitch;
                         }

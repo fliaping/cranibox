@@ -1,4 +1,5 @@
 #include "HostInternal.h"
+#include "WindowManager.h"
 #include "DisplayModes.h"
 #include "input/Stylus.h"
 #include "media/DesktopSync.h"
@@ -206,7 +207,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
             // block this poll on DXGI, driver setup, LAN enumeration or a media
             // thread tearing down its session. Never report zero on contention.
             payload.set("platform", "windows")
-                   .set("version", "2.5.1")
+                   .set("version", "2.6.0")
                    .set("sameDevice", false)
                    .set("sessionDisconnected", disconnected)
                    .set("sessionLocked", sessionLocked)
@@ -296,7 +297,8 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
                .set("privacyScreenSupported", state.privacyScreen.isSupported())
                .set("privacyScreen", state.privacyScreen.isEnabled())
                .set("privacyScreenDefault", state.privacyScreenDefault)
-               .set("privacyLockOnDisconnect", state.privacyLockOnDisconnect);
+               .set("privacyLockOnDisconnect", state.privacyLockOnDisconnect)
+               .set("windowManagerSupported", true);
         if (tailVisionEnabled()) payload.set("supportsQualityMode", true);
         auto codecs = payload.addArr("codecs");
         if (rtc.hevcSupported()) codecs.push("H265");
@@ -355,7 +357,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
             if (childExit.hasExitCode) payload.set("lastServiceChildExitCode", static_cast<uint64_t>(childExit.exitCode));
             if (!childExit.at.empty()) payload.set("lastServiceChildExitAt", childExit.at);
         }
-        payload.set("version", "2.5.1");
+        payload.set("version", "2.6.0");
         writeDirectStatus(payload.addObj("direct"), directCfgSnap, directErrSnap, hostLocal);
         writeLanList(payload.addArr("lan"), localLans);
         if (!cachedPeers.empty()) {
@@ -730,6 +732,56 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
                   .set("reason", reason);
         reply(res, doc);
     });
+    // [CraniBox] Multi-screen window scheduler endpoints.
+    srv.Get("/api/windows", [&](const Req&, Res& res) {
+        const auto outputs = displays();
+        const auto list = listVisibleWindows(outputs);
+        auto doc = MutJsonDoc::object();
+        auto arr = doc.root().addArr("windows");
+        for (const auto& w : list) {
+            arr.pushObj()
+               .set("id", w.id)
+               .set("app", w.app)
+               .set("title", w.title)
+               .set("displayId", w.displayId)
+               .set("displayName", w.displayName)
+               .set("focused", w.focused);
+        }
+        reply(res, doc);
+    });
+    srv.Post("/api/windows/move", [&](const Req& r, Res& res) {
+        auto bodyDoc = parseBody(r.body);
+        if (!bodyDoc || !bodyDoc.root().isObject()) {
+            return replyError(res, "Invalid JSON body.", 400);
+        }
+        const auto body = bodyDoc.root();
+        const std::string sid = body.str("sessionID");
+        if (sid.empty()) return replyError(res, "A session is required.", 403);
+        {
+            std::lock_guard lock(mutex);
+            if (!sessions.contains(sid)) return replyError(res, "Unknown session.", 403);
+        }
+        const std::string targetId = body.str("targetDisplayId");
+        if (targetId.empty()) return replyError(res, "Target display not found.", 404);
+        const auto outputs = displays();
+        WindowMoveResult mv{};
+        if (body.boolean("focusedOnly")) {
+            mv = moveFocusedWindowToDisplay(outputs, targetId);
+        } else if (!body.str("windowId").empty()) {
+            const bool focus = body["focus"].isBool() ? body.boolean("focus") : true;
+            mv = moveWindowToDisplay(outputs, body.str("windowId"), targetId, focus);
+        } else if (body.boolean("allOther") || !body.str("sourceDisplayId").empty()) {
+            mv = moveAllWindowsToDisplay(outputs, body.str("sourceDisplayId"), targetId);
+        } else {
+            return replyError(res, "Specify windowId, focusedOnly, sourceDisplayId, or allOther.", 400);
+        }
+        if (!mv.error.empty()) {
+            return replyError(res, mv.error, 409);
+        }
+        auto doc = MutJsonDoc::object();
+        doc.root().set("moved", mv.moved).set("app", mv.app);
+        reply(res, doc);
+    });
     srv.Post("/api/privacy-screen", [&](const Req& r, Res& res) {
         auto bodyDoc = parseBody(r.body);
         if (!bodyDoc || !bodyDoc.root().isObject()) {
@@ -781,6 +833,56 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
                   .set("defaultEnabled", defaultEnabled)
                   .set("lockOnDisconnect", lockOnDisconnect)
                   .set("reason", reason);
+        reply(res, doc);
+    });
+    // [CraniBox] Multi-screen window scheduler endpoints.
+    srv.Get("/api/windows", [&](const Req&, Res& res) {
+        const auto outputs = displays();
+        const auto list = listVisibleWindows(outputs);
+        auto doc = MutJsonDoc::object();
+        auto arr = doc.root().addArr("windows");
+        for (const auto& w : list) {
+            arr.pushObj()
+               .set("id", w.id)
+               .set("app", w.app)
+               .set("title", w.title)
+               .set("displayId", w.displayId)
+               .set("displayName", w.displayName)
+               .set("focused", w.focused);
+        }
+        reply(res, doc);
+    });
+    srv.Post("/api/windows/move", [&](const Req& r, Res& res) {
+        auto bodyDoc = parseBody(r.body);
+        if (!bodyDoc || !bodyDoc.root().isObject()) {
+            return replyError(res, "Invalid JSON body.", 400);
+        }
+        const auto body = bodyDoc.root();
+        const std::string sid = body.str("sessionID");
+        if (sid.empty()) return replyError(res, "A session is required.", 403);
+        {
+            std::lock_guard lock(mutex);
+            if (!sessions.contains(sid)) return replyError(res, "Unknown session.", 403);
+        }
+        const std::string targetId = body.str("targetDisplayId");
+        if (targetId.empty()) return replyError(res, "Target display not found.", 404);
+        const auto outputs = displays();
+        WindowMoveResult mv{};
+        if (body.boolean("focusedOnly")) {
+            mv = moveFocusedWindowToDisplay(outputs, targetId);
+        } else if (!body.str("windowId").empty()) {
+            const bool focus = body["focus"].isBool() ? body.boolean("focus") : true;
+            mv = moveWindowToDisplay(outputs, body.str("windowId"), targetId, focus);
+        } else if (body.boolean("allOther") || !body.str("sourceDisplayId").empty()) {
+            mv = moveAllWindowsToDisplay(outputs, body.str("sourceDisplayId"), targetId);
+        } else {
+            return replyError(res, "Specify windowId, focusedOnly, sourceDisplayId, or allOther.", 400);
+        }
+        if (!mv.error.empty()) {
+            return replyError(res, mv.error, 409);
+        }
+        auto doc = MutJsonDoc::object();
+        doc.root().set("moved", mv.moved).set("app", mv.app);
         reply(res, doc);
     });
     registerSessionRoutes(srv, isDirect, state);

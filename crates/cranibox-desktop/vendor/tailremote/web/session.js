@@ -35,6 +35,7 @@ export function initSession({
   getInput,
   getTransfer,
   getOverlay,
+  getHostCursor,
   overlay,
 }) {
   const ov = () => overlay || getOverlay?.();
@@ -254,6 +255,7 @@ export function initSession({
     current = null;
     lastRtcStats = null;
     resetRemoteCursor();
+    getHostCursor?.()?.hide();
     if (!hadPicture) video.srcObject = null;
     $('sound').disabled = true;
     const host = getHost();
@@ -335,6 +337,12 @@ export function initSession({
             const nextCursor = valid ? msg.cursor : 'default';
             stage.style.cursor = valid ? msg.cursor : '';
             setTouchCursorShape(nextCursor);
+            getHostCursor?.()?.setShape(nextCursor);
+            return;
+          }
+          // [CraniBox] Render host physical mouse pointer overlay when moving on streamed display.
+          if (msg.type === 'host-cursor') {
+            getHostCursor?.()?.update(msg);
             return;
           }
           await getTransfer().handleRemoteMessage(msg);

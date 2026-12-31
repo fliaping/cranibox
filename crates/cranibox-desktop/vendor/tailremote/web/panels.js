@@ -520,7 +520,14 @@ export function installPanels({
     disposeStream = streamPanel.dispose;
   };
 
-  return { closePanel, openDisplayPanel, setDataSaver, syncDisplay: d => syncOpenDisplayPanel?.(d) };
+  return {
+    openPanel,
+    closePanel,
+    getPanelContent: () => content,
+    openDisplayPanel,
+    setDataSaver,
+    syncDisplay: d => syncOpenDisplayPanel?.(d),
+  };
 }
 
 function viewerName() {

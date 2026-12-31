@@ -14,6 +14,8 @@ const BIN_CLIPBOARD_FILE = 0x13;
 const BIN_SAS_RESULT = 0x14;
 const BIN_CLIPBOARD_RICH = 0x15;
 const BIN_CLIPBOARD_IMAGE = 0x16;
+// [CraniBox] Host physical cursor overlay opcode (0x20, outside upstream 0x10..0x1F).
+const BIN_HOST_CURSOR = 0x20;
 const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder();
 
@@ -24,7 +26,16 @@ export function decodeHostMessage(data) {
   } else if (ArrayBuffer.isView(data)) {
     bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
   } else {
-    return null;
+    if (op === BIN_HOST_CURSOR) {
+    if (len < 6) return null;
+    return {
+      type: 'host-cursor',
+      visible: bytes[1] !== 0,
+      x: view.getUint16(2, true) / 65535,
+      y: view.getUint16(4, true) / 65535,
+    };
+  }
+  return null;
   }
   const len = bytes.byteLength;
   if (len < 1) return null;
@@ -95,6 +106,15 @@ export function decodeHostMessage(data) {
     if (off + nameLen > len) return null;
     const name = utf8Decoder.decode(bytes.subarray(off, off + nameLen));
     return token ? { type: 'clipboard-image', size, token, name: name || 'clipboard.png' } : null;
+  }
+  if (op === BIN_HOST_CURSOR) {
+    if (len < 6) return null;
+    return {
+      type: 'host-cursor',
+      visible: bytes[1] !== 0,
+      x: view.getUint16(2, true) / 65535,
+      y: view.getUint16(4, true) / 65535,
+    };
   }
   return null;
 }
