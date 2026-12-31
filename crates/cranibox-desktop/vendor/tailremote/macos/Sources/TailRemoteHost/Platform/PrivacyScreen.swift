@@ -41,8 +41,9 @@ final class PrivacyScreen: @unchecked Sendable {
 
     // Main-actor-only UI state.
     private var windows: [NSWindow] = []
+    private var gammaBlackedDisplayIDs: Set<CGDirectDisplayID> = []
     private var cursorHideDepth: Int = 0
-    private var cursorKeepHiddenTimer: Timer?
+    private var enforceTimer: Timer?
     private var backgroundCursorConfigured: Bool = false
     private var screenObserver: NSObjectProtocol?
     private var keyMonitor: Any?
@@ -220,12 +221,16 @@ final class PrivacyScreen: @unchecked Sendable {
         // Headless / virtual-only Macs have 0 physical displays to black out; keep privacy
         // enabled so any physical display attached later is covered immediately.
         guard !physicalScreens.isEmpty else { return }
-        let curtainLevel = NSWindow.Level(rawValue: Int(CGShieldingWindowLevel()) + 1)
+        let curtainLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.maximumWindow)))
         let hintText = Self.exitHintText()
         var created: [NSWindow] = []
         var ids = Set<CGWindowID>()
+        var physicalDisplayIDs = Set<CGDirectDisplayID>()
         created.reserveCapacity(physicalScreens.count)
         for screen in physicalScreens {
+            if let sid = Self.displayID(for: screen) {
+                physicalDisplayIDs.insert(sid)
+            }
             let window = NSWindow(
                 contentRect: screen.frame,
                 styleMask: [.borderless],
@@ -276,7 +281,58 @@ final class PrivacyScreen: @unchecked Sendable {
         }
         windows = created
         updateExcludedIDsSnapshot(ids)
+        applyGammaBlackoutOnMain(displayIDs: physicalDisplayIDs)
         hideCursorOnMain()
+        startEnforceTimerOnMain()
+    }
+
+    private func zeroGammaTable(for displayID: CGDirectDisplayID) -> Bool {
+        let capacity = CGDisplayGammaTableCapacity(displayID)
+        guard capacity > 0 else { return false }
+        let count = Int(capacity)
+        let zeros = [CGGammaValue](repeating: 0.0, count: count)
+        let err = zeros.withUnsafeBufferPointer { buf in
+            CGSetDisplayTransferByTable(displayID, capacity, buf.baseAddress, buf.baseAddress, buf.baseAddress)
+        }
+        if err == .success {
+            return true
+        }
+        return CGSetDisplayTransferByFormula(displayID, 0, 0, 1, 0, 0, 1, 0, 0, 1) == .success
+    }
+
+    private func isGammaZeroed(for displayID: CGDirectDisplayID) -> Bool {
+        let capacity = CGDisplayGammaTableCapacity(displayID)
+        guard capacity > 0 else { return true }
+        let count = Int(capacity)
+        var r = [CGGammaValue](repeating: 1.0, count: count)
+        var g = [CGGammaValue](repeating: 1.0, count: count)
+        var b = [CGGammaValue](repeating: 1.0, count: count)
+        var sampleCount: UInt32 = 0
+        let err = CGGetDisplayTransferByTable(displayID, capacity, &r, &g, &b, &sampleCount)
+        guard err == .success, sampleCount > 0 else { return false }
+        let n = min(count, Int(sampleCount))
+        for i in 0..<n {
+            if r[i] > 0.001 || g[i] > 0.001 || b[i] > 0.001 {
+                return false
+            }
+        }
+        return true
+    }
+
+    private func applyGammaBlackoutOnMain(displayIDs: Set<CGDirectDisplayID>) {
+        var applied = Set<CGDirectDisplayID>()
+        for id in displayIDs {
+            if zeroGammaTable(for: id) {
+                applied.insert(id)
+            }
+        }
+        gammaBlackedDisplayIDs = applied
+    }
+
+    private func restoreDisplayGammaOnMain() {
+        guard !gammaBlackedDisplayIDs.isEmpty else { return }
+        gammaBlackedDisplayIDs.removeAll()
+        CGDisplayRestoreColorSyncSettings()
     }
 
     private func hideCursorOnMain() {
@@ -290,21 +346,32 @@ final class PrivacyScreen: @unchecked Sendable {
                 cursorHideDepth += 1
             }
         }
-        if cursorKeepHiddenTimer == nil {
-            cursorKeepHiddenTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
-                guard let self, self.currentEnabled(), !self.windows.isEmpty else { return }
-                if cbCursorIsVisible() != 0 {
-                    if CGDisplayHideCursor(kCGNullDirectDisplay) == .success {
-                        self.cursorHideDepth += 1
-                    }
+    }
+
+    private func startEnforceTimerOnMain() {
+        guard enforceTimer == nil else { return }
+        enforceTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
+            guard let self, self.currentEnabled(), !self.windows.isEmpty else { return }
+            if cbCursorIsVisible() != 0 {
+                if CGDisplayHideCursor(kCGNullDirectDisplay) == .success {
+                    self.cursorHideDepth += 1
                 }
+            }
+            // Re-zero physical display hardware LUT if Night Shift / MonitorControl / True Tone overwrote it.
+            for id in self.gammaBlackedDisplayIDs {
+                if !self.isGammaZeroed(for: id) {
+                    _ = self.zeroGammaTable(for: id)
+                }
+            }
+            for window in self.windows {
+                window.orderFrontRegardless()
             }
         }
     }
 
     private func showCursorOnMain() {
-        cursorKeepHiddenTimer?.invalidate()
-        cursorKeepHiddenTimer = nil
+        enforceTimer?.invalidate()
+        enforceTimer = nil
         while cursorHideDepth > 0 {
             _ = CGDisplayShowCursor(kCGNullDirectDisplay)
             cursorHideDepth -= 1
@@ -313,6 +380,7 @@ final class PrivacyScreen: @unchecked Sendable {
 
     private func closeWindowsOnMain() {
         showCursorOnMain()
+        restoreDisplayGammaOnMain()
         let current = windows
         windows = []
         updateExcludedIDsSnapshot([])

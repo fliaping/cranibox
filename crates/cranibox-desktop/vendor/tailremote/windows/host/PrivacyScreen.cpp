@@ -1,6 +1,3 @@
-#include "PrivacyScreen.h"
-#include "VirtualDisplay.h"
-#include "media/DesktopSync.h"
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -9,11 +6,29 @@
 #endif
 #include <windows.h>
 #include <wtsapi32.h>
+#include "PrivacyScreen.h"
+#include "VirtualDisplay.h"
+#include "media/DesktopSync.h"
 #include <algorithm>
 #include <vector>
 
 #ifndef WDA_EXCLUDEFROMCAPTURE
 #define WDA_EXCLUDEFROMCAPTURE 0x00000011
+#endif
+#ifndef OCR_NORMAL
+#define OCR_NORMAL 32512
+#define OCR_IBEAM 32513
+#define OCR_WAIT 32514
+#define OCR_CROSS 32515
+#define OCR_UP 32516
+#define OCR_SIZENWSE 32642
+#define OCR_SIZENESW 32643
+#define OCR_SIZEWE 32644
+#define OCR_SIZENS 32645
+#define OCR_SIZEALL 32646
+#define OCR_NO 32648
+#define OCR_HAND 32649
+#define OCR_APPSTARTING 32650
 #endif
 
 namespace tv {
@@ -27,6 +42,7 @@ constexpr UINT kMsgLockAndDisable = WM_APP + 105;
 constexpr int kHotkeyCtrlAltEsc = 1;
 constexpr int kHotkeyCtrlAltShiftP = 2;
 constexpr UINT_PTR kTimerLockCheck = 1001;
+constexpr UINT_PTR kTimerKeepTopmost = 1002;
 constexpr ULONGLONG kLockConfirmTimeoutMs = 3500;
 constexpr ULONGLONG kEscapeWindowMs = 1500;
 
@@ -153,6 +169,7 @@ struct CurtainContext {
             keyboardHook = nullptr;
         }
         if (hotkeyOwner) {
+            KillTimer(hotkeyOwner, kTimerKeepTopmost);
             UnregisterHotKey(hotkeyOwner, kHotkeyCtrlAltEsc);
             UnregisterHotKey(hotkeyOwner, kHotkeyCtrlAltShiftP);
             WTSUnRegisterSessionNotification(hotkeyOwner);
@@ -316,6 +333,7 @@ bool createCurtains(CurtainContext& ctx, std::string* errOut) {
             ctx.cursorHidden = hideSystemCursors();
             gEscapeTargetHwnd.store(owner, std::memory_order_release);
             ctx.keyboardHook = SetWindowsHookExW(WH_KEYBOARD_LL, passiveEscapeHook, hinst, 0);
+            SetTimer(owner, kTimerKeepTopmost, 400, nullptr);
         }
     }
     ctx.active = true;
@@ -389,6 +407,15 @@ LRESULT CALLBACK curtainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         }
         return 0;
     case WM_TIMER:
+        if (ctx && wParam == kTimerKeepTopmost && ctx->active) {
+            for (HWND w : ctx->windows) {
+                if (IsWindow(w)) {
+                    SetWindowPos(w, HWND_TOPMOST, 0, 0, 0, 0,
+                                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                }
+            }
+            return 0;
+        }
         if (ctx && wParam == kTimerLockCheck && ctx->pendingLockExit) {
             if (isCurrentProcessSessionLocked()) {
                 ctx->completeAuthenticatedExit();
