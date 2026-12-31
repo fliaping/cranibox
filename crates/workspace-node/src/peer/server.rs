@@ -430,23 +430,32 @@ async fn execute(
         }
         return Ok(Json(job.view(&id, &node)).into_response());
     }
-    if jobs.len() >= MAX_JOBS {
-        return Err(failure(
-            StatusCode::TOO_MANY_REQUESTS,
-            "node job limit reached",
-        ));
-    }
     let permit = app.slots.clone().try_acquire_owned().map_err(|_| {
         failure(
             StatusCode::TOO_MANY_REQUESTS,
             "node execution capacity reached",
         )
     })?;
+    // Execution slots bound concurrency. A full history can make room by retiring
+    // the oldest finished job, but only once the new request has been accepted.
+    let evict = if jobs.len() >= MAX_JOBS {
+        let (_, oldest) = jobs
+            .iter()
+            .filter_map(|(id, job)| job.finished.map(|at| (at, id)))
+            .min()
+            .ok_or_else(|| failure(StatusCode::TOO_MANY_REQUESTS, "node job limit reached"))?;
+        Some(oldest.clone())
+    } else {
+        None
+    };
     let access_session =
         access::begin(&app, &caller, crate::access::Capability::Exec, &access_key)?;
     access_session
         .bind_job(&id)
         .map_err(|_| failure(StatusCode::SERVICE_UNAVAILABLE, "save job access"))?;
+    if let Some(oldest) = evict {
+        jobs.remove(&oldest);
+    }
     let cancel = app.stop.child_token();
     jobs.insert(
         id.clone(),
@@ -1274,6 +1283,75 @@ mod mesh_tests {
             transport: TransportKind::Iroh,
             e2e: true,
         })
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn full_job_history_does_not_block_new_executions() {
+        let f = fixture(
+            Permissions {
+                exec: true,
+                ..Permissions::default()
+            },
+            true,
+        )
+        .await;
+        let app = &f.running.app;
+        crate::access::allow_fixture(&app.path, &f.caller, &[crate::access::Capability::Exec]);
+        let caller = Caller {
+            node: f.caller.clone(),
+            grant: Config::read(&app.path).unwrap().grants[&f.caller].clone(),
+        };
+        let now = Instant::now();
+        let mut jobs = app.jobs.lock().await;
+        for i in 0..MAX_JOBS {
+            jobs.insert(
+                format!("old-{i:03}"),
+                Job {
+                    caller: caller.clone(),
+                    request: vec![],
+                    cancel: CancellationToken::new(),
+                    finished: Some(now - Duration::from_millis(i as u64)),
+                    outcome: Outcome::Exited,
+                    code: Some(0),
+                    stdout: vec![],
+                    stderr: vec![],
+                    truncated: false,
+                    error: None,
+                },
+            );
+        }
+        drop(jobs);
+
+        let id = uuid::Uuid::new_v4().to_string();
+        let submit = |program: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert("idempotency-key", id.parse().unwrap());
+            execute(
+                State(app.clone()),
+                Extension(caller.clone()),
+                Path(f.target.clone()),
+                headers,
+                Extension(access::AccessKey("fixture".into(), false)),
+                Json(serde_json::from_value(json!({"program":program})).unwrap()),
+            )
+        };
+        let permit = app.slots.clone().try_acquire_owned().unwrap();
+        let busy = submit("/bin/echo").await.unwrap_err();
+        assert_eq!(busy.0, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(app.jobs.lock().await.len(), MAX_JOBS);
+        drop(permit);
+
+        assert_eq!(submit("/bin/echo").await.unwrap().status(), StatusCode::OK);
+        assert_eq!(submit("/bin/echo").await.unwrap().status(), StatusCode::OK);
+        assert_eq!(submit("/bin/ls").await.unwrap_err().0, StatusCode::CONFLICT);
+        let jobs = app.jobs.lock().await;
+        assert_eq!(jobs.len(), MAX_JOBS);
+        assert!(jobs.contains_key(&id));
+        assert!(jobs.contains_key("old-000"));
+        assert!(!jobs.contains_key(&format!("old-{:03}", MAX_JOBS - 1)));
+        drop(jobs);
+        f.running.shutdown().await.unwrap();
     }
 
     #[tokio::test]

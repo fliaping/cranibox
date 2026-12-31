@@ -12,7 +12,7 @@ use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::Manager;
 
@@ -80,6 +80,7 @@ pub async fn start(
     let mut launcher = tokio::spawn(launcher::run(config, stop.clone()));
     let running = state.clone();
     *task = Some(tokio::spawn(async move {
+        let mut monitor = InterfaceMonitor::new();
         let result = loop {
             tokio::select! {
                 result = &mut launcher => break match result {
@@ -92,10 +93,7 @@ pub async fn start(
                     let _ = launcher.await;
                     break format!("Shell server stopped: {result:?}");
                 }
-                refreshed = async {
-                    tokio::time::sleep(Duration::from_secs(1)).await;
-                    refresh(&app, &running, &peers).await
-                } => {
+                refreshed = monitor.next(&app, &running, &peers) => {
                     if let Err(error) = refreshed {
                         let mut service = running.service.lock().await;
                         service.url = None;
@@ -144,12 +142,13 @@ pub async fn attach_service(
     let running = state.clone();
     *task = Some(tokio::spawn(async move {
         let mut attached_url: Option<String> = None;
+        let mut monitor = InterfaceMonitor::new();
         loop {
             tokio::select! {
                 _ = stop.cancelled() => break,
                 _ = &mut server => break,
-                _ = tokio::time::sleep(Duration::from_secs(1)) => {
-                    match refresh(&app, &running, &peers).await {
+                refreshed = monitor.next(&app, &running, &peers) => {
+                    match refreshed {
                         Ok(()) => {
                             let (cur_url, cur_iface) = {
                                 let service = running.service.lock().await;
@@ -204,8 +203,57 @@ pub async fn attach_service(
     Ok(())
 }
 
-async fn refresh(app: &tauri::AppHandle, state: &AppState, peers: &Path) -> Result<()> {
-    let url = endpoint::ui_url(peers, None).await?;
+struct InterfaceMonitor {
+    endpoint: endpoint::Monitor,
+    delay: Duration,
+    started: Instant,
+}
+
+impl InterfaceMonitor {
+    fn new() -> Self {
+        Self {
+            endpoint: endpoint::Monitor::default(),
+            delay: Duration::ZERO,
+            started: Instant::now(),
+        }
+    }
+
+    async fn next(&mut self, app: &tauri::AppHandle, state: &AppState, peers: &Path) -> Result<()> {
+        if !self.delay.is_zero() {
+            tokio::time::sleep(self.delay).await;
+        }
+        // The tray invalidates the interface on a failed health request, even
+        // when the runtime has not yet replaced its endpoint registration.
+        let connected = {
+            let service = state.service.lock().await;
+            service.interface.is_some() && service.url.is_some()
+        };
+        let result = match self.endpoint.poll(peers, connected).await {
+            Ok(Some(url)) => refresh(app, state, url).await,
+            Ok(None) => Ok(()),
+            Err(error) => Err(error),
+        };
+        self.schedule(connected, result)
+    }
+
+    fn schedule(&mut self, connected: bool, result: Result<()>) -> Result<()> {
+        self.delay = if result.is_ok() {
+            Duration::from_secs(1)
+        } else if connected || self.delay.is_zero() {
+            Duration::from_millis(100)
+        } else {
+            (self.delay * 2).min(Duration::from_secs(1))
+        };
+        // Keep the original startup grace period: a missing first registration
+        // must not flash a failure on the splash page or open a background window.
+        if !connected && self.started.elapsed() < Duration::from_secs(1) {
+            return Ok(());
+        }
+        result
+    }
+}
+
+async fn refresh(app: &tauri::AppHandle, state: &AppState, url: String) -> Result<()> {
     {
         let service = state.service.lock().await;
         if service.url.as_ref() == Some(&url) && service.interface.is_some() {
@@ -257,6 +305,24 @@ pub async fn dispatch(state: &AppState, method: &str, path: &str, body: Value) -
 mod tests {
     use super::*;
     use cranibox_node::update::{npm::executable_relative_path, version::Version};
+
+    #[test]
+    fn probe_immediately_then_back_off_without_reporting_startup_as_failure() {
+        let mut monitor = InterfaceMonitor::new();
+        assert!(monitor.delay.is_zero());
+        let failed = || Err(anyhow::anyhow!("not registered"));
+        assert!(monitor.schedule(false, failed()).is_ok());
+        assert_eq!(monitor.delay, Duration::from_millis(100));
+        monitor.started -= Duration::from_secs(1);
+        for millis in [200, 400, 800, 1000, 1000] {
+            assert!(monitor.schedule(false, failed()).is_err());
+            assert_eq!(monitor.delay, Duration::from_millis(millis));
+        }
+        monitor.schedule(false, Ok(())).unwrap();
+        assert_eq!(monitor.delay, Duration::from_secs(1));
+        assert!(monitor.schedule(true, failed()).is_err());
+        assert_eq!(monitor.delay, Duration::from_millis(100));
+    }
 
     #[test]
     fn adoption_requires_a_valid_pointer() {

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant, SystemTime},
 };
 
 #[derive(Serialize, Deserialize)]
@@ -67,6 +67,10 @@ impl Drop for Registration {
 }
 
 pub async fn ui_url(peers: &Path, listen: Option<SocketAddr>) -> Result<String> {
+    checked_url(read_endpoint(peers, listen)?).await
+}
+
+fn read_endpoint(peers: &Path, listen: Option<SocketAddr>) -> Result<Endpoint> {
     let path = peers.with_file_name("ui.endpoint.json");
     let endpoint = match std::fs::read(&path) {
         Ok(bytes) => {
@@ -104,6 +108,10 @@ pub async fn ui_url(peers: &Path, listen: Option<SocketAddr>) -> Result<String> 
         endpoint.address.ip().is_loopback() && endpoint.address.port() != 0,
         "The recorded interface must use a loopback address"
     );
+    Ok(endpoint)
+}
+
+async fn checked_url(endpoint: Endpoint) -> Result<String> {
     tokio::time::timeout(
         Duration::from_secs(2),
         tokio::net::TcpStream::connect(endpoint.address),
@@ -123,9 +131,108 @@ pub async fn ui_url(peers: &Path, listen: Option<SocketAddr>) -> Result<String> 
     }
 }
 
+type Stamp = (SystemTime, u64);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Revision {
+    Record(Stamp),
+    Legacy(Stamp, Stamp),
+}
+
+fn revision(peers: &Path) -> Option<Revision> {
+    let stamp = |name| {
+        let meta = std::fs::metadata(peers.with_file_name(name)).ok()?;
+        Some((meta.modified().ok()?, meta.len()))
+    };
+    if let Some(record) = stamp("ui.endpoint.json") {
+        Some(Revision::Record(record))
+    } else {
+        Some(Revision::Legacy(stamp("ui.address")?, stamp("ui.token")?))
+    }
+}
+
+/// Per-desktop monitor. A file stamp is a hint, never a substitute for validating
+/// a new connection. Recheck even unchanged stamps on coarse-grained filesystems.
+#[derive(Default)]
+pub struct Monitor {
+    checked: Option<(Revision, Instant)>,
+}
+
+const RECHECK: Duration = Duration::from_secs(30);
+
+impl Monitor {
+    /// None means the caller may continue using its existing, healthy interface.
+    pub async fn poll(&mut self, peers: &Path, connected: bool) -> Result<Option<String>> {
+        let previous = self
+            .checked
+            .take()
+            .filter(|(_, at)| connected && at.elapsed() < RECHECK);
+        let peers = peers.to_owned();
+        let result = tokio::task::spawn_blocking(move || -> Result<_> {
+            let current = revision(&peers);
+            if current.is_some() && current == previous.map(|(stamp, _)| stamp) {
+                return Ok(None);
+            }
+            Ok(Some((current, read_endpoint(&peers, None)?)))
+        })
+        .await??;
+        let Some((current, endpoint)) = result else {
+            self.checked = previous;
+            return Ok(None);
+        };
+        let url = checked_url(endpoint).await?;
+        self.checked = current.map(|stamp| (stamp, Instant::now()));
+        Ok(Some(url))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn monitor_skips_healthy_probes_but_revalidates_after_loss_and_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        let peers = dir.path().join("peers.json");
+        let mut monitor = Monitor::default();
+        assert!(monitor.poll(&peers, false).await.is_err());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let _record = Registration::workspace(&peers, address).unwrap();
+        assert!(monitor.poll(&peers, false).await.unwrap().is_some());
+        assert!(monitor.poll(&peers, true).await.unwrap().is_none());
+        // A failed tray request clears the interface, even without a file change.
+        assert!(monitor.poll(&peers, false).await.unwrap().is_some());
+        drop(listener);
+        assert!(monitor.poll(&peers, true).await.unwrap().is_none());
+        monitor.checked.as_mut().unwrap().1 -= RECHECK;
+        assert!(monitor.poll(&peers, true).await.is_err());
+        assert!(monitor.checked.is_none());
+    }
+
+    #[tokio::test]
+    async fn monitor_follows_registration_changes_and_legacy_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let peers = dir.path().join("peers.json");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        std::fs::write(peers.with_file_name("ui.address"), address.to_string()).unwrap();
+        std::fs::write(peers.with_file_name("ui.token"), "a".repeat(64)).unwrap();
+        let mut monitor = Monitor::default();
+        let legacy = monitor.poll(&peers, false).await.unwrap().unwrap();
+        assert!(monitor.poll(&peers, true).await.unwrap().is_none());
+        let record = Registration::workspace(&peers, address).unwrap();
+        assert_eq!(
+            monitor.poll(&peers, true).await.unwrap(),
+            Some(format!("http://{address}/"))
+        );
+        let current = Registration::device(&peers, address, &"b".repeat(64)).unwrap();
+        drop(record);
+        let url = monitor.poll(&peers, true).await.unwrap().unwrap();
+        assert_ne!(url, legacy);
+        drop(current);
+        assert_eq!(monitor.poll(&peers, true).await.unwrap(), Some(legacy));
+    }
 
     #[tokio::test]
     async fn actual_port_and_live_token_for_gui_cli_and_workspace() {

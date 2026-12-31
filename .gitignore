@@ -23,3 +23,4 @@ core.*
 /apps/node-desktop/playwright-report/
 /apps/node-desktop/src-tauri/gen/
 /apps/node-desktop/src-tauri/dmg/background.generated.tiff
+.DS_Store
