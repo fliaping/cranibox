@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.9.0.schema.json
 PackageIdentifier: fliaping.Cranibox
-PackageVersion: 1.3.2
+PackageVersion: 1.3.3
 InstallerLocale: en-US
 InstallerType: nullsoft
 Scope: machine
@@ -8,7 +8,7 @@ UpgradeBehavior: install
 ReleaseDate: 2026-12-28
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/fliaping/cranibox/releases/download/v1.3.2/Cranibox_1.3.2_x64-setup.exe
-    InstallerSha256: DA695B6578D3A1CDD5046D8B4987B64236E9F653D156E32DEB907A86A511354D
+    InstallerUrl: https://github.com/fliaping/cranibox/releases/download/v1.3.3/Cranibox_1.3.3_x64-setup.exe
+    InstallerSha256: 87A8068E91A171A6B8A3DB8639A439892EED6E094206949BDF1DE6F0B52931E2
 ManifestType: installer
 ManifestVersion: 1.9.0
