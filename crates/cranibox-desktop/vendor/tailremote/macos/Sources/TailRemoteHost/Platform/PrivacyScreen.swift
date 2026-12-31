@@ -42,10 +42,12 @@ final class PrivacyScreen: @unchecked Sendable {
     // Main-actor-only UI state.
     private var windows: [NSWindow] = []
     private var gammaBlackedDisplayIDs: Set<CGDirectDisplayID> = []
-    private var cursorHideDepth: Int = 0
+    private var cursorHidden: Bool = false
+    private var needsPostUnlockRestore: Bool = false
     private var enforceTimer: Timer?
-    private var backgroundCursorConfigured: Bool = false
     private var screenObserver: NSObjectProtocol?
+    private var unlockObserver: NSObjectProtocol?
+    private var sessionActiveObserver: NSObjectProtocol?
     private var keyMonitor: Any?
     private var recentEscapeTimes: [TimeInterval] = []
     private var pendingLockExit: Bool = false
@@ -336,14 +338,11 @@ final class PrivacyScreen: @unchecked Sendable {
     }
 
     private func hideCursorOnMain() {
-        if !backgroundCursorConfigured {
-            let cid = cbCGSMainConnectionID()
-            _ = cbCGSSetConnectionProperty(cid, cid, "SetsCursorInBackground" as CFString, kCFBooleanTrue)
-            backgroundCursorConfigured = true
-        }
-        if cursorHideDepth == 0 || cbCursorIsVisible() != 0 {
+        let cid = cbCGSMainConnectionID()
+        _ = cbCGSSetConnectionProperty(cid, cid, "SetsCursorInBackground" as CFString, kCFBooleanTrue)
+        if !cursorHidden {
             if CGDisplayHideCursor(kCGNullDirectDisplay) == .success {
-                cursorHideDepth += 1
+                cursorHidden = true
             }
         }
     }
@@ -352,11 +351,8 @@ final class PrivacyScreen: @unchecked Sendable {
         guard enforceTimer == nil else { return }
         enforceTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
             guard let self, self.currentEnabled(), !self.windows.isEmpty else { return }
-            if cbCursorIsVisible() != 0 {
-                if CGDisplayHideCursor(kCGNullDirectDisplay) == .success {
-                    self.cursorHideDepth += 1
-                }
-            }
+            // Never manipulate display/cursor state while macOS is on the lock screen.
+            if self.isScreenLockedOp() { return }
             // Re-zero physical display hardware LUT if Night Shift / MonitorControl / True Tone overwrote it.
             for id in self.gammaBlackedDisplayIDs {
                 if !self.isGammaZeroed(for: id) {
@@ -369,16 +365,65 @@ final class PrivacyScreen: @unchecked Sendable {
         }
     }
 
-    private func showCursorOnMain() {
+    private func showCursorOnMain(force: Bool = false) {
         enforceTimer?.invalidate()
         enforceTimer = nil
-        while cursorHideDepth > 0 {
+        let cid = cbCGSMainConnectionID()
+        if cursorHidden || force {
+            _ = cbCGSSetConnectionProperty(cid, cid, "SetsCursorInBackground" as CFString, kCFBooleanTrue)
             _ = CGDisplayShowCursor(kCGNullDirectDisplay)
-            cursorHideDepth -= 1
+            // Safety loop in case WindowServer hide counter was > 1 (bounded to 8).
+            var attempts = 0
+            while cbCursorIsVisible() == 0 && attempts < 8 {
+                _ = CGDisplayShowCursor(kCGNullDirectDisplay)
+                attempts += 1
+            }
+            cursorHidden = false
+        }
+        _ = cbCGSSetConnectionProperty(cid, cid, "SetsCursorInBackground" as CFString, kCFBooleanFalse)
+    }
+
+    private func ensureUnlockRestoreObserversOnMain() {
+        if unlockObserver == nil {
+            unlockObserver = DistributedNotificationCenter.default().addObserver(
+                forName: NSNotification.Name("com.apple.screenIsUnlocked"),
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.performPostUnlockRestoreOnMain()
+            }
+        }
+        if sessionActiveObserver == nil {
+            sessionActiveObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.sessionDidBecomeActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.performPostUnlockRestoreOnMain()
+            }
+        }
+    }
+
+    private func performPostUnlockRestoreOnMain() {
+        guard !currentEnabled(), needsPostUnlockRestore else { return }
+        needsPostUnlockRestore = false
+        // Re-apply restore now that our console session is actively on-screen again.
+        CGDisplayRestoreColorSyncSettings()
+        showCursorOnMain(force: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self, !self.currentEnabled() else { return }
+            CGDisplayRestoreColorSyncSettings()
+            self.showCursorOnMain(force: true)
         }
     }
 
     private func closeWindowsOnMain() {
+        if isScreenLockedOp() {
+            // macOS may drop CGDisplayShowCursor / gamma restore while off-console on the lock screen.
+            // Remember to re-run both immediately when the user unlocks back into the console session.
+            needsPostUnlockRestore = true
+            ensureUnlockRestoreObserversOnMain()
+        }
         showCursorOnMain()
         restoreDisplayGammaOnMain()
         let current = windows
