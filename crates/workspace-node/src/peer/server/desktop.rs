@@ -262,3 +262,95 @@ async fn relay(
     }
     Ok(response)
 }
+
+#[derive(serde::Deserialize)]
+pub(super) struct ExtendRequest {
+    #[serde(default)]
+    display: Option<String>,
+    #[serde(default)]
+    host_name: Option<String>,
+    #[serde(default)]
+    fullscreen: bool,
+}
+
+/// Open an extended-display window on this device pointing back to the calling
+/// owner device's virtual display (`?display=virtual&extend=1`).
+pub(super) async fn extend(
+    State(app): State<App>,
+    Extension(caller): Extension<Caller>,
+    encrypted: Option<Extension<Encrypted>>,
+    Path(node): Path<String>,
+    Json(req): Json<ExtendRequest>,
+) -> Result<Json<Value>, Failure> {
+    check_target(&app, &node)?;
+    if encrypted.is_none() || !caller.grant.peer.as_ref().is_some_and(|p| p.verified) {
+        return Err(failure(
+            StatusCode::FORBIDDEN,
+            "verified same-identity device required to extend display",
+        ));
+    }
+    let shell = crate::web::http_shell::HttpShell::from_env()
+        .map_err(|e| failure(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e:#}")))?
+        .ok_or_else(|| {
+            failure(
+                StatusCode::CONFLICT,
+                "目标设备未运行 CraniBox 桌面应用，请先在目标设备上打开 CraniBox。",
+            )
+        })?;
+
+    let display = req
+        .display
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() <= 64
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        })
+        .unwrap_or("virtual")
+        .to_owned();
+    let host_label = req
+        .host_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&caller.node);
+    let title = format!("扩展屏 · {host_label}");
+
+    let source = crate::web::desktop_page::Source::Peer {
+        peers: app.path.clone(),
+        node: caller.node.clone(),
+    };
+    let page = crate::web::desktop_page::Page::open(source, String::new())
+        .await
+        .map_err(|e| failure(StatusCode::CONFLICT, &format!("{e:#}")))?;
+    let gateway = crate::web::page_gateway::shared_gateway()
+        .await
+        .map_err(|e| failure(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e:#}")))?;
+    let query = format!("display={display}&extend=1");
+    let url = gateway
+        .open_desktop_with_query(page, Some(query))
+        .await
+        .map_err(|e| failure(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e:#}")))?;
+
+    shell
+        .call(
+            "open_desktop",
+            json!({
+                "node": caller.node,
+                "url": url,
+                "extend": true,
+                "title": title,
+                "fullscreen": req.fullscreen,
+            }),
+        )
+        .await
+        .map_err(|e| failure(StatusCode::CONFLICT, &format!("{e:#}")))?;
+
+    Ok(Json(json!({
+        "opened": true,
+        "host": caller.node,
+        "display": display,
+    })))
+}

@@ -1058,6 +1058,7 @@ pub(crate) fn mesh_router(app: App, network_discovery: bool) -> Router {
         .route("/nodes/{node}/desktop/ws", get(desktop::upgrade))
         .route("/nodes/{node}/desktop/page", get(desktop::page_upgrade))
         .route("/nodes/{node}/desktop/udp", get(desktop::udp_upgrade))
+        .route("/nodes/{node}/desktop/extend", post(desktop::extend))
         .route("/nodes/{node}/computer", post(computer::manage))
         .route("/nodes/{node}/browser", post(browser::manage))
         .route("/nodes/{node}/browser/ws", get(browser::upgrade))

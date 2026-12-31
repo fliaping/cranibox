@@ -1,8 +1,9 @@
 import { DesktopButton } from "./DesktopButton";
+import { openExtendScreen } from "./ExtendScreen";
 import { TransferLink } from "./Files";
 import { dropped, exchange, reason, send, type Rights } from "./transfers";
 import { inAndroidApp } from "./shell";
-import { QrCode, Folder, List, Workflow, Search, Bell, ChevronRight, ExternalLink, Lock, Plus, ShieldAlert, SquareTerminal } from "lucide-react";
+import { QrCode, Folder, List, MonitorUp, Workflow, Search, Bell, ChevronRight, ExternalLink, Lock, Plus, ShieldAlert, SquareTerminal } from "lucide-react";
 import { useCallback, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import type { Capabilities, Capability, Device, Relation } from "../personal/api";
@@ -121,6 +122,7 @@ function DeviceRow({ device }: { device: Device }) {
       </div>
     </div>
     {reachable && <div className="cx-quick">
+      {local && !inAndroidApp() && <button className="cx-btn small" onClick={() => openExtendScreen()} title={t("把本机屏幕扩展到另一台设备作为副屏", "Extend this computer's screen onto another device")}><MonitorUp size={15} aria-hidden="true" />{t("扩展屏幕", "Extend screen")}</button>}
       {terminals && <button className="cx-btn small" onClick={() => openTerminal({ node: terminalNode(device), create: true })}><SquareTerminal size={15} aria-hidden="true" />{t("终端", "Terminal")}</button>}
       {terminals && <button className="cx-btn small" onClick={() => openTerminal({ node: terminalNode(device) })}>{t("会话", "Sessions")}</button>}
       {!local && <>

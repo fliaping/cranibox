@@ -587,7 +587,10 @@ async fn handle(ExtractState(state): ExtractState<State>, request: Request) -> R
     if content_type != "application/json" {
         return error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "JSON required");
     }
-    let limit = if path == "/api/shell" || path == "/api/desktop/page" {
+    let limit = if path == "/api/shell"
+        || path == "/api/desktop/page"
+        || path == "/api/desktop/extend"
+    {
         Some(16384)
     } else {
         Services::limit(&path)
@@ -636,6 +639,12 @@ async fn handle(ExtractState(state): ExtractState<State>, request: Request) -> R
     }
     if path == "/api/desktop/page" {
         return match desktop_page(&state, &headers, body).await {
+            Ok(value) => Json(value).into_response(),
+            Err(e) => super::remote_error(StatusCode::BAD_REQUEST, e),
+        };
+    }
+    if path == "/api/desktop/extend" {
+        return match desktop_extend(&state, &headers, body).await {
             Ok(value) => Json(value).into_response(),
             Err(e) => super::remote_error(StatusCode::BAD_REQUEST, e),
         };
@@ -707,6 +716,188 @@ async fn desktop_page(state: &State, headers: &HeaderMap, mut body: Value) -> Re
         return Ok(json!({"opened":true}));
     }
     Ok(json!({"url": url, "protocol": protocol}))
+}
+
+static ACTIVE_EXTEND_TARGET: std::sync::OnceLock<std::sync::Mutex<Option<String>>> =
+    std::sync::OnceLock::new();
+
+fn active_extend_slot() -> &'static std::sync::Mutex<Option<String>> {
+    ACTIVE_EXTEND_TARGET.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+async fn local_tailremote_addr(peers: &Path) -> Result<SocketAddr> {
+    let config = agent_workspace_runtime::peers::config::Config::read(peers)?;
+    let desktop = config
+        .desktop
+        .context("请先在本机开启远程桌面共享（能力与权限 → 远程桌面），再扩展屏幕。")?;
+    anyhow::ensure!(
+        desktop.protocol == agent_workspace_runtime::peers::config::DesktopProtocol::Tailremote,
+        "当前本机桌面服务不支持虚拟扩展屏，请使用内置 TailRemote 桌面。"
+    );
+    if cranibox_desktop::windows_service_mode() {
+        let state_dir = peers.parent().unwrap_or(Path::new("."));
+        if let Some(addr) = cranibox_desktop::resolve_service_tailremote_addr(state_dir).await {
+            return Ok(addr);
+        }
+    }
+    Ok(desktop.address)
+}
+
+/// `POST /api/desktop/extend`: extend this host's screen (creating a virtual display
+/// when supported) onto another verified device of the same identity.
+async fn desktop_extend(state: &State, headers: &HeaderMap, body: Value) -> Result<Value> {
+    anyhow::ensure!(
+        loopback(headers),
+        "Extend screen from this device's own Cranibox window"
+    );
+    let action = body["action"].as_str().unwrap_or("status");
+    let http = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(10))
+        .build()?;
+
+    if action == "status" {
+        let active_target = active_extend_slot().lock().ok().and_then(|g| g.clone());
+        let Ok(addr) = local_tailremote_addr(&state.peers).await else {
+            return Ok(json!({
+                "ready": false,
+                "virtualDisplays": false,
+                "activeVirtualDisplay": false,
+                "activeTarget": active_target,
+            }));
+        };
+        let url = format!("http://{addr}/api/status");
+        let Ok(resp) = http.get(&url).send().await else {
+            return Ok(json!({
+                "ready": false,
+                "virtualDisplays": false,
+                "activeVirtualDisplay": false,
+                "activeTarget": active_target,
+            }));
+        };
+        let status: Value = resp.json().await.unwrap_or(Value::Null);
+        let virtual_supported = status["virtualDisplays"].as_bool().unwrap_or(false);
+        let has_virtual = status["displays"]
+            .as_array()
+            .is_some_and(|arr| arr.iter().any(|d| d["isVirtual"].as_bool() == Some(true)));
+        if !has_virtual && let Ok(mut g) = active_extend_slot().lock() {
+            *g = None;
+        }
+        return Ok(json!({
+            "ready": true,
+            "virtualDisplays": virtual_supported,
+            "activeVirtualDisplay": has_virtual,
+            "connections": status["connections"].as_u64().unwrap_or(0),
+            "activeTarget": if has_virtual { active_target } else { None },
+        }));
+    }
+
+    let addr = local_tailremote_addr(&state.peers).await?;
+    let origin = format!("http://{addr}");
+
+    if action == "stop" {
+        let resp = http
+            .delete(format!("{origin}/api/displays/virtual"))
+            .header("Origin", &origin)
+            .send()
+            .await;
+        if let Ok(mut g) = active_extend_slot().lock() {
+            *g = None;
+        }
+        let removed = resp.is_ok_and(|r| r.status().is_success());
+        return Ok(json!({ "ok": true, "removedVirtual": removed }));
+    }
+
+    anyhow::ensure!(action == "start", "invalid extend action");
+    let target = body["target"]
+        .as_str()
+        .context("请选择要作为扩展屏的目标设备")?
+        .to_owned();
+    anyhow::ensure!(
+        agent_workspace_runtime::protocol::valid_node_id(&target) && target != state.node,
+        "无效的目标设备"
+    );
+    let fullscreen = body["fullscreen"].as_bool().unwrap_or(true);
+    let width = body["width"].as_u64().unwrap_or(1920).clamp(800, 5120);
+    let height = body["height"].as_u64().unwrap_or(1080).clamp(600, 2880);
+
+    // 1. Inspect local TailRemote displays and create a virtual display if supported and absent.
+    let status: Value = http
+        .get(format!("{origin}/api/status"))
+        .send()
+        .await
+        .context("无法连接本机桌面服务")?
+        .json()
+        .await
+        .context("读取本机桌面状态失败")?;
+    let virtual_supported = status["virtualDisplays"].as_bool().unwrap_or(false);
+    let mut has_virtual = status["displays"]
+        .as_array()
+        .is_some_and(|arr| arr.iter().any(|d| d["isVirtual"].as_bool() == Some(true)));
+    let mut created_virtual = false;
+    if virtual_supported && !has_virtual {
+        let create_resp = http
+            .post(format!("{origin}/api/displays"))
+            .header("Origin", &origin)
+            .json(&json!({
+                "width": width,
+                "height": height,
+                "hiDPI": true,
+                "ifEmpty": false,
+            }))
+            .send()
+            .await
+            .context("在本机创建虚拟扩展屏失败")?;
+        if create_resp.status().is_success() {
+            has_virtual = true;
+            created_virtual = true;
+        } else {
+            let err_text = create_resp.text().await.unwrap_or_default();
+            anyhow::bail!("在本机创建虚拟扩展屏失败：{err_text}");
+        }
+    }
+
+    // 2. Ask the target device over CraniBox's encrypted mesh to open the extended display window.
+    let display_key = if has_virtual {
+        "virtual".to_owned()
+    } else {
+        status["displays"]
+            .as_array()
+            .and_then(|arr| arr.first())
+            .and_then(|d| d["id"].as_str())
+            .unwrap_or("virtual")
+            .to_owned()
+    };
+    let host_name = status["name"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| state.node.clone());
+    let api = agent_workspace_runtime::peers::Store::new(state.peers.clone())
+        .route(&target)?
+        .api(&target)?;
+    let remote = api
+        .post(
+            &format!("/nodes/{target}/desktop/extend"),
+            json!({
+                "display": display_key,
+                "host_name": host_name,
+                "fullscreen": fullscreen,
+            }),
+        )
+        .await
+        .context("未能打开目标设备上的扩展屏窗口（请确认目标设备已升级并运行 CraniBox 桌面应用）")?;
+
+    if let Ok(mut g) = active_extend_slot().lock() {
+        *g = Some(target.clone());
+    }
+    Ok(json!({
+        "ok": true,
+        "target": target,
+        "display": display_key,
+        "createdVirtual": created_virtual,
+        "remote": remote,
+    }))
 }
 
 async fn page_response(

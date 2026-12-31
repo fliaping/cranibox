@@ -329,10 +329,12 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
             for (const auto& s : displaced) s->sendMessage(msg);
             displaced.clear();
         }
+        const bool extendMode = offer.boolean("extendMode", false);
         bool shouldAutoEnablePrivacy = false;
         {
             std::lock_guard lock(mutex);
-            shouldAutoEnablePrivacy = wasEmpty && !test && state.privacyScreenDefault
+            state.privacyExtendSession = extendMode;
+            shouldAutoEnablePrivacy = !extendMode && wasEmpty && !test && state.privacyScreenDefault
                 && !state.privacyUserDisabledInSession
                 && !state.privacyScreen.isEnabled()
                 && !state.privacyScreen.withinLocalExitGrace(60000);

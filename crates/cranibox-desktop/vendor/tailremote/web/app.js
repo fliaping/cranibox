@@ -65,7 +65,10 @@ startViewer();
 
 async function startViewer() {
   await Promise.race([initLanguage(), new Promise((resolve) => setTimeout(resolve, 300))]);
-  const codecQuery = new URLSearchParams(location.search).get('codec')?.toLowerCase();
+  const urlParams = new URLSearchParams(location.search);
+  const codecQuery = urlParams.get('codec')?.toLowerCase();
+  const extendMode = urlParams.get('extend') === '1';
+  const requestedDisplay = urlParams.get('display');
   const debugCodec = codecQuery === 'h264' ? 'H264' : codecQuery === 'h265' ? 'H265' : 'auto';
   document.body.classList.add('view-mode');
   const video = $('screen');
@@ -565,8 +568,18 @@ async function startViewer() {
         routeParts[0] === 'display'
           ? decodeURIComponent(routeParts[1] || '')
           : null;
+      let next = null;
+      if (requestedDisplay === 'virtual') {
+        next = host.displays.find((d) => d.isVirtual) || null;
+        if (!next && autoCreate && !virtualDisplayBlocker(host)) {
+          await addVirtual(generation, true);
+          return;
+        }
+      } else if (requestedDisplay) {
+        next = host.displays.find((d) => d.id === requestedDisplay) || null;
+      }
       const id = routeID ?? readStorage('localStorage', 'tailremote.lastDisplay');
-      let next = host.displays.find((d) => d.id === id);
+      next ??= host.displays.find((d) => d.id === id);
       const fellBackFromRoute = Boolean(routeID && !next);
       next ??= host.displays.find((d) => d.primary) || host.displays[0];
       if (!host.screenRecording && host.platform === 'macos')
@@ -771,6 +784,7 @@ async function startViewer() {
   session = initSession({
     getOfferFps: hostRefreshTier,
     touchViewer,
+    extendMode,
     getHost,
     getDisplay,
     getPrefs,

@@ -1,8 +1,9 @@
 import { inAndroidApp, inShell } from "./shell";
 import { DesktopButton } from "./DesktopButton";
+import { openExtendScreen } from "./ExtendScreen";
 import { useOpenDesktop } from "./useOpenDesktop";
 import { Files } from "./Files";
-import { Folder, LayoutGrid, ShieldCheck, History, Monitor, Plug, SquareTerminal, Trash2, Users } from "lucide-react";
+import { Folder, LayoutGrid, ShieldCheck, History, Monitor, MonitorUp, Plug, SquareTerminal, Trash2, Users } from "lucide-react";
 import { useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import { AccessLog, DeviceAccess } from "../access/Access";
@@ -51,6 +52,7 @@ export function DeviceDetail() {
         <div className="cx-device-meta"><span className={"cx-dot " + (reachable ? "online" : "")} aria-hidden="true" />{local ? t("在线", "Online") : reachable ? <>{t("在线", "Online")}<span aria-hidden="true">·</span>{pathLabel(device, t, deviceName)}</> : recent ? t("这台设备连不上它", "Unreachable from this device") : <>{t("离线", "Offline")}{seen && <><span aria-hidden="true">·</span>{t("最近在线 ", "last seen ") + seen}</>}</>}</div>
       </div>
       <div className="cx-actions">
+        {local && !inAndroidApp() && <button className="cx-btn" onClick={() => openExtendScreen()} title={t("把本机屏幕扩展到另一台设备作为副屏", "Extend this computer's screen onto another device")}><MonitorUp size={16} aria-hidden="true" />{t("扩展屏幕", "Extend screen")}</button>}
         {!local && tab !== "desktop" && <DesktopButton node={device.node_id} disabled={!reachable || device.caps.desktop === false} />}
         <button className="cx-btn" disabled={!terminals} onClick={() => openTerminal({ node: terminalNode(device) })}>{t("已有会话", "Existing sessions")}</button>
         <button className="cx-btn primary" disabled={!terminals} title={device.caps.terminals === false ? t("这台设备没有允许你打开终端。", "This device has not allowed you to open terminals.") : !reachable ? t("设备离线，恢复连接后即可打开终端。", "The device is offline. Open a terminal once it reconnects.") : undefined} onClick={() => openTerminal({ node: terminalNode(device), create: true })}><SquareTerminal size={16} aria-hidden="true" />{t("打开终端", "Open terminal")}</button>

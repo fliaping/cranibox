@@ -522,9 +522,10 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                                 state.privacyDisconnectSince = now;
                             } else if (now - *state.privacyDisconnectSince >= std::chrono::seconds(3)) {
                                 shouldRunDisconnectCleanup = true;
-                                shouldLock = !test && state.privacyLockOnDisconnect && state.privacyReason != "local_exit";
+                                shouldLock = !test && state.privacyLockOnDisconnect && state.privacyReason != "local_exit" && !state.privacyExtendSession;
                                 state.privacyHadActiveSession = false;
                                 state.privacyUserDisabledInSession = false;
+                                state.privacyExtendSession = false;
                                 state.privacyDisconnectSince.reset();
                                 state.privacyReason = "session_end";
                             }

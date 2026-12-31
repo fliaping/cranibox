@@ -66,6 +66,7 @@ final class HostController {
     var privacyScreenDefaultEnabled: Bool = true
     var privacyLockOnDisconnect: Bool = true
     private var privacyUserDisabledInSession: Bool = false
+    var extendSessionActive: Bool = false
     private var privacyStatusReason: String = "none"
     private var hadActiveRemoteSession: Bool = false
     private var disconnectLockTask: Task<Void, Never>?
@@ -113,7 +114,9 @@ final class HostController {
             }
             self.hadActiveRemoteSession = false
             self.privacyUserDisabledInSession = false
-            let shouldLock = self.privacyLockOnDisconnect && self.privacyStatusReason != "local_exit"
+            let wasExtend = self.extendSessionActive
+            self.extendSessionActive = false
+            let shouldLock = self.privacyLockOnDisconnect && self.privacyStatusReason != "local_exit" && !wasExtend
             if shouldLock {
                 await PrivacyScreen.shared.lockAndDisableOnDisconnect()
                 self.privacyStatusReason = "session_end"

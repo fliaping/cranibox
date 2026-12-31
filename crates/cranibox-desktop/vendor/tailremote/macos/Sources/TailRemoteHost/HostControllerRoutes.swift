@@ -161,6 +161,7 @@ extension HostController {
         let trace: Bool
         let switchDirection: Bool
         let clientID: String?
+        let extendMode: Bool
     }
 
     @inline(never)
@@ -198,13 +199,14 @@ extension HostController {
         let switchDirection = (try JSONObject.optBool(o, "switchDirection") == true) && !req.direct
         let rawClientID = try JSONObject.optString(o, "clientId")?.trimmingCharacters(in: .whitespacesAndNewlines)
         let clientID: String? = rawClientID.flatMap { $0.isEmpty ? nil : String($0.prefix(64)) }
+        let extendMode = try JSONObject.optBool(o, "extendMode") == true
         return ParsedOffer(
             sdp: sdp, display: display, fps: fps, audio: audio,
             dataSaver: TailRTCSession.tailVisionEnabled ? try JSONObject.optBool(o, "dataSaver") ?? false : false,
             maxBitrateMbps: maxBitrateMbps, showCursor: showCursor,
             codec: codec, preferredCodec: preferredCodec, hdr: hdr, hevcLevel: hevcLevel,
             maxCaptureSize: maxCaptureSize, trace: trace, switchDirection: switchDirection,
-            clientID: clientID
+            clientID: clientID, extendMode: extendMode
         )
     }
 
@@ -226,7 +228,9 @@ extension HostController {
             media.lastSessionError = error.localizedDescription
             throw error
         }
-        let autoPrivacy = (media.sessionCount == 0) && shouldAutoEnablePrivacyScreen() && !privacyScreenEnabled()
+        // [CraniBox] Extended-display mode keeps the host's physical display usable (no privacy curtain or disconnect lock).
+        extendSessionActive = parsed.extendMode
+        let autoPrivacy = !parsed.extendMode && (media.sessionCount == 0) && shouldAutoEnablePrivacyScreen() && !privacyScreenEnabled()
         var autoPrivacyApplied = false
         if autoPrivacy {
             do {

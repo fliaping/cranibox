@@ -40,7 +40,7 @@ static void select_audio(const sdp_audio_t *audio, tailrtc_sdp_offer_t *out)
 {
     if (!audio->opus) return;
     out->audio_pt = (uint8_t)audio->opus;
-    char pair[8];
+    char pair[24];
     snprintf(pair, sizeof(pair), "%u/%u", audio->opus, audio->opus);
     for (unsigned pt = 1; pt < 128; pt++) {
         if (audio->red[pt] && pt != audio->opus && strcmp(audio->fmtp[pt], pair) == 0) {

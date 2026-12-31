@@ -21,6 +21,7 @@ const ALLOWED_CURSOR_SHAPES = new Set([
 
 export function initSession({
   touchViewer,
+  extendMode = false,
   getHost,
   getDisplay,
   getPrefs,
@@ -624,6 +625,7 @@ export function initSession({
         audio: prefs.audio,
         showCursor: false,
         clientId: getClientId(),
+        ...(extendMode ? { extendMode: true } : {}),
       };
       if (negotiated) {
         request.desktopWidth = desktop.width;

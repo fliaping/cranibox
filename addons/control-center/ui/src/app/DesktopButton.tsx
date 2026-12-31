@@ -1,5 +1,6 @@
-import { AppWindow, ChevronDown, Globe, Monitor } from "lucide-react";
+import { AppWindow, ChevronDown, Globe, Monitor, MonitorUp } from "lucide-react";
 import { TerminalMenu as ActionMenu } from "../terminal/TerminalMenu";
+import { openExtendScreen } from "./ExtendScreen";
 import { inAndroidApp } from "./shell";
 import { useApp } from "./store";
 import { useOpenDesktop } from "./useOpenDesktop";
@@ -42,6 +43,9 @@ export function DesktopButton({ node, variant = "detail", disabled, onWindow, on
       </button>
       <button type="button" role="menuitem" disabled={disabled} onClick={openBrowser}>
         <Globe size={16} aria-hidden="true" />{t("在浏览器中打开", "Open in browser")}
+      </button>
+      <button type="button" role="menuitem" disabled={disabled} onClick={() => openExtendScreen(node)}>
+        <MonitorUp size={16} aria-hidden="true" />{t("将本机屏幕扩展到此设备", "Extend this screen here")}
       </button>
     </ActionMenu>
   </div>;

@@ -124,6 +124,7 @@ struct Entry {
     owner: String,
     prefix: String,
     page: crate::web::desktop_page::Page,
+    initial_query: Option<String>,
     expires: Instant,
     claimed: bool,
     cancel: CancellationToken,
@@ -132,6 +133,7 @@ struct Entry {
 pub struct Access {
     pub owner: String,
     pub page: crate::web::desktop_page::Page,
+    pub initial_query: Option<String>,
     pub cancel: CancellationToken,
 }
 
@@ -146,6 +148,15 @@ impl Hub {
         &self,
         owner: String,
         page: crate::web::desktop_page::Page,
+    ) -> Result<Invitation> {
+        self.issue_desktop_with_query(owner, page, None).await
+    }
+
+    pub async fn issue_desktop_with_query(
+        &self,
+        owner: String,
+        page: crate::web::desktop_page::Page,
+        initial_query: Option<String>,
     ) -> Result<Invitation> {
         ensure!(!self.stop.is_cancelled(), "Desktop page gateway stopped");
         let prefix = format!("/cranibox-app-{}-page/", Uuid::new_v4());
@@ -165,6 +176,7 @@ impl Hub {
                 owner,
                 prefix: prefix.clone(),
                 page,
+                initial_query,
                 expires: Instant::now() + Duration::from_secs(30),
                 claimed: false,
                 cancel: self.stop.child_token(),
@@ -192,6 +204,7 @@ impl Hub {
         let access = Access {
             owner: entry.owner.clone(),
             page: entry.page.clone(),
+            initial_query: entry.initial_query.clone(),
             cancel: entry.cancel.clone(),
         };
         entries.insert(cookie.clone(), entry);
@@ -213,6 +226,7 @@ impl Hub {
         Ok(Access {
             owner: entry.owner.clone(),
             page: entry.page.clone(),
+            initial_query: entry.initial_query.clone(),
             cancel: entry.cancel.clone(),
         })
     }
@@ -256,7 +270,20 @@ pub fn cookie(headers: &HeaderMap) -> Option<&str> {
 }
 
 pub fn claimed_response(prefix: &str, cookie: &str, secure: bool) -> Response {
-    let mut response = (StatusCode::SEE_OTHER, [("location", prefix)]).into_response();
+    claimed_response_at(prefix, None, cookie, secure)
+}
+
+pub fn claimed_response_at(
+    prefix: &str,
+    initial_query: Option<&str>,
+    cookie: &str,
+    secure: bool,
+) -> Response {
+    let location = match initial_query {
+        Some(q) if !q.is_empty() => format!("{prefix}?{q}"),
+        _ => prefix.to_owned(),
+    };
+    let mut response = (StatusCode::SEE_OTHER, [("location", location)]).into_response();
     let cookie = format!(
         "cranibox_application={cookie}; Path={prefix}; HttpOnly; SameSite=Strict{}",
         if secure { "; Secure" } else { "" }
@@ -271,6 +298,12 @@ pub fn claimed_response(prefix: &str, cookie: &str, secure: bool) -> Response {
         .headers_mut()
         .insert("referrer-policy", HeaderValue::from_static("no-referrer"));
     response
+}
+
+static SHARED_GATEWAY: tokio::sync::OnceCell<Gateway> = tokio::sync::OnceCell::const_new();
+
+pub async fn shared_gateway() -> Result<&'static Gateway> {
+    SHARED_GATEWAY.get_or_try_init(Gateway::start).await
 }
 
 /// Native clients use a separate ephemeral loopback origin, owned by the process.
@@ -317,9 +350,20 @@ impl Gateway {
 
     /// A shared desktop's own web page; the URL works once, in any local browser.
     pub async fn open_desktop(&self, page: crate::web::desktop_page::Page) -> Result<String> {
+        self.open_desktop_with_query(page, None).await
+    }
+
+    pub async fn open_desktop_with_query(
+        &self,
+        page: crate::web::desktop_page::Page,
+        initial_query: Option<String>,
+    ) -> Result<String> {
         page.enable_native_clipboard();
         self.hub.retain(&HashSet::from(["native".into()])).await;
-        let invitation = self.hub.issue_desktop("native".into(), page).await?;
+        let invitation = self
+            .hub
+            .issue_desktop_with_query("native".into(), page, initial_query)
+            .await?;
         Ok(format!(
             "{}{}?open={}",
             self.origin, invitation.prefix, invitation.ticket
@@ -347,8 +391,13 @@ async fn native_request(
                     request.method() == "GET" && parameters.len() == 1,
                     "Invalid desktop page link"
                 );
-                let (cookie, _) = hub.claim(&parameters[0].1, &prefix).await?;
-                return Ok(claimed_response(&prefix, &cookie, false));
+                let (cookie, access) = hub.claim(&parameters[0].1, &prefix).await?;
+                return Ok(claimed_response_at(
+                    &prefix,
+                    access.initial_query.as_deref(),
+                    &cookie,
+                    false,
+                ));
             }
         }
         let request_origin = request

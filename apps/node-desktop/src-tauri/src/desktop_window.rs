@@ -28,21 +28,43 @@ pub(super) fn show(app: &tauri::AppHandle, body: &Value, create: bool) -> Result
         agent_workspace_runtime::protocol::valid_node_id(node),
         "Invalid desktop node"
     );
-    let label = format!("desktop-{node}");
+    let extend = body["extend"].as_bool().unwrap_or(false);
+    let fullscreen = body["fullscreen"].as_bool().unwrap_or(false);
+    let label = if extend {
+        format!("extend-{node}")
+    } else {
+        format!("desktop-{node}")
+    };
     if let Some(window) = app.get_webview_window(&label) {
         window.unminimize()?;
         window.show()?;
         window.set_focus()?;
+        if extend && fullscreen {
+            let _ = window.set_fullscreen(true);
+        }
     } else if create {
         let url = invitation(body["url"].as_str().unwrap_or_default())?;
         let origin = url.origin();
         let path = url.path().to_owned();
-        tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::External(url))
-            .title("Remote desktop · CraniBox")
+        let default_title = if extend {
+            "Extended display · CraniBox"
+        } else {
+            "Remote desktop · CraniBox"
+        };
+        let title = body["title"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(default_title);
+        let window = tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::External(url))
+            .title(title)
             .inner_size(1280.0, 800.0)
             .min_inner_size(480.0, 320.0)
             .on_navigation(move |next| next.origin() == origin && next.path().starts_with(&path))
             .build()?;
+        if extend && fullscreen {
+            let _ = window.set_fullscreen(true);
+        }
     } else {
         return Ok(Value::Bool(false));
     }

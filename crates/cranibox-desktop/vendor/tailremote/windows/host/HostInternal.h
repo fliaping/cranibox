@@ -63,6 +63,7 @@ struct HostState {
     bool privacyScreenDefault = true;
     bool privacyLockOnDisconnect = true;
     bool privacyUserDisabledInSession = false;
+    bool privacyExtendSession = false;
     bool privacyHadActiveSession = false;
     std::optional<std::chrono::steady_clock::time_point> privacyDisconnectSince;
     std::string privacyReason = "none";
