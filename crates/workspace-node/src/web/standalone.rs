@@ -587,14 +587,12 @@ async fn handle(ExtractState(state): ExtractState<State>, request: Request) -> R
     if content_type != "application/json" {
         return error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "JSON required");
     }
-    let limit = if path == "/api/shell"
-        || path == "/api/desktop/page"
-        || path == "/api/desktop/extend"
-    {
-        Some(16384)
-    } else {
-        Services::limit(&path)
-    };
+    let limit =
+        if path == "/api/shell" || path == "/api/desktop/page" || path == "/api/desktop/extend" {
+            Some(16384)
+        } else {
+            Services::limit(&path)
+        };
     let Some(limit) = limit else {
         return error(StatusCode::NOT_FOUND, "Not found");
     };

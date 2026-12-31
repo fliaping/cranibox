@@ -14,8 +14,8 @@ android {
         applicationId = "com.cranibox.node"
         minSdk = 31
         targetSdk = 35
-        versionCode = 11
-        versionName = System.getenv("CRANIBOX_BUILD_VERSION")?.takeIf { it.isNotBlank() } ?: "1.3.2"
+        versionCode = 12
+        versionName = System.getenv("CRANIBOX_BUILD_VERSION")?.takeIf { it.isNotBlank() } ?: "1.3.3"
         ndk { abiFilters += "arm64-v8a" }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
