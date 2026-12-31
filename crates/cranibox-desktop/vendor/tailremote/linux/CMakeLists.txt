@@ -63,8 +63,8 @@ set(TR_SHARED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../shared")
 add_library(tailhttp STATIC
   src/tailhttp/tailhttp_io.c
   src/tailhttp/tailhttp.c
-  src/tailhttp/tailhttp_proto.c
-  src/tailhttp/tailhttp_files.c
+  src/tailhttp/tailhttp_request.c
+  src/tailhttp/tailhttp_response.c
 )
 target_include_directories(tailhttp PUBLIC src/tailhttp src PRIVATE "${TR_SHARED_DIR}")
 target_compile_definitions(tailhttp PRIVATE _GNU_SOURCE)
@@ -81,7 +81,7 @@ add_library(tailremote_host STATIC
   src/tr_proc.c
   src/util/tr_proc_spawn.c
   src/util/tr_curl.c
-  src/tr_diag.c
+  src/util/tr_diag.c
   src/util/tr_hypr.c
   src/tr_settings.c
   src/tr_omarchy.c

@@ -427,8 +427,6 @@ ClipboardTextStatus decodeBoundedUtf16ToUtf8(const wchar_t* wptr, size_t maxWcha
 
 } // namespace transfer_detail
 
-namespace {
-
 void Transfer::syncSequence() {
     std::lock_guard lock(mutex_);
     lastSeq_ = GetClipboardSequenceNumber();

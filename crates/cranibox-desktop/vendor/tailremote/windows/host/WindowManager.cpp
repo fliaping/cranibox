@@ -123,11 +123,13 @@ bool placeHwndOnDisplay(HWND hwnd, const Display& target, int cascadeIndex, bool
         h = std::clamp<int>(cur.bottom - cur.top, 240, std::max(240, workH - 16));
     }
 
+    const int workLeft = static_cast<int>(work.left);
+    const int workTop = static_cast<int>(work.top);
     const int offset = (cascadeIndex % 6) * 28;
-    const int maxX = work.left + std::max(0, workW - w);
-    const int maxY = work.top + std::max(0, workH - h);
-    const int x = std::min(maxX, work.left + std::max(0, (workW - w) / 2) + offset);
-    const int y = std::min(maxY, work.top + std::max(0, (workH - h) / 2) + offset);
+    const int maxX = workLeft + std::max(0, workW - w);
+    const int maxY = workTop + std::max(0, workH - h);
+    const int x = std::min(maxX, workLeft + std::max(0, (workW - w) / 2) + offset);
+    const int y = std::min(maxY, workTop + std::max(0, (workH - h) / 2) + offset);
 
     const UINT flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
     if (!SetWindowPos(hwnd, nullptr, x, y, w, h, flags)) {

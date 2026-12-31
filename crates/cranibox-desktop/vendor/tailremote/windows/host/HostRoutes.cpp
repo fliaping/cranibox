@@ -896,7 +896,6 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
     auto serveIndexHtml = [&, web, isDirect, buildStatusDoc](const Req& r, Res& res) {
         const bool allowInline = !isDirect || !r.authorizationId.empty();
         if (allowInline && r.method == "GET") {
-            if (!test) updaterMgr.checkIfStale(resolvedLanguage(), skippedUpdateVersion());
             std::string html = readSmallFile(fs::join(web, L"index.html"));
             auto pos = html.find("<script");
             if (!html.empty() && pos != std::string::npos) {
