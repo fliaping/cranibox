@@ -17,7 +17,7 @@ function ModeControl({ label, value, disabled, change }: { label: string; value?
 /** What one paired device may do here. A device without saved settings shows the defaults
  * (messages only), which saving turns into its own settings. */
 function PeerModes({ node }: { node: string }) {
-  const { t, api, access, accessError, refresh } = useApp();
+  const { t, api, access, accessError, serviceState, refresh } = useApp();
   const peer = access?.peers.find(peer => peer.node === node);
   const [draft, setDraft] = useState<Modes | null>(null), [saving, setSaving] = useState(false), [error, setError] = useState(''), [saved, setSaved] = useState(false);
   const modes = draft || (access ? { ...defaultModes, ...peer?.capabilities } : undefined);
@@ -29,7 +29,9 @@ function PeerModes({ node }: { node: string }) {
     catch (problem) { setError(problem instanceof Error ? problem.message : String(problem)); }
     finally { setSaving(false); }
   }
-  if (!modes) return <Alert action={<button className="cx-btn small" onClick={() => void refresh()}>{t('重试', 'Retry')}</button>}>{accessError || t('正在读取访问设置…', 'Loading access settings…')}</Alert>;
+  if (!modes) return serviceState.kind === 'restarting'
+    ? <p className="cx-muted" role="status">{t('正在重新连接本机服务…', 'Reconnecting to this device’s service…')}</p>
+    : <Alert action={<button className="cx-btn small" onClick={() => void refresh()}>{t('重试', 'Retry')}</button>}>{accessError || t('正在读取访问设置…', 'Loading access settings…')}</Alert>;
   return <>
     {groups.map(group => <section className="cx-access-group" key={group.id} aria-label={t(group.zh, group.en)}>
       <div className="cx-between"><strong>{t(group.zh, group.en)}</strong><ModeControl label={t(group.zh, group.en)} value={group.caps.every(cap => modes[cap] === modes[group.caps[0]]) ? modes[group.caps[0]] : undefined} disabled={saving} change={mode => change(group.caps, mode)} /></div>
@@ -500,7 +502,7 @@ function waitMessage(wait: AccessWait, name: string, t: (zh: string, en: string)
 }
 
 export function AccessSurfaces() {
-  const { t, api, access, accessError, refresh } = useApp(), { displayName } = useTerminalDevices();
+  const { t, api, access, accessError, serviceState, refresh } = useApp(), { displayName } = useTerminalDevices();
   const [now, setNow] = useState(Date.now()), [error, setError] = useState(''), [busy, setBusy] = useState(false), [decided, setDecided] = useState<string[]>([]);
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, []);
   const pending = (access?.pending || []).filter(request => request.expires_at * 1000 > now && !decided.includes(request.id)).sort((a, b) => a.created_at - b.created_at || a.id.localeCompare(b.id));
@@ -520,7 +522,7 @@ export function AccessSurfaces() {
   const sessions = new Map<string, NonNullable<typeof access>['sessions']>();
   for (const session of access?.sessions || []) sessions.set(session.from, [...(sessions.get(session.from) || []), session]);
   return <div className="cx-access-surfaces">
-    {accessError && <Alert action={<button className="cx-btn small" onClick={() => void refresh()}>{t('重试', 'Retry')}</button>}>{t('无法读取访问状态：', 'Unable to read access status: ')}{accessError}</Alert>}
+    {serviceState.kind === 'online' && accessError && <Alert action={<button className="cx-btn small" onClick={() => void refresh()}>{t('重试', 'Retry')}</button>}>{t('无法读取访问状态：', 'Unable to read access status: ')}{accessError}</Alert>}
     {pending.length > 0 && <div className="cx-access-banner" role="status">{t(pending.length + ' 个访问请求等待你批准', pending.length + ' access request(s) need your approval')}</div>}
     {!!sessions.size && <div className="cx-access-banner" role="status"><span>{[...sessions].map(([node, items]) => t(displayName(node) + ' 正在使用 ', displayName(node) + ' is using ') + [...new Set(items.map(item => capabilityName(item.capability, t)))].join(' · ')).join('；')}</span><div className="cx-actions"><button className="cx-btn small danger" disabled={busy} onClick={async () => { setBusy(true); try { await api.call('POST', '/access/revoke', {}); await refresh(); } catch (problem) { setError(String(problem)); } finally { setBusy(false); } }}>{t('全部断开', 'Disconnect all')}</button><Link className="cx-btn small" to="/app/access-log">{t('操作记录', 'Operation log')}</Link></div></div>}
     {error && !pending.length && <Alert>{error}</Alert>}

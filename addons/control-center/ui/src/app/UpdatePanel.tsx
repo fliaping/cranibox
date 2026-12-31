@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { RemoteApprovalDialog, useRemote } from "../access/Remote";
 import { accessWaits, subscribeAccessWaits } from "../access/request";
 import type { NodeUpdate, UpdateAccepted, UpdateAdopted, UpdateChannel, UpdatePhase, UpdateRequest, UpdateSource, UpdateStatus } from "../types";
+import { isConnectionLoss } from "../personal/api";
 import { inShell, shellCall } from "./shell";
 import { store, stored, useApp } from "./store";
 import { Alert, Card, Pill, Sheet } from "./ui";
@@ -88,7 +89,7 @@ export function UpdatePanel({ node }: { node: string }) {
   return <DeviceUpdates key={node} node={node} />;
 }
 function DeviceUpdates({ node }: { node: string }) {
-  const { api, t, devices } = useApp();
+  const { api, t, devices, markServiceRestarting } = useApp();
   const targetName = devices.find(d => d.node_id === node)?.name;
   const [data, setData] = useState<NodeUpdate | null>(null), [status, setStatus] = useState<UpdateStatus | null>(null);
   const channelKey = "cranibox.update.channel." + node, sourceKey = "cranibox.update.source." + node;
@@ -160,6 +161,7 @@ function DeviceUpdates({ node }: { node: string }) {
       // A rollback restarts into the previous version the same way.
       if (phase === "activated" || phase === "done" || phase === "rolled_back" || !current) {
         setRestarting(true);
+        if (node === "self") markServiceRestarting("updating");
         try {
           const value = await api.call<NodeUpdate>("GET", path);
           if (stopped) return;
@@ -184,8 +186,10 @@ function DeviceUpdates({ node }: { node: string }) {
         if (stopped) return;
         const activating = phase === "activated" || phase === "done" || phase === "rolled_back";
         // A full update closes this window with the app; a lost connection is expected.
-        setRestarting(activating || watch!.full);
-        setError(activating || watch!.full ? "" : pollError);
+        const expectRestart = activating || watch!.full || (node === "self" && isConnectionLoss(pollError));
+        setRestarting(expectRestart);
+        if (expectRestart && node === "self") markServiceRestarting("updating");
+        setError(expectRestart ? "" : pollError);
       }
       if (!stopped) timer = setTimeout(() => void poll(), 2000);
     }
@@ -218,7 +222,11 @@ function DeviceUpdates({ node }: { node: string }) {
         if (!alive.current) return;
         if (result.needs_restart) {
           setRestartNeeded(true);
-          if (inShell()) { await shellCall("restart"); if (alive.current) setRestarting(true); }
+          if (inShell()) {
+            if (node === "self") markServiceRestarting("restarting");
+            await shellCall("restart");
+            if (alive.current) setRestarting(true);
+          }
         } else await load();
       }
     } catch (problem) { if (alive.current) setError(message(problem)); }

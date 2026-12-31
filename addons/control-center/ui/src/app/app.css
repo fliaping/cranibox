@@ -137,6 +137,8 @@ kbd { font: 500 11px/1 var(--font); padding: 3px 5px; border-radius: 5px; border
 .cx-status .cx-dot { width: 7px; height: 7px; box-shadow: none; }
 .cx-status.connected .cx-dot { background: var(--good); }
 .cx-status.attention .cx-dot, .cx-status.no_models .cx-dot, .cx-status.local .cx-dot { background: var(--warn); }
+.cx-status.reconnecting .cx-dot { background: var(--info); animation: cx-pulse 1.4s ease-in-out infinite; }
+@keyframes cx-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .4; transform: scale(.82); } }
 
 /* Empty, alerts, notices */
 .cx-empty { display: grid; justify-items: center; text-align: center; gap: var(--space-2); padding: var(--space-10) var(--space-5); border: 1px dashed var(--border-strong); border-radius: var(--radius-lg); color: var(--muted); }
@@ -150,6 +152,13 @@ kbd { font: 500 11px/1 var(--font); padding: 3px 5px; border-radius: 5px; border
 .cx-alert > span { flex: 1; min-width: 0; }
 .cx-notice { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); margin-bottom: var(--space-4); border-radius: var(--radius); background: var(--good-bg); color: var(--good); }
 .cx-notice > span { flex: 1; }
+.cx-service-banner { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); margin-bottom: var(--space-4); border-radius: var(--radius); border: 1px solid color-mix(in srgb, var(--info) 28%, var(--border)); background: var(--info-bg); color: var(--text); font-size: var(--text-sm); transition: background-color 200ms, border-color 200ms; }
+.cx-service-banner.warn { border-color: color-mix(in srgb, var(--warn) 38%, var(--border)); background: var(--warn-bg); }
+.cx-service-banner-icon { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; color: var(--info); }
+.cx-service-banner.warn .cx-service-banner-icon { color: var(--warn); }
+.cx-service-banner-copy { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.cx-service-banner-copy strong { font-weight: 600; color: var(--text); }
+.cx-service-banner-copy small { color: var(--muted); font-size: var(--text-xs); }
 .cx-error { color: var(--bad); font-size: var(--text-sm); }
 .cx-spin { animation: cx-spin 1s linear infinite; }
 @keyframes cx-spin { to { transform: rotate(360deg); } }

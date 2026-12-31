@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { Check, X } from 'lucide-react';
 import { useApp } from '../app/store';
 import { Alert, capabilityName, Card, Pill } from '../app/ui';
-import { ApiError, type Api } from '../personal/api';
+import { ApiError, isConnectionLoss, type Api } from '../personal/api';
 import { operationName, riskName, riskTone, type AccessRequest, type Approver, type RemoteDevice, type RemoteView } from './types';
 
 type T = (zh: string, en: string) => string;
@@ -14,7 +14,7 @@ const listeners = new Set<() => void>();
 async function load() {
   if (!source || document.hidden) return;
   try { current = await source.call<RemoteView>('GET', '/access/remote'); failure = ''; }
-  catch (problem) { failure = problem instanceof Error ? problem.message : String(problem); }
+  catch (problem) { if (!isConnectionLoss(problem)) failure = problem instanceof Error ? problem.message : String(problem); }
   listeners.forEach(listener => listener());
 }
 function onFocus() { void load(); }

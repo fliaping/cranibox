@@ -1,7 +1,7 @@
 import { useOpenDesktop } from "./useOpenDesktop";
 import { AccessLog, AccessSurfaces } from "../access/Access";
 import { RemoteApprovals, useRemote } from "../access/Remote";
-import { Activity, Bot, LayoutDashboard, PanelsTopLeft, History as HistoryIcon, ListChecks, Network, Fingerprint, PlugZap, SlidersHorizontal, MonitorSmartphone, ShieldCheck, Boxes, Globe, Inbox, Languages, Menu, Monitor, Moon, Plus, RefreshCw, Search, Settings as SettingsIcon, SquareTerminal, Sun, X, type LucideIcon } from "lucide-react";
+import { Activity, Bot, LayoutDashboard, PanelsTopLeft, History as HistoryIcon, ListChecks, LoaderCircle, Network, Fingerprint, PlugZap, SlidersHorizontal, MonitorSmartphone, ShieldCheck, Boxes, Globe, Inbox, Languages, Menu, Monitor, Moon, Plus, RefreshCw, Search, Settings as SettingsIcon, SquareTerminal, Sun, X, type LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Overlays } from "../overlays";
@@ -24,7 +24,7 @@ import { Approvals } from "./Inbox";
 import { PairingSheet } from "./Pairing";
 import { Palette, type Command } from "./Palette";
 import { SetupGuide } from "./Setup";
-import { resolvedTheme, stored, useApp } from "./store";
+import { resolvedTheme, stored, useApp, type ServiceState } from "./store";
 import { useTerminalNode } from "./targets";
 import { Alert, deviceIcon, DeviceIcon, Empty, Loading, PageHead, Sheet, StatusButton, SubTabs, Tabs, formatDeviceLabel, isThis, type TabItem, type Translate } from "./ui";
 import { agentNames } from "../personal/api";
@@ -98,10 +98,45 @@ function TerminalRoute() {
   }, []);
   return null;
 }
+function ServiceBanner({ state, t, onRetry }: { state: ServiceState; t: Translate; onRetry: () => Promise<void> }) {
+  const [now, setNow] = useState(() => Date.now());
+  const [retrying, setRetrying] = useState(false);
+  useEffect(() => {
+    if (state.kind !== "restarting") return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(timer);
+  }, [state]);
+  if (state.kind !== "restarting") return null;
+  const elapsed = Math.max(0, now - state.since);
+  // Avoid flashing a transient banner for sub-400ms reconnect blips unless an update/restart was explicitly triggered.
+  if (state.reason === "reconnecting" && elapsed < 400) return null;
+  const prolonged = elapsed >= 15000;
+  const title = prolonged
+    ? t("本机服务暂时无响应，仍在自动重连…", "This device’s service isn’t responding yet. Still reconnecting…")
+    : state.reason === "updating"
+      ? t("正在升级并重启本机服务…", "Upgrading and restarting this device’s service…")
+      : state.reason === "restarting"
+        ? t("本机服务正在重启…", "Restarting this device’s service…")
+        : t("正在重新连接本机服务…", "Reconnecting to this device’s service…");
+  const subtitle = prolonged
+    ? t("如果 CraniBox 已退出，请重新打开应用；服务恢复后界面会自动重连。", "If CraniBox was quit, reopen the app; this page will reconnect automatically once ready.")
+    : state.reason === "updating"
+      ? t("完成后会自动恢复连接，无需手动刷新。", "The interface will reconnect automatically once the update is ready.")
+      : t("重启或升级通常只需几秒钟，恢复后会自动同步最新状态。", "Restarts and updates usually take a few seconds and recover automatically.");
+  return <div className={"cx-service-banner" + (prolonged ? " warn" : "")} role="status" aria-live="polite">
+    <span className="cx-service-banner-icon" aria-hidden="true"><LoaderCircle className="cx-spin" size={18} /></span>
+    <div className="cx-service-banner-copy">
+      <strong>{title}</strong>
+      <small>{subtitle}</small>
+    </div>
+    {prolonged && <button className="cx-btn small" disabled={retrying} onClick={() => { setRetrying(true); void onRetry().finally(() => setRetrying(false)); }}>{retrying ? t("重连中…", "Retrying…") : t("立即重试", "Retry now")}</button>}
+  </div>;
+}
 const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K";
 export function Shell(_props: { chatUrl?: string }) {
   const openDesktop = useOpenDesktop();
-  const app = useApp(), { t, approvals, status, loading, error, notice, setNotice, refresh, theme, setTheme, locale, setLocale, devices, setPairing } = app;
+  const app = useApp(), { t, approvals, status, loading, error, notice, setNotice, refresh, serviceState, theme, setTheme, locale, setLocale, devices, setPairing } = app;
   const workspace = useWorkspace(), remote = useRemote();
   const location = useLocation(), navigate = useNavigate();
   const { openTerminal } = useTerminalWindow(), terminalNode = useTerminalNode();
@@ -211,7 +246,7 @@ export function Shell(_props: { chatUrl?: string }) {
       </nav>
       <div className="cx-sidebar-foot">
         <div className="cx-this">
-          <StatusButton status={status?.state === "no_models" ? { ...status, state: devices.some(device => !isThis(device) && device.online) ? "connected" : "local" } : status} t={t} onClick={() => setStatusOpen(true)} detail={pathSummary(devices, t)} />
+          <StatusButton status={status?.state === "no_models" ? { ...status, state: devices.some(device => !isThis(device) && device.online) ? "connected" : "local" } : status} t={t} onClick={() => setStatusOpen(true)} detail={pathSummary(devices, t)} reconnecting={serviceState.kind === "restarting" ? serviceState.reason : undefined} />
           <button className="cx-icon-btn small cx-lang" aria-label={t("切换到 English", "Switch to 中文")} title={t("语言", "Language")} onClick={() => setLocale(locale.startsWith("zh") ? "en" : "zh-cn")}><Languages size={15} aria-hidden="true" /></button>
           <button className="cx-icon-btn small" aria-label={dark ? t("切换浅色主题", "Switch to light theme") : t("切换深色主题", "Switch to dark theme")} title={t("主题", "Theme")} onClick={() => setTheme(dark ? "light" : "dark")}>{dark ? <Sun size={15} aria-hidden="true" /> : <Moon size={15} aria-hidden="true" />}</button>
         </div>
@@ -235,8 +270,9 @@ export function Shell(_props: { chatUrl?: string }) {
       </header>
       <AccessSurfaces />
       <main id="main-content" ref={main} tabIndex={-1} className="cx-content">
-        {error && <Alert action={<button className="cx-btn small" onClick={() => void refresh()}>{t("重试", "Retry")}</button>}>{error}</Alert>}
-        {inWorkspace && workspace.error && <Alert tone="warn" action={<button className="cx-btn small" onClick={workspace.refresh}>{t("重试", "Retry")}</button>}><strong>{t("无法获取最新状态", "Unable to get the latest status")}</strong> {workspace.error}{workspace.snapshot && " " + t("下方保留上次成功更新的数据。", "The last successful snapshot is shown below.")}</Alert>}
+        <ServiceBanner state={serviceState} t={t} onRetry={refresh} />
+        {serviceState.kind === "online" && error && <Alert action={<button className="cx-btn small" onClick={() => void refresh()}>{t("重试", "Retry")}</button>}>{error}</Alert>}
+        {serviceState.kind === "online" && inWorkspace && workspace.error && <Alert tone="warn" action={<button className="cx-btn small" onClick={workspace.refresh}>{t("重试", "Retry")}</button>}><strong>{t("无法获取最新状态", "Unable to get the latest status")}</strong> {workspace.error}{workspace.snapshot && " " + t("下方保留上次成功更新的数据。", "The last successful snapshot is shown below.")}</Alert>}
         {notice && <div className="cx-notice" role="status"><span>{notice}</span><button className="cx-icon-btn" aria-label={t("关闭通知", "Dismiss notification")} onClick={() => setNotice("")}><X size={16} aria-hidden="true" /></button></div>}
         {workspace.notice && <div className="cx-notice" role="status"><span>{workspace.notice.message}</span><button className="cx-icon-btn" aria-label={t("关闭通知", "Dismiss notice")} onClick={workspace.dismissNotice}><X size={16} aria-hidden="true" /></button></div>}
         {tabs.length > 0 && <Tabs label={t("分区", "Sections")} items={tabs.map(item => item.to === "/overview" ? { ...item, to: inWorkspace ? path : "/overview" } : item)} />}

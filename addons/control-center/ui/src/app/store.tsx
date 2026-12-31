@@ -1,10 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { Account, Agent, Api, Approval, Device, Model, Pill, Preset } from "../personal/api";
+import { isConnectionLoss, type Account, type Agent, type Api, type Approval, type Device, type Model, type Pill, type Preset } from "../personal/api";
 import { inShell, shellCall } from "./shell";
 import type { Translate } from "./ui";
 import type { Preferences } from "../types";
 import type { AccessView } from "../access/types";
 import { offlineNodes } from "../access/request";
+
+export type ServiceRestartReason = "updating" | "restarting" | "reconnecting";
+export type ServiceState =
+  | { kind: "online" }
+  | { kind: "restarting"; reason: ServiceRestartReason; since: number };
 
 export function stored(key: string, fallback: string) {
   try { return localStorage.getItem(key) || fallback; } catch { return fallback; }
@@ -28,6 +33,8 @@ export type AppState = {
   theme: Theme; setTheme: (theme: Theme) => void;
   status: Pill | null; devices: Device[]; approvals: Approval[]; agents: Agent[];
   access: AccessView | null; accessError: string;
+  serviceState: ServiceState;
+  markServiceRestarting: (reason: Exclude<ServiceRestartReason, "reconnecting">) => void;
   models: Model[]; accounts: Account[]; presets: Preset[];
   loading: boolean; error: string; busy: boolean; notice: string;
   setNotice: (value: string) => void; setError: (value: string) => void;
@@ -71,29 +78,99 @@ export function AppProvider({ api, language, openExternal, onLocale, children }:
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
   const [pairing, setPairing] = useState(false);
   const [access, setAccess] = useState<AccessView | null>(null), [accessError, setAccessError] = useState("");
+  const [serviceState, setServiceState] = useState<ServiceState>({ kind: "online" });
+  const serviceStateRef = useRef<ServiceState>({ kind: "online" });
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const updateServiceState = useCallback((next: ServiceState) => {
+    serviceStateRef.current = next;
+    setServiceState(next);
+  }, []);
+  const markServiceRestarting = useCallback((reason: Exclude<ServiceRestartReason, "reconnecting">) => {
+    setError("");
+    setAccessError("");
+    const current = serviceStateRef.current;
+    updateServiceState({
+      kind: "restarting",
+      reason,
+      since: current.kind === "restarting" ? current.since : Date.now(),
+    });
+  }, [updateServiceState]);
   const refreshing = useRef<Promise<void> | null>(null);
   const refresh = useCallback(() => {
     if (refreshing.current) return refreshing.current;
     const pending = (async () => {
+      let accessProblem: unknown = null;
       const results = await Promise.allSettled([
-        api.call<AccessView>("GET", "/access").then(value => { if (value && Array.isArray(value.peers)) { setAccess(value); setAccessError(""); } }).catch(problem => setAccessError(problem instanceof Error ? problem.message : String(problem))),
+        api.call<AccessView>("GET", "/access").then(value => {
+          if (value && Array.isArray(value.peers)) { setAccess(value); setAccessError(""); }
+        }).catch(problem => { accessProblem = problem; }),
         api.call<Pill>("GET", "/status").then(setStatus),
         api.call<Device[]>("GET", "/devices").then(setDevices),
         api.call<Approval[]>("GET", "/approvals").then(setApprovals),
         api.call<Agent[]>("GET", "/agents").then(setAgents),
       ]);
-      const failed = results.find(result => result.status === "rejected");
-      setError(failed?.status === "rejected" ? String(failed.reason instanceof Error ? failed.reason.message : failed.reason) : "");
+      const rejected = results.filter((result): result is PromiseRejectedResult => result.status === "rejected");
+      const allReasons: unknown[] = [...rejected.map(item => item.reason), ...(accessProblem ? [accessProblem] : [])];
+      const connectionLost = allReasons.length > 0 && allReasons.every(isConnectionLoss);
+      if (connectionLost) {
+        // Local service is restarting or temporarily unreachable: show calm unified status instead of raw "Load failed" alerts.
+        setError("");
+        setAccessError("");
+        const prev = serviceStateRef.current;
+        if (prev.kind !== "restarting") {
+          updateServiceState({ kind: "restarting", reason: "reconnecting", since: Date.now() });
+        }
+      } else {
+        const prev = serviceStateRef.current;
+        if (prev.kind === "restarting" && rejected.length === 0) {
+          const elapsed = Date.now() - prev.since;
+          updateServiceState({ kind: "online" });
+          if (elapsed >= 1200) {
+            const recovered = prev.reason === "updating"
+              ? t("本机服务已升级并恢复连接。", "This device’s service has updated and reconnected.")
+              : t("已重新连接到本机服务。", "Reconnected to this device’s service.");
+            setNotice(recovered);
+            clearTimeout(noticeTimerRef.current);
+            noticeTimerRef.current = setTimeout(() => {
+              setNotice(current => (current === recovered ? "" : current));
+            }, 4000);
+          }
+        }
+        if (accessProblem) {
+          setAccessError(isConnectionLoss(accessProblem) ? "" : accessProblem instanceof Error ? accessProblem.message : String(accessProblem));
+        }
+        const realFailure = rejected.find(result => !isConnectionLoss(result.reason));
+        setError(realFailure ? String(realFailure.reason instanceof Error ? realFailure.reason.message : realFailure.reason) : "");
+      }
       setLoading(false);
     })().finally(() => { refreshing.current = null; });
     refreshing.current = pending;
     return pending;
-  }, [api]);
+  }, [api, t, updateServiceState]);
+  useEffect(() => () => clearTimeout(noticeTimerRef.current), []);
   useEffect(() => {
     void refresh();
     const timer = setInterval(() => { if (!document.hidden) void refresh(); }, 10000);
     return () => clearInterval(timer);
   }, [refresh]);
+  // While reconnecting/restarting, probe quickly so the UI recovers immediately once the service is back.
+  useEffect(() => {
+    if (serviceState.kind !== "restarting") return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      if (!active) return;
+      const elapsed = Date.now() - serviceState.since;
+      const delay = elapsed < 15000 ? 1500 : 3000;
+      timer = setTimeout(() => {
+        if (!active) return;
+        if (document.hidden) { schedule(); return; }
+        void refresh().finally(schedule);
+      }, delay);
+    };
+    schedule();
+    return () => { active = false; clearTimeout(timer); };
+  }, [serviceState, refresh]);
   useEffect(() => api.subscribe?.(() => { void refresh(); }), [api, refresh]);
   useEffect(() => { offlineNodes.clear(); for (const device of devices) if (!device.online && !device.badges.includes("this")) offlineNodes.add(device.node_id); }, [devices]);
   useEffect(() => {
@@ -108,9 +185,18 @@ export function AppProvider({ api, language, openExternal, onLocale, children }:
   const run = useCallback(async (action: () => Promise<unknown>) => {
     setBusy(true); setError("");
     try { await action(); await refresh(); }
-    catch (problem) { setError(problem instanceof Error ? problem.message : String(problem)); }
+    catch (problem) {
+      if (isConnectionLoss(problem)) {
+        const prev = serviceStateRef.current;
+        if (prev.kind !== "restarting") {
+          updateServiceState({ kind: "restarting", reason: "reconnecting", since: Date.now() });
+        }
+      } else {
+        setError(problem instanceof Error ? problem.message : String(problem));
+      }
+    }
     finally { setBusy(false); }
-  }, [refresh]);
+  }, [refresh, updateServiceState]);
   const setLocale = useCallback((next: string) => {
     const system = next === "system";
     if (system) {
@@ -133,6 +219,7 @@ export function AppProvider({ api, language, openExternal, onLocale, children }:
     const thisDevice = peers.find(device => device.badges.includes("this"));
     return {
       api, t, locale, setLocale, theme, setTheme, status, devices: peers, approvals, agents, models, accounts, presets, access, accessError,
+      serviceState, markServiceRestarting,
       loading, error, busy, notice, setNotice, setError, refresh, run, thisDevice, pairing, setPairing,
       deviceName: node => peers.find(device => device.node_id === node)?.name || node,
       openExternal: async url => {
@@ -141,6 +228,6 @@ export function AppProvider({ api, language, openExternal, onLocale, children }:
         else window.open(url, "_blank", "noopener,noreferrer");
       },
     };
-  }, [api, t, locale, setLocale, theme, setTheme, status, devices, approvals, agents, models, accounts, presets, access, accessError, loading, error, busy, notice, refresh, run, openExternal, pairing]);
+  }, [api, t, locale, setLocale, theme, setTheme, status, devices, approvals, agents, models, accounts, presets, access, accessError, serviceState, markServiceRestarting, loading, error, busy, notice, refresh, run, openExternal, pairing]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

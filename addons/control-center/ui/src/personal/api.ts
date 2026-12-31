@@ -162,6 +162,18 @@ export class ApiError extends Error {
 export const notAvailable = (error: unknown) =>
   error instanceof ApiError &&
   (error.status === 404 || error.status === 405 || error.code === "not_found");
+/** True when a request failed because the local node server is temporarily unreachable
+ *  (for example while restarting or upgrading) rather than returning an application error. */
+export function isConnectionLoss(problem: unknown): boolean {
+  if (!problem) return false;
+  if (problem instanceof ApiError) {
+    return problem.status === 0 || problem.status === 502 || problem.status === 503 || problem.status === 504;
+  }
+  if (problem instanceof DOMException && problem.name === "AbortError") return false;
+  const text = (problem instanceof Error ? problem.message : String(problem)).trim();
+  return /^(load failed|failed to fetch|networkerror|network request failed|fetch failed|the internet connection appears to be offline)/i.test(text)
+    || /failed to fetch|load failed|networkerror|econnrefused|econnreset|err_connection/i.test(text);
+}
 export const agentNames: Record<string, string> = {
   "deepseek-harness": "DeepSeek Harness",
   codex: "Codex",
@@ -201,9 +213,30 @@ export function httpApi(csrf: string): Api {
     },
     subscribe(refresh) {
       const events = new EventSource("/api/v1/app/events");
+      let unloading = false;
+      let dropped = false;
+      let dropTimer: ReturnType<typeof setTimeout> | undefined;
+      const onUnload = () => { unloading = true; clearTimeout(dropTimer); };
+      window.addEventListener("beforeunload", onUnload);
+      window.addEventListener("pagehide", onUnload);
       for (const type of ["status", "approval", "device", "account", "access"])
         events.addEventListener(type, refresh);
-      return () => events.close();
+      events.onopen = () => {
+        clearTimeout(dropTimer);
+        if (dropped) { dropped = false; refresh(); }
+      };
+      events.onerror = () => {
+        if (unloading || document.hidden) return;
+        dropped = true;
+        clearTimeout(dropTimer);
+        dropTimer = setTimeout(() => { if (!unloading && dropped) refresh(); }, 1200);
+      };
+      return () => {
+        clearTimeout(dropTimer);
+        window.removeEventListener("beforeunload", onUnload);
+        window.removeEventListener("pagehide", onUnload);
+        events.close();
+      };
     },
   };
 }

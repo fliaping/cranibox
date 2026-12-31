@@ -1,5 +1,6 @@
 import { createContext,useCallback,useContext,useEffect,useRef,useState,type ReactNode } from 'react';
 import { accessFetch, offlineNodes, signInAgain, type AccessFetchOptions } from './access/request';
+import { isConnectionLoss } from './personal/api';
 import type { PollState,Snapshot } from './types';
 import { useTerminalWindow } from './terminal/TerminalWindowContext';
 
@@ -105,7 +106,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       } catch (problem) {
         // A node without the container workspace has no poll route: stop asking.
         if (problem instanceof RequestError && (problem.status === 404 || problem.status === 405)) { active = false; setAvailable(false); controller?.abort(); return; }
-        if (active) setError(problem instanceof Error ? problem.message : String(problem));
+        if (active) setError(isConnectionLoss(problem) ? t('正在重新连接本机服务…', 'Reconnecting to this device’s service…') : problem instanceof Error ? problem.message : String(problem));
       }
       finally {
         polling = false;
@@ -134,7 +135,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           }
         }
       } catch (problem) {
-        if (active && !document.hidden) setError(problem instanceof Error ? problem.message : String(problem));
+        if (active && !document.hidden) setError(isConnectionLoss(problem) ? t('正在重新连接本机服务…', 'Reconnecting to this device’s service…') : problem instanceof Error ? problem.message : String(problem));
       } finally {
         live = false; connecting = false;
         if (active) { void poll(); clearTimeout(reconnect); reconnect = setTimeout(() => void connect(), document.hidden ? 5000 : controller?.signal.aborted ? 0 : 5000); }
