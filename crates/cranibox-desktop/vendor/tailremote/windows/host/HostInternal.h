@@ -52,6 +52,9 @@ struct HostState {
     Rtc rtc;
     Transfer transfer;
     PrivacyScreen privacyScreen;
+    bool privacyScreenDefault = true;
+    bool privacyUserDisabledInSession = false;
+    std::string privacyReason = "none";
     SessionMap sessions;
     bool restorePending = false;
     std::optional<std::chrono::steady_clock::time_point> idleSince;

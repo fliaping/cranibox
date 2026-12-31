@@ -215,6 +215,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
         }
         int rejectStatus = 0;
         const char* rejectMsg = nullptr;
+        bool wasEmpty = false;
         {
             std::lock_guard lock(mutex);
             if (survivingSessions() >= 8) {
@@ -224,6 +225,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
                 rejectStatus = 401;
                 rejectMsg = "Authentication required.";
             } else {
+                wasEmpty = sessions.empty();
                 sessions.emplace(key, Active{owner, clientId, hostIPs, isDirect, session});
                 idleSince.reset();
             }
@@ -303,9 +305,25 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
             for (const auto& s : displaced) s->sendMessage(msg);
             displaced.clear();
         }
+        bool shouldAutoEnablePrivacy = false;
+        {
+            std::lock_guard lock(mutex);
+            shouldAutoEnablePrivacy = wasEmpty && !test && state.privacyScreenDefault
+                && !state.privacyUserDisabledInSession
+                && !state.privacyScreen.isEnabled()
+                && !state.privacyScreen.withinLocalExitGrace(60000);
+        }
+        if (shouldAutoEnablePrivacy) {
+            std::string ignored;
+            if (state.privacyScreen.setEnabled(true, &ignored)) {
+                std::lock_guard lock(mutex);
+                state.privacyReason = "auto";
+            }
+        }
         auto doc = MutJsonDoc::object();
         doc.root().set("sessionID", key)
-                  .set("sdp", sdp);
+                  .set("sdp", sdp)
+                  .set("privacyScreen", state.privacyScreen.isEnabled());
         reply(res, doc);
     });
     auto sessionRoute = [&, ownerOf](const Req& r, Res& res) {
@@ -332,7 +350,22 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
                 sessions.erase(i);
             }
         }
-        if (r.method == "DELETE") return replyEmpty(res);
+        if (r.method == "DELETE") {
+            bool nowEmpty = false;
+            {
+                std::lock_guard lock(mutex);
+                nowEmpty = sessions.empty();
+                if (nowEmpty) {
+                    state.privacyUserDisabledInSession = false;
+                }
+            }
+            if (nowEmpty && state.privacyScreen.isEnabled()) {
+                state.privacyScreen.setEnabled(false);
+                std::lock_guard lock(mutex);
+                state.privacyReason = "session_end";
+            }
+            return replyEmpty(res);
+        }
         if (r.method == "POST" && r.path.ends_with("/stream")) {
             const auto bodyDoc = parseBody(r.body);
             if (!bodyDoc) return replyError(res, "Invalid JSON body", 400);

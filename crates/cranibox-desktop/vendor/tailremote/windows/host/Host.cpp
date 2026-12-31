@@ -495,8 +495,18 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                         }
                     }
                 }
-                if (!hasSessions && state.privacyScreen.isEnabled()) {
-                    state.privacyScreen.setEnabled(false);
+                if (!hasSessions) {
+                    {
+                        std::lock_guard lock(mutex);
+                        if (sessions.empty()) {
+                            state.privacyUserDisabledInSession = false;
+                        }
+                    }
+                    if (state.privacyScreen.isEnabled()) {
+                        state.privacyScreen.setEnabled(false);
+                        std::lock_guard lock(mutex);
+                        state.privacyReason = "session_end";
+                    }
                 }
                 if (shouldRestore) {
                     std::lock_guard modeLock(state.displayModeMutex);

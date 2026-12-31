@@ -1,28 +1,43 @@
 import AppKit
 import CoreGraphics
+import Darwin
 import Foundation
 
-/// Full-screen black privacy curtain covering all physical macOS screens while a remote
-/// viewer operates the host. ScreenCaptureKit excludes these windows via `currentExcludedWindowIDs()`
-/// so the remote viewer continues seeing the real desktop, and `ignoresMouseEvents = true`
-/// lets injected remote input pass straight through.
+/// Full-screen black privacy curtain covering all *physical* macOS screens while a remote
+/// viewer operates the host. Virtual displays are deliberately never covered, and
+/// ScreenCaptureKit excludes these windows via `currentExcludedWindowIDs()` (with
+/// `sharingType = .readOnly` so `SCShareableContent` always enumerates them reliably).
+/// Physical mouse/keyboard input is not blocked (`ignoresMouseEvents = true`).
 ///
-/// State snapshots (`currentEnabled()`, `currentExcludedWindowIDs()`) are lock-protected
-/// and safe to call from any thread without hopping to `MainActor` (which avoids deadlocks
-/// in headless test harnesses where no Cocoa main runloop is pumping).
+/// Local exit requires system authentication: pressing `Ctrl+Option+Esc` or `Esc ×3`
+/// triggers the native macOS Lock Screen (`SACLockScreenImmediate`) *before* tearing down
+/// the black curtain, and only dismisses the curtain once macOS confirms the session is
+/// locked (fail-closed: if locking fails, the curtain remains active).
 final class PrivacyScreen: @unchecked Sendable {
     static let shared = PrivacyScreen()
+
+    private typealias LockScreenFn = @convention(c) () -> Int32
 
     private let stateLock = NSLock()
     private var enabledSnapshot: Bool = false
     private var excludedIDsSnapshot: Set<CGWindowID> = []
+    private var excludedDisplayIDSnapshot: CGDirectDisplayID?
+    private var lastLocalExitUptimeSnapshot: TimeInterval?
+    private var externalDisableHandler: (@Sendable () -> Void)?
 
     // Main-actor-only UI state.
     private var windows: [NSWindow] = []
     private var screenObserver: NSObjectProtocol?
     private var keyMonitor: Any?
     private var recentEscapeTimes: [TimeInterval] = []
-    private var externalDisableHandler: (@Sendable () -> Void)?
+    private var pendingLockExit: Bool = false
+    private var lockNotificationObserver: NSObjectProtocol?
+    private var lockPollTimer: Timer?
+    private var lockDeadlineUptime: TimeInterval = 0
+
+    // Injectable seams for deterministic unit tests.
+    var lockScreenOp: @Sendable () -> Bool = { PrivacyScreen.defaultLockMacOSScreen() }
+    var isScreenLockedOp: @Sendable () -> Bool = { PrivacyScreen.defaultIsSessionScreenLocked() }
 
     private init() {}
 
@@ -38,10 +53,42 @@ final class PrivacyScreen: @unchecked Sendable {
         return excludedIDsSnapshot
     }
 
+    func withinLocalExitGrace(seconds: TimeInterval = 60.0) -> Bool {
+        stateLock.lock()
+        let last = lastLocalExitUptimeSnapshot
+        stateLock.unlock()
+        guard let last else { return false }
+        return (ProcessInfo.processInfo.systemUptime - last) < seconds
+    }
+
+    func clearLocalExitGrace() {
+        stateLock.lock()
+        lastLocalExitUptimeSnapshot = nil
+        stateLock.unlock()
+    }
+
     func setExternalDisableHandler(_ handler: (@Sendable () -> Void)?) {
         stateLock.lock()
         externalDisableHandler = handler
         stateLock.unlock()
+    }
+
+    /// Updates the virtual display ID that should never be covered by the physical curtain.
+    func setExcludedDisplayID(_ displayID: CGDirectDisplayID?) {
+        let changed: Bool
+        let enabled: Bool
+        stateLock.lock()
+        changed = excludedDisplayIDSnapshot != displayID
+        excludedDisplayIDSnapshot = displayID
+        enabled = enabledSnapshot
+        stateLock.unlock()
+        if changed && enabled {
+            DispatchQueue.main.async { [self] in
+                if self.currentEnabled() {
+                    self.rebuildWindowsOnMain()
+                }
+            }
+        }
     }
 
     /// Toggles the privacy curtain on the main queue with a bounded wait so callers never
@@ -55,8 +102,12 @@ final class PrivacyScreen: @unchecked Sendable {
         }
     }
 
+    private static func onMainThread() -> Bool {
+        Thread.isMainThread
+    }
+
     private func runOnMainWithTimeout(seconds: Double, _ work: @escaping @Sendable () -> Void) async throws {
-        if Thread.isMainThread {
+        if Self.onMainThread() {
             work()
             return
         }
@@ -90,10 +141,12 @@ final class PrivacyScreen: @unchecked Sendable {
             return
         }
         if enabled {
+            cancelPendingLockExitOnMain()
             setEnabledSnapshot(true)
             rebuildWindowsOnMain()
             installObserversOnMain()
         } else {
+            cancelPendingLockExitOnMain()
             setEnabledSnapshot(false)
             removeObserversOnMain()
             closeWindowsOnMain()
@@ -112,17 +165,48 @@ final class PrivacyScreen: @unchecked Sendable {
         stateLock.unlock()
     }
 
+    private func currentExcludedDisplayID() -> CGDirectDisplayID? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return excludedDisplayIDSnapshot
+    }
+
+    private static func displayID(for screen: NSScreen) -> CGDirectDisplayID? {
+        guard let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+            return nil
+        }
+        return CGDirectDisplayID(num.uint32Value)
+    }
+
+    private static func exitHintText() -> String {
+        let lang = Locale.preferredLanguages.first?.lowercased() ?? ""
+        if lang.hasPrefix("zh-hant") || lang.hasPrefix("zh-tw") || lang.hasPrefix("zh-hk") {
+            return "CraniBox 隱私螢幕已開啟 · 按 ⌃⌥Esc 或連按 3 次 Esc 鎖屏認證退出"
+        }
+        if lang.hasPrefix("zh") {
+            return "CraniBox 隐私屏已开启 · 按 ⌃⌥Esc 或连按 3 次 Esc 锁屏认证退出"
+        }
+        return "CraniBox Privacy Screen Active · Press ⌃⌥Esc or Esc ×3 to lock & exit"
+    }
+
     private func rebuildWindowsOnMain() {
         closeWindowsOnMain()
         guard currentEnabled() else { return }
         _ = NSApplication.shared
-        let screens = NSScreen.screens
-        guard !screens.isEmpty else { return }
+        let virtualID = currentExcludedDisplayID()
+        let physicalScreens = NSScreen.screens.filter { screen in
+            guard let virtualID, let sid = Self.displayID(for: screen) else { return true }
+            return sid != virtualID
+        }
+        // Headless / virtual-only Macs have 0 physical displays to black out; keep privacy
+        // enabled so any physical display attached later is covered immediately.
+        guard !physicalScreens.isEmpty else { return }
         let curtainLevel = NSWindow.Level(rawValue: Int(CGShieldingWindowLevel()) + 1)
+        let hintText = Self.exitHintText()
         var created: [NSWindow] = []
         var ids = Set<CGWindowID>()
-        created.reserveCapacity(screens.count)
-        for screen in screens {
+        created.reserveCapacity(physicalScreens.count)
+        for screen in physicalScreens {
             let window = NSWindow(
                 contentRect: screen.frame,
                 styleMask: [.borderless],
@@ -139,7 +223,32 @@ final class PrivacyScreen: @unchecked Sendable {
             window.ignoresMouseEvents = true
             window.isReleasedWhenClosed = false
             window.hidesOnDeactivate = false
-            window.sharingType = .none
+            // Use `.readOnly` so ScreenCaptureKit always enumerates this window ID and
+            // excludes it cleanly via SCContentFilter(display:excludingWindows:).
+            window.sharingType = .readOnly
+
+            let contentView = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
+            contentView.wantsLayer = true
+            contentView.layer?.backgroundColor = NSColor.black.cgColor
+            let label = NSTextField(labelWithString: hintText)
+            label.font = NSFont.systemFont(ofSize: 13, weight: .regular)
+            label.textColor = NSColor(white: 0.30, alpha: 1.0)
+            label.alignment = .center
+            label.backgroundColor = .clear
+            label.isBordered = false
+            label.isEditable = false
+            label.isSelectable = false
+            label.sizeToFit()
+            let labelWidth = min(screen.frame.width - 48, label.frame.width + 24)
+            label.frame = NSRect(
+                x: (screen.frame.width - labelWidth) / 2.0,
+                y: 28,
+                width: labelWidth,
+                height: max(22, label.frame.height + 4)
+            )
+            contentView.addSubview(label)
+            window.contentView = contentView
+
             window.orderFrontRegardless()
             if window.windowNumber > 0 {
                 ids.insert(CGWindowID(window.windowNumber))
@@ -174,14 +283,14 @@ final class PrivacyScreen: @unchecked Sendable {
         if keyMonitor == nil {
             recentEscapeTimes.removeAll()
             keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                // Local emergency exit: Ctrl + Option + Escape, or pressing Escape 3 times within 1.5s.
+                // Local authenticated exit: Ctrl + Option + Escape, or pressing Escape 3 times within 1.5s.
                 guard event.keyCode == 53 else { return }
                 let flags = event.modifierFlags.intersection([.control, .option, .command])
                 let chordExit = flags.contains([.control, .option])
                 DispatchQueue.main.async {
                     guard let self, self.currentEnabled() else { return }
                     if chordExit {
-                        self.triggerExternalDisableOnMain()
+                        self.requestAuthenticatedExitOnMain()
                         return
                     }
                     let now = ProcessInfo.processInfo.systemUptime
@@ -189,19 +298,78 @@ final class PrivacyScreen: @unchecked Sendable {
                     self.recentEscapeTimes.removeAll { now - $0 > 1.5 }
                     if self.recentEscapeTimes.count >= 3 {
                         self.recentEscapeTimes.removeAll()
-                        self.triggerExternalDisableOnMain()
+                        self.requestAuthenticatedExitOnMain()
                     }
                 }
             }
         }
     }
 
-    private func triggerExternalDisableOnMain() {
-        applyOnMain(false)
+    /// Triggers macOS system lock screen while keeping the black curtain up so zero frames
+    /// leak before authentication, and tears down the curtain only once the lock screen is
+    /// confirmed active (fail-closed if locking fails).
+    func requestAuthenticatedExitOnMain() {
+        guard currentEnabled(), !pendingLockExit else { return }
+        pendingLockExit = true
+        lockDeadlineUptime = ProcessInfo.processInfo.systemUptime + 3.5
+
+        lockNotificationObserver = DistributedNotificationCenter.default().addObserver(
+            forName: NSNotification.Name("com.apple.screenIsLocked"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.completeAuthenticatedExitOnMain()
+        }
+
+        let lockTriggered = lockScreenOp()
+        if !lockTriggered && !isScreenLockedOp() {
+            // Fail-closed: cannot verify system lock screen, keep privacy curtain active.
+            cancelPendingLockExitOnMain()
+            return
+        }
+
+        if isScreenLockedOp() {
+            completeAuthenticatedExitOnMain()
+            return
+        }
+
+        lockPollTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            if !self.currentEnabled() || !self.pendingLockExit {
+                self.cancelPendingLockExitOnMain()
+                return
+            }
+            if self.isScreenLockedOp() {
+                self.completeAuthenticatedExitOnMain()
+                return
+            }
+            if ProcessInfo.processInfo.systemUptime >= self.lockDeadlineUptime {
+                // Fail-closed: lock screen did not engage in time; keep curtain active.
+                self.cancelPendingLockExitOnMain()
+            }
+        }
+    }
+
+    private func completeAuthenticatedExitOnMain() {
+        guard pendingLockExit else { return }
+        cancelPendingLockExitOnMain()
+        guard currentEnabled() else { return }
         stateLock.lock()
+        lastLocalExitUptimeSnapshot = ProcessInfo.processInfo.systemUptime
         let handler = externalDisableHandler
         stateLock.unlock()
+        applyOnMain(false)
         handler?()
+    }
+
+    private func cancelPendingLockExitOnMain() {
+        pendingLockExit = false
+        lockPollTimer?.invalidate()
+        lockPollTimer = nil
+        if let observer = lockNotificationObserver {
+            DistributedNotificationCenter.default().removeObserver(observer)
+            lockNotificationObserver = nil
+        }
     }
 
     private func removeObserversOnMain() {
@@ -214,5 +382,38 @@ final class PrivacyScreen: @unchecked Sendable {
             keyMonitor = nil
         }
         recentEscapeTimes.removeAll()
+    }
+
+    private static func defaultLockMacOSScreen() -> Bool {
+        if let handle = dlopen("/System/Library/PrivateFrameworks/login.framework/Versions/Current/login", RTLD_LAZY) {
+            defer { dlclose(handle) }
+            if let sym = dlsym(handle, "SACLockScreenImmediate") {
+                let lockFn = unsafeBitCast(sym, to: LockScreenFn.self)
+                _ = lockFn()
+                return true
+            }
+        }
+        let cgSession = "/System/Library/CoreServices/Menu Extras/User.menu/Contents/Resources/CGSession"
+        guard FileManager.default.isExecutableFile(atPath: cgSession) else { return false }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: cgSession)
+        proc.arguments = ["-suspend"]
+        do {
+            try proc.run()
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private static func defaultIsSessionScreenLocked() -> Bool {
+        guard let dict = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        if let locked = dict["CGSSessionScreenIsLocked"] as? Bool {
+            return locked
+        }
+        if let lockedNum = dict["CGSSessionScreenIsLocked"] as? NSNumber {
+            return lockedNum.boolValue
+        }
+        return false
     }
 }

@@ -66,6 +66,7 @@ extension HostController {
             "stylus": true,
             "privacyScreenSupported": true,
             "privacyScreen": privacyScreen,
+            "privacyScreenDefault": privacyScreenDefaultEnabled,
             "launchAtLogin": system.launchAtLogin,
             "connections": media.sessionCount, "sessions": sessions,
             "displays": displays.list(),
@@ -212,8 +213,24 @@ extension HostController {
         guard !isSameDeviceRequest(req) else {
             throw PlatformError("This is your own Mac. Choose another desktop from the TailRemote menu.", status: 409)
         }
+        let parsed: ParsedOffer
         do {
-            let parsed = try parseOffer(req)
+            parsed = try parseOffer(req)
+        } catch {
+            media.lastSessionError = error.localizedDescription
+            throw error
+        }
+        let autoPrivacy = (media.sessionCount == 0) && shouldAutoEnablePrivacyScreen() && !privacyScreenEnabled()
+        var autoPrivacyApplied = false
+        if autoPrivacy {
+            do {
+                try await setPrivacyScreen(true, reason: "auto")
+                autoPrivacyApplied = privacyScreenEnabled()
+            } catch {
+                // Best-effort: headless test harnesses without a Cocoa UI loop must still answer offers.
+            }
+        }
+        do {
             // Embedded Cranibox mode always binds loopback UDP and tunnels WebRTC packets
             // over Cranibox's authenticated peer UDP bridge.
             let hostIPs = ["127.0.0.1"]
@@ -227,8 +244,15 @@ extension HostController {
                 ownerClientIP: Self.normalizeClientIP(req.clientIP),
                 switchDirection: false, clientID: parsed.clientID, trace: parsed.trace
             )
-            return ["sessionID": result.sessionID, "sdp": result.sdp]
+            return [
+                "sessionID": result.sessionID,
+                "sdp": result.sdp,
+                "privacyScreen": privacyScreenEnabled(),
+            ]
         } catch {
+            if autoPrivacyApplied && media.sessionCount == 0 {
+                try? await setPrivacyScreen(false, reason: "session_end")
+            }
             media.lastSessionError = error.localizedDescription
             throw error
         }
@@ -390,6 +414,7 @@ extension HostController {
             try await displays.setVirtual(width: width, height: height, hiDPI: hiDPI, refreshRate: refreshRate)
         }
         displayError = nil
+        syncPrivacyVirtualDisplay()
         guard let id = displays.resolve("virtual"), let row = displays.row(id) else {
             throw PlatformError("The virtual display is unavailable.", status: 500)
         }
@@ -405,6 +430,7 @@ extension HostController {
         try await runDisplayMutation {
             try displays.removeVirtual()
         }
+        syncPrivacyVirtualDisplay()
         return [:] as [String: String]
     }
 

@@ -424,17 +424,22 @@ mod tests {
             "expected 400 Invalid offer payload (not 403), got: {offer_resp}"
         );
 
-        // 6. Privacy screen metadata, toolbar UI, and session guard
+        // 6. Privacy screen metadata, default-on flag, toolbar UI, and session guard
         assert!(index_resp.contains("id=\"privacyButton\""));
         assert!(i18n.get("toolbar.privacy").is_some());
+        assert!(i18n.get("privacy.autoEnabledToast").is_some());
+        assert!(i18n.get("privacy.localExitedToast").is_some());
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         {
             assert_eq!(status["privacyScreenSupported"], true);
+            assert_eq!(status["privacyScreenDefault"], true);
             assert_eq!(status["privacyScreen"], false);
             let privacy_get = http_get(addr, "/api/privacy-screen");
             assert!(privacy_get.starts_with("HTTP/1.1 200"), "{privacy_get}");
             assert!(privacy_get.contains("\"supported\":true"));
+            assert!(privacy_get.contains("\"defaultEnabled\":true"));
             assert!(privacy_get.contains("\"enabled\":false"));
+            assert!(privacy_get.contains("\"reason\""));
             let privacy_enable_no_session =
                 http_post_json(addr, "/api/privacy-screen", "{\"enabled\":true}");
             assert!(

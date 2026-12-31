@@ -38,21 +38,28 @@ final class HostController {
     var restoreTask: Task<Void, Never>?
     private var restoreTaskID: UInt64 = 0
     var displayRestoreDelay: Duration = .seconds(3)
+    var privacyScreenDefaultEnabled: Bool = true
+    private var privacyUserDisabledInSession: Bool = false
+    private var privacyStatusReason: String = "none"
     lazy var media: MediaEngine = {
         let engine = MediaEngine()
         engine.onAllSessionsClosed = { [weak self] in
             self?.scheduleDisplayRestore()
+            self?.privacyUserDisabledInSession = false
             if PrivacyScreen.shared.currentEnabled() {
                 Task { @HostActor [weak self] in
-                    try? await self?.setPrivacyScreen(false)
+                    try? await self?.setPrivacyScreen(false, reason: "session_end")
                 }
             }
         }
         engine.onSessionCountChanged = { [weak self] count in
             if count > 0 { self?.cancelDisplayRestore() }
-            if count == 0 && PrivacyScreen.shared.currentEnabled() {
-                Task { @HostActor [weak self] in
-                    try? await self?.setPrivacyScreen(false)
+            if count == 0 {
+                self?.privacyUserDisabledInSession = false
+                if PrivacyScreen.shared.currentEnabled() {
+                    Task { @HostActor [weak self] in
+                        try? await self?.setPrivacyScreen(false, reason: "session_end")
+                    }
                 }
             }
             self?.transfer.setWatching(count > 0)
@@ -67,16 +74,43 @@ final class HostController {
         PrivacyScreen.shared.currentEnabled()
     }
 
-    func setPrivacyScreen(_ enabled: Bool) async throws {
+    func privacyScreenReason() -> String {
+        privacyStatusReason
+    }
+
+    func syncPrivacyVirtualDisplay() {
+        PrivacyScreen.shared.setExcludedDisplayID(displays.resolve("virtual"))
+    }
+
+    func shouldAutoEnablePrivacyScreen() -> Bool {
+        privacyScreenDefaultEnabled
+            && !privacyUserDisabledInSession
+            && !PrivacyScreen.shared.withinLocalExitGrace(seconds: 60.0)
+    }
+
+    func setPrivacyScreen(_ enabled: Bool, reason: String = "remote") async throws {
+        syncPrivacyVirtualDisplay()
         PrivacyScreen.shared.setExternalDisableHandler { [weak self] in
             Task { @HostActor [weak self] in
-                await self?.media.refreshAllContentFilters()
+                guard let self else { return }
+                self.privacyUserDisabledInSession = true
+                self.privacyStatusReason = "local_exit"
+                await self.media.refreshAllContentFilters()
             }
         }
         try await PrivacyScreen.shared.setEnabled(enabled)
+        privacyStatusReason = reason
+        if reason == "remote" {
+            if enabled {
+                privacyUserDisabledInSession = false
+                PrivacyScreen.shared.clearLocalExitGrace()
+            } else {
+                privacyUserDisabledInSession = true
+            }
+        }
         if enabled {
             // Let WindowServer publish the curtain window IDs before updating SCContentFilter.
-            try? await Task.sleep(for: .milliseconds(40))
+            try? await Task.sleep(for: .milliseconds(50))
         }
         await media.refreshAllContentFilters()
     }
@@ -260,7 +294,12 @@ final class HostController {
                 response = buildStatusPayload(req, sessions: sessions, system: system, privacyScreen: privacyOn)
             case ("GET", "/api/privacy-screen"):
                 let privacyOn = privacyScreenEnabled()
-                response = ["supported": true, "enabled": privacyOn]
+                response = [
+                    "supported": true,
+                    "enabled": privacyOn,
+                    "defaultEnabled": privacyScreenDefaultEnabled,
+                    "reason": privacyScreenReason(),
+                ]
             case ("POST", "/api/privacy-screen"):
                 let body = try JSONObject.decode(req.body)
                 guard let enabled = JSONObject.bool(body, "enabled") else {
@@ -269,9 +308,14 @@ final class HostController {
                 if enabled && media.sessionCount == 0 {
                     throw PlatformError("An active remote session is required to enable privacy screen.", status: 409)
                 }
-                try await setPrivacyScreen(enabled)
+                try await setPrivacyScreen(enabled, reason: "remote")
                 let privacyOn = privacyScreenEnabled()
-                response = ["supported": true, "enabled": privacyOn]
+                response = [
+                    "supported": true,
+                    "enabled": privacyOn,
+                    "defaultEnabled": privacyScreenDefaultEnabled,
+                    "reason": privacyScreenReason(),
+                ]
             case ("GET", "/api/peers"):
                 guard !req.direct else { throw PlatformError("Tailnet access required.", status: 403) }
                 guard let access, access.online else {

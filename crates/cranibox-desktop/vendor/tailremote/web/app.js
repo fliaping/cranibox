@@ -193,6 +193,9 @@ async function startViewer() {
     $('sound').title = active ? t('toolbar.mute') : t('toolbar.unmute');
   }
 
+  let privacyPollTimer = null;
+  let privacyToggleInFlight = false;
+
   function refreshPrivacy() {
     const btn = $('privacyButton');
     if (!btn) return;
@@ -205,12 +208,42 @@ async function startViewer() {
     btn.title = active ? t('toolbar.privacyOn') : t('toolbar.privacyOff');
   }
 
+  function startPrivacyPoll() {
+    if (privacyPollTimer || !host?.privacyScreenSupported) return;
+    privacyPollTimer = setInterval(async () => {
+      if (privacyToggleInFlight || document.hidden || !host?.privacyScreenSupported || !getCurrent()?.id) return;
+      try {
+        const res = await api('/api/privacy-screen');
+        if (privacyToggleInFlight || !host) return;
+        const next = Boolean(res?.enabled);
+        const prev = Boolean(host.privacyScreen);
+        if (next !== prev) {
+          host.privacyScreen = next;
+          refreshPrivacy();
+          if (!next && res?.reason === 'local_exit') {
+            transfer?.showToast?.(t('privacy.localExitedToast'), 3800);
+          }
+        }
+      } catch {
+        // Ignore transient poll errors while reconnecting.
+      }
+    }, 3000);
+  }
+
+  function stopPrivacyPoll() {
+    if (privacyPollTimer) {
+      clearInterval(privacyPollTimer);
+      privacyPollTimer = null;
+    }
+  }
+
   const privacyBtn = $('privacyButton');
   if (privacyBtn) {
     privacyBtn.onclick = async () => {
       if (!host?.privacyScreenSupported || privacyBtn.disabled) return;
       const enable = !host.privacyScreen;
       privacyBtn.disabled = true;
+      privacyToggleInFlight = true;
       try {
         const res = await api('/api/privacy-screen', 'POST', { enabled: enable });
         host.privacyScreen = Boolean(res?.enabled);
@@ -219,6 +252,7 @@ async function startViewer() {
       } catch (error) {
         transfer?.showToast?.(error?.message || t('privacy.failed'), 3200);
       } finally {
+        privacyToggleInFlight = false;
         privacyBtn.disabled = false;
         restoreStageFocus(privacyBtn);
       }
@@ -668,7 +702,20 @@ async function startViewer() {
       }
     },
     onDisplayChange: createDisplayConfigHandler,
-    onSessionReady: applyViewerFps,
+    onSessionReady: (answer) => {
+      applyViewerFps();
+      if (host?.privacyScreenSupported) {
+        const prev = Boolean(host.privacyScreen);
+        if (typeof answer?.privacyScreen === 'boolean') {
+          host.privacyScreen = answer.privacyScreen;
+          refreshPrivacy();
+          if (host.privacyScreen && !prev) {
+            transfer?.showToast?.(t('privacy.autoEnabledToast'), 3200);
+          }
+        }
+        startPrivacyPoll();
+      }
+    },
     onWindowsUnavailable,
     getInput: () => input,
     getTransfer: () => transfer,
@@ -849,6 +896,7 @@ async function startViewer() {
 
   window.addEventListener('popstate', load);
   window.addEventListener('pagehide', () => {
+    stopPrivacyPoll();
     beginSelection();
     session.retireOnPageHide();
   });

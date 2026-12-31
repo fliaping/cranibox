@@ -639,7 +639,7 @@ export function initSession({
       }
       await pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
       if (generation !== version) return;
-      onSessionReady?.();
+      onSessionReady?.(answer);
       $('sound').disabled = false;
       ensureVideoPlaying();
     } catch (error) {

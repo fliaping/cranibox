@@ -293,7 +293,8 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
                .set("accessibility", true)
                .set("stylus", stylusSupported())
                .set("privacyScreenSupported", state.privacyScreen.isSupported())
-               .set("privacyScreen", state.privacyScreen.isEnabled());
+               .set("privacyScreen", state.privacyScreen.isEnabled())
+               .set("privacyScreenDefault", state.privacyScreenDefault);
         auto codecs = payload.addArr("codecs");
         if (rtc.hevcSupported()) codecs.push("H265");
         codecs.push("H264");
@@ -666,6 +667,7 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         auto outDoc = MutJsonDoc::object();
         modes::writeRow(outDoc.root(), *d);
         modeLock.unlock();
+        state.privacyScreen.refreshMonitors();
         reply(res, outDoc);
     });
     srv.Delete("/api/displays/{id}", [&](const Req& r, Res& res) {
@@ -696,14 +698,29 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
             }
         }
         for (const auto& s : ended) s->displayChanged();
+        state.privacyScreen.refreshMonitors();
         replyEmpty(res);
     });
     srv.Get("/api/displays/{id}/modes",displayModeRoute);
     srv.Post("/api/displays/{id}/mode",displayModeRoute);
+    state.privacyScreen.setOnLocalExit([&state]() {
+        std::lock_guard lock(state.mutex);
+        state.privacyUserDisabledInSession = true;
+        state.privacyReason = "local_exit";
+    });
     srv.Get("/api/privacy-screen", [&](const Req&, Res& res) {
+        std::string reason;
+        bool defaultEnabled = true;
+        {
+            std::lock_guard lock(mutex);
+            reason = state.privacyReason;
+            defaultEnabled = state.privacyScreenDefault;
+        }
         auto doc = MutJsonDoc::object();
         doc.root().set("supported", state.privacyScreen.isSupported())
-                  .set("enabled", state.privacyScreen.isEnabled());
+                  .set("enabled", state.privacyScreen.isEnabled())
+                  .set("defaultEnabled", defaultEnabled)
+                  .set("reason", reason);
         reply(res, doc);
     });
     srv.Post("/api/privacy-screen", [&](const Req& r, Res& res) {
@@ -722,9 +739,21 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         if (!state.privacyScreen.setEnabled(enable, &err)) {
             return replyError(res, err.empty() ? "Could not update privacy screen." : err, 500);
         }
+        bool defaultEnabled = true;
+        {
+            std::lock_guard lock(mutex);
+            state.privacyUserDisabledInSession = !enable;
+            state.privacyReason = "remote";
+            defaultEnabled = state.privacyScreenDefault;
+        }
+        if (enable) {
+            state.privacyScreen.clearLocalExitGrace();
+        }
         auto doc = MutJsonDoc::object();
         doc.root().set("supported", state.privacyScreen.isSupported())
-                  .set("enabled", state.privacyScreen.isEnabled());
+                  .set("enabled", state.privacyScreen.isEnabled())
+                  .set("defaultEnabled", defaultEnabled)
+                  .set("reason", "remote");
         reply(res, doc);
     });
     registerSessionRoutes(srv, isDirect, state);
