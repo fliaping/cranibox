@@ -10,6 +10,7 @@ import { request as workspaceRequest } from '../workspace';
 import { accessWaits, subscribeAccessWaits, type AccessWait } from './request';
 import { RemoteBanner } from './Remote';
 import { capabilities, defaultModes, grantScopes, groups, labelName, operationName, reviewSource, riskName, riskTone, ruleName, scopeName, verdictName, verdictTone, type AccessRequest, type AuditEntry, jevPresets, jevRanges, type JevThresholds, type AuditView, type Capability, type GrantScope, type Mode, type Modes, type OperationDetail, type Review, type ReviewBackend, type ReviewState, type Sensitivity } from './types';
+import { accessPresets, advancedGroups, independentCapabilities, levelModes, levelOf, ownerOnly, presetExceptions, presetInfo, type AccessPreset } from './presets';
 import './access.css';
 
 function ModeControl({ label, value, disabled, change }: { label: string; value?: Mode; disabled: boolean; change: (mode: Mode) => void }) {
@@ -35,12 +36,17 @@ function PeerModes({ node }: { node: string }) {
     ? <p className="cx-muted" role="status">{t('正在重新连接本机服务…', 'Reconnecting to this device’s service…')}</p>
     : <Alert action={<button className="cx-btn small" onClick={() => void refresh()}>{t('重试', 'Retry')}</button>}>{accessError || t('正在读取访问设置…', 'Loading access settings…')}</Alert>;
   return <>
-    {groups.map(group => <section className="cx-access-group" key={group.id} aria-label={t(group.zh, group.en)}>
-      <div className="cx-between"><strong>{t(group.zh, group.en)}</strong><ModeControl label={t(group.zh, group.en)} value={group.caps.every(cap => modes[cap] === modes[group.caps[0]]) ? modes[group.caps[0]] : undefined} disabled={saving} change={mode => change(group.caps, mode)} /></div>
+    <div className="cx-access-advanced-intro">
+      <strong>{t('逐项设置每项能力', 'Set each capability')}</strong>
+      <p className="cx-muted cx-small">{t('只有需要特殊控制时才改这里。通常先选上面的安全级别即可。', 'Use this only when you need a special exception. For most cases, choose a security level above.')}</p>
+    </div>
+    {advancedGroups.map(group => <section className="cx-access-group" key={group.id} aria-label={t(group.zh, group.en)}>
+      <div className="cx-between">
+        <div className="cx-access-group-title"><strong>{t(group.zh, group.en)}</strong><small className="cx-muted">{t(group.descriptionZh, group.descriptionEn)}</small></div>
+        <ModeControl label={t(group.zh, group.en)} value={group.caps.every(cap => modes[cap] === modes[group.caps[0]]) ? modes[group.caps[0]] : undefined} disabled={saving} change={mode => change(group.caps, mode)} />
+      </div>
       {!group.caps.every(cap => modes[cap] === modes[group.caps[0]]) && <small className="cx-muted">{t('已逐项设置', 'Custom modes')}</small>}
-      {!access?.approvals_disabled && group.risk && group.caps.some(cap => modes[cap] === 'allow') && <Alert tone="warn">{group.always ? t('即使选择允许，远程更新、模型与账号操作仍需逐次批准。', 'Remote updates, model and account access still require approval each time, even with Allow.') : t('允许后，对方无需询问即可使用这些功能。无本地界面的设备也一样，请谨慎选择。', 'Allow lets this device use these functions without asking, including on headless devices. Choose carefully.')}</Alert>}
-      {group.id === 'update' && <p className="cx-muted cx-small">{t('对已验证的单向访客开启后，对方可检查版本、申请在线升级。每次安装都需要你批准。', 'Enable this for a verified one-way guest to check versions and request online upgrades. You approve each installation.')}</p>}
-      {group.id === 'port_forward' && <p className="cx-muted cx-small">{t('对方的 Agent 可通过本机回环地址访问 TCP 服务。选「询问」可以逐次核对端口。', 'The peer’s agent can reach TCP services on this device’s loopback address. Choose Ask to review the port each time.')}</p>}
+      {!access?.approvals_disabled && group.risk && group.caps.some(cap => modes[cap] === 'allow') && <Alert tone="warn">{group.always ? t('这项能力即使选择「允许」，危险操作也仍会逐次询问。', 'Dangerous operations still ask each time even when this capability is set to Allow.') : t('选择「允许」后，对方可以直接使用这项能力，不会每次询问。', 'Allow lets the device use this capability without asking each time.')}</Alert>}
       {group.caps.length > 1 && <details><summary>{t('高级', 'Advanced')}</summary>{group.caps.map(cap => <div className="cx-between" key={cap}><span>{capabilityName(cap, t)}</span><ModeControl label={capabilityName(cap, t)} value={modes[cap]} disabled={saving} change={mode => change([cap], mode)} /></div>)}</details>}
     </section>)}
     {error && <Alert>{error}</Alert>}
@@ -48,45 +54,49 @@ function PeerModes({ node }: { node: string }) {
   </>;
 }
 /** One choice per device instead of a grid of switches; the grid stays for exceptions. */
-type Level = 'messages' | 'ask' | 'auto' | 'trusted' | 'custom';
-const levels = ['messages', 'ask', 'auto', 'trusted'] as const;
-/** Capabilities a reviewer cannot judge: an interactive stream, or ones that always ask. */
-/** Model, account and port access require separate opt-in. */
-const shared: Capability[] = ['llm', 'vault'];
-const personOnly: Capability[] = ['computer', 'update', 'llm', 'vault'];
-function levelModes(level: typeof levels[number], own: boolean): Modes {
-  return Object.fromEntries(capabilities.map(cap => [cap, cap === 'messages' ? 'allow' : level === 'messages' || cap === 'port_forward' || ownerOnly.includes(cap) && !own ? 'off'
-    : level === 'ask' || level === 'auto' && personOnly.includes(cap) ? 'ask' : 'allow'])) as Modes;
-}
-function levelOf(modes: Modes, own: boolean): Level {
-  return levels.find(level => capabilities.every(cap => shared.includes(cap) || levelModes(level, own)[cap] === (modes[cap] ?? 'off'))) || 'custom';
-}
-function levelText(level: Level, t: (zh: string, en: string) => string): [string, string] {
-  return level === 'messages' ? [t('仅消息', 'Messages only'), t('只能给这台设备发消息和任务。', 'It can only send this device messages and tasks.')]
-    : level === 'ask' ? [t('每次询问', 'Ask every time'), t('每个请求都由你在这台设备上批准。', 'You approve every request on this device.')]
-    : level === 'auto' ? [t('人直连 · Agent 审批（推荐）', 'Direct for you · Agent asks (recommended)'), t('已配对设备的远程桌面、终端、浏览器与常规操作直接可用（无需重复回宿主机确认）；Agent 操控屏幕（Computer Use）、危险命令和远程更新仍需审批，且可在任意己方设备上批准。', 'Remote desktop, terminal, browser and routine commands work directly once paired. Agent screen control (Computer Use), dangerous commands and updates still require approval from any of your devices.')]
-    : level === 'trusted' ? [t('完全信任', 'Full trust'), t('包括 Computer Use 在内也不再询问。危险命令和更新仍会逐次确认。', 'Computer Use no longer asks either. Dangerous commands and updates still confirm each time.')]
-    : [t('自定义', 'Custom'), t('已逐项设置。', 'Set item by item.')];
-}
-/** What one device may do here, as a single level. `compact` is the one-line form for lists. */
 export function AccessLevel({ node, own, compact }: { node: string; own: boolean; compact?: boolean }) {
   const { t, api, access, refresh } = useApp(), name = useId();
   const [saving, setSaving] = useState(false), [error, setError] = useState('');
   const modes = access?.peers.find(peer => peer.node === node)?.capabilities || (access ? defaultModes : undefined);
   if (!modes) return null;
-  const current = levelOf(modes, own);
-  async function choose(level: typeof levels[number]) {
+  const currentModes = modes;
+  const current = levelOf(modes, own), info = presetInfo(current);
+  const title = info ? t(info.zh, info.en) : t('自定义', 'Custom');
+  const detail = info ? t(info.detailZh, info.detailEn) : t('你已经逐项调整了权限，具体范围见下方高级设置。', 'You have adjusted capabilities individually; see Advanced settings below for the exact scope.');
+  const exceptions = info ? presetExceptions(modes, own, info.id) : [];
+  async function choose(level: AccessPreset) {
     setSaving(true); setError('');
-    try { await api.call('PUT', '/access/' + encodeURIComponent(node), { ...levelModes(level, own), ...Object.fromEntries(shared.map(cap => [cap, modes![cap]])), port_forward: level === 'messages' ? 'off' : modes!.port_forward ?? 'off' }); await refresh(); }
-    catch (problem) { setError(problem instanceof Error ? problem.message : String(problem)); }
+    try {
+      const next = levelModes(level, own);
+      const preserved = Object.fromEntries(independentCapabilities.map(cap => [cap, currentModes[cap]]));
+      await api.call('PUT', '/access/' + encodeURIComponent(node), { ...next, ...preserved });
+      await refresh();
+    } catch (problem) { setError(problem instanceof Error ? problem.message : String(problem)); }
     finally { setSaving(false); }
   }
-  if (compact) return <><select className="cx-select cx-access-level-select" aria-label={t('访问级别', 'Access level')} value={current} disabled={saving} onChange={event => { if (event.target.value !== 'custom') void choose(event.target.value as typeof levels[number]); }}>
-    {levels.map(level => <option key={level} value={level}>{levelText(level, t)[0]}</option>)}{current === 'custom' && <option value="custom">{levelText('custom', t)[0]}</option>}</select>{error && <Alert>{error}</Alert>}</>;
-  return <div className="cx-access-levels" role="radiogroup" aria-label={t('访问级别', 'Access level')}>
-    {levels.map(level => { const [title, detail] = levelText(level, t); return <label key={level} className={'cx-access-level' + (current === level ? ' selected' : '')}>
-      <input type="radio" name={name} checked={current === level} disabled={saving} onChange={() => void choose(level)} /><span><strong>{title}</strong><small>{detail}</small></span></label>; })}
-    {current === 'custom' && <p className="cx-muted cx-small">{t('当前是逐项设置的自定义组合；选择上面任一级别会覆盖它。', 'Currently a custom, item-by-item combination; choosing a level above replaces it.')}</p>}
+  if (compact) return <div className="cx-access-level-compact">
+    <span className={'cx-security-badge ' + (info?.tone || 'warn')}>{t('安全：', 'Security: ')}{info ? t(info.securityZh, info.securityEn) : t('自定义', 'Custom')}</span>
+    <select className="cx-select cx-access-level-select" aria-label={t('安全级别', 'Security level')} value={current} disabled={saving} onChange={event => { if (event.target.value !== 'custom') void choose(event.target.value as AccessPreset); }}>
+      {accessPresets.map(preset => <option key={preset.id} value={preset.id}>{t(preset.zh, preset.en)}</option>)}
+      {current === 'custom' && <option value="custom">{t('自定义', 'Custom')}</option>}
+    </select>
+    {error && <Alert>{error}</Alert>}
+  </div>;
+  return <div className="cx-access-level-picker">
+    <div className="cx-security-summary">
+      <div className="cx-between"><div><span className="cx-muted cx-small">{t('当前安全级别', 'Current security level')}</span><strong>{title}</strong></div><span className={'cx-security-badge ' + (info?.tone || 'warn')}>{info ? t(info.securityZh, info.securityEn) : t('自定义', 'Custom')}</span></div>
+      <p>{detail}</p>
+      {!own && <p className="cx-muted cx-small">{t('这是其他身份的设备。模型、凭据和远程更新会保持关闭，除非你在高级设置中明确打开。', 'This device belongs to another identity. Models, credentials and remote updates stay off unless you explicitly enable them in Advanced settings.')}</p>}
+    </div>
+    <div className="cx-access-levels" role="radiogroup" aria-label={t('安全级别', 'Security level')}>
+      {accessPresets.map(preset => <label key={preset.id} className={'cx-access-level' + (current === preset.id ? ' selected' : '')}>
+        <input type="radio" name={name} checked={current === preset.id} disabled={saving} onChange={() => void choose(preset.id)} />
+        <span><strong>{t(preset.zh, preset.en)}</strong><small>{t(preset.detailZh, preset.detailEn)}</small><em>{t('适合：' + preset.useZh, 'Best for: ' + preset.useEn)}</em></span>
+      </label>)}
+    </div>
+    {exceptions.length > 0 && <p className="cx-access-exceptions" role="status"><strong>{t('额外权限：', 'Extra permissions: ')}</strong>{exceptions.map(cap => capabilityName(cap, t)).join(t('、', ', '))}{t('。选择预设不会覆盖这些独立权限。', '. Presets do not change these independent permissions.')}</p>}
+    {current === 'custom' && <p className="cx-muted cx-small">{t('当前是自定义组合；下方高级设置会显示每一项的实际状态。', 'This is a custom combination; Advanced settings below show the exact state of each capability.')}</p>}
+    <details className="cx-access-guide"><summary>{t('不知道怎么选？看使用场景', 'Not sure which one to choose? See examples')}</summary><ul>{accessPresets.slice(0, 3).map(preset => <li key={preset.id}><strong>{t(preset.zh, preset.en)}</strong>：{t(preset.useZh, preset.useEn)}</li>)}</ul></details>
     {error && <Alert>{error}</Alert>}
   </div>;
 }
@@ -97,7 +107,7 @@ export function AccessLevels() {
   if (!access) return null;
   if (!others.length) return <p className="cx-muted">{t('还没有其他已配对的设备。', 'No other paired devices yet.')}</p>;
   return <div className="cx-access-list">{others.map(peer => <div className="cx-between" key={peer.node}>
-    <Link to={'/app/device/' + encodeURIComponent(peer.node) + '/access'}><strong>{displayName(peer.node) || peer.name}</strong></Link>
+    <div><Link to={'/app/device/' + encodeURIComponent(peer.node) + '/access'}><strong>{displayName(peer.node) || peer.name}</strong></Link><small className="cx-muted">{t('安全级别', 'Security level')}</small></div>
     <AccessLevel compact node={peer.node} own={devices.find(device => device.node_id === peer.node)?.same_identity !== false} /></div>)}</div>;
 }
 export function DeviceAccess({ device }: { device: Device }) {
@@ -111,21 +121,20 @@ export function DeviceAccess({ device }: { device: Device }) {
   const modes = access?.peers.find(peer => peer.node === device.node_id)?.capabilities || defaultModes;
   return <div className="cx-access-stack">
     <Card label={t('访问', 'Access')}>
-      <h2>{t(name + ' 可以在本设备上…', name + ' can use this device to…')}</h2>
+      <h2>{t(name + ' 可以在本设备上做什么', 'What ' + name + ' can do on this device')}</h2>
+      <p className="cx-muted cx-access-intro">{t('先选一个安全级别。它会一次性设置大多数权限；模型、凭据和端口转发等独立权限会明确列在下面。', 'Choose a security level first. It sets most permissions together; independent permissions such as models, credentials and port forwarding are shown below.')}</p>
       <AccessLevel node={device.node_id} own={own} />
-      <details className="cx-access-section" open={levelOf(modes, own) === 'custom' || undefined}><summary>{t('逐项设置', 'Set item by item')}</summary><PeerModes key={device.node_id} node={device.node_id} /></details>
+      <details className="cx-access-section" open={levelOf(modes, own) === 'custom' || undefined}><summary>{t('高级设置：逐项控制', 'Advanced settings: set each capability')}</summary><PeerModes key={device.node_id} node={device.node_id} /></details>
     </Card>
     <FilePermissions peer={device.node_id} />
     <Card label={t('反方向', 'The other direction')}>
       <h2>{t('你可以在 ' + name + ' 上…', 'You can use ' + name + ' to…')}</h2>
-      <p className="cx-muted">{t('由 ' + name + ' 决定，这里改不了。在那台设备上打开 Cranibox：设备 › ' + (thisDevice?.name || t('这台设备', 'this device')) + ' › 权限，选择「自动审核」或其他访问级别。', name + ' decides this; it cannot be changed here. On that device open Cranibox: Devices › ' + (thisDevice?.name || 'this device') + ' › Permissions, and choose “Automatic review” or another access level.')}</p>
+      <p className="cx-muted">{t('由 ' + name + ' 决定，这里改不了。在那台设备上打开 Cranibox：设备 › ' + (thisDevice?.name || t('这台设备', 'this device')) + ' › 权限，选择合适的安全级别。', name + ' decides this; it cannot be changed here. On that device open Cranibox: Devices › ' + (thisDevice?.name || 'this device') + ' › Permissions and choose a security level.')}</p>
     </Card>
     <Grants node={device.node_id} />
-    <details className="cx-access-section"><summary>{t('自动审核', 'Automatic review')}</summary><AutoReview /></details>
+    <details className="cx-access-section"><summary>{t('Agent 操作审核（高级）', 'Agent operation review (advanced)')}</summary><AutoReview /></details>
   </div>;
 }
-
-const ownerOnly: Capability[] = ['update', 'llm', 'vault'];
 function until(at: number | null | undefined, t: (zh: string, en: string) => string) {
   if (!at) return t('直到撤销或本机重启', 'Until revoked or this device restarts');
   const date = new Date(at * 1000), today = new Date();

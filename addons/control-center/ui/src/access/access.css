@@ -99,3 +99,28 @@
 .cx-access-stack > .cx-access-section[open] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .cx-access-section > *, .cx-access-stack > * { min-width: 0; }
 .cx-access-level small, .cx-access-level strong { overflow-wrap: anywhere; }
+.cx-access-level em { color: var(--muted); font-size: 12px; line-height: 1.45; font-style: normal; overflow-wrap: anywhere; }
+.cx-access-level-picker { display: grid; gap: 12px; }
+.cx-access-intro { max-width: 72ch; }
+.cx-security-summary { display: grid; gap: 8px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.cx-security-summary strong { display: block; margin-top: 2px; font-size: 1.05rem; }
+.cx-security-summary p { margin: 0; max-width: 72ch; }
+.cx-security-badge { display: inline-flex; align-items: center; width: fit-content; min-height: 24px; padding: 3px 9px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); font-size: 12px; font-weight: 700; white-space: nowrap; }
+.cx-security-badge.good { color: var(--good, #15803d); border-color: color-mix(in srgb, var(--good, #15803d) 35%, var(--border)); background: color-mix(in srgb, var(--good, #15803d) 8%, transparent); }
+.cx-security-badge.accent { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.cx-security-badge.warn { color: var(--warn, #b45309); border-color: color-mix(in srgb, var(--warn, #b45309) 35%, var(--border)); background: color-mix(in srgb, var(--warn, #b45309) 8%, transparent); }
+.cx-access-level-compact { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.cx-access-exceptions { margin: 0; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--warn, #b45309) 35%, var(--border)); border-radius: 10px; color: var(--text); background: color-mix(in srgb, var(--warn, #b45309) 7%, transparent); font-size: var(--text-sm); }
+.cx-access-guide { padding-top: 2px; }
+.cx-access-guide summary { cursor: pointer; color: var(--muted); }
+.cx-access-guide ul { margin: 8px 0 0; padding-inline-start: 20px; color: var(--muted); }
+.cx-access-guide li + li { margin-top: 6px; }
+.cx-access-advanced-intro { padding: 12px 14px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); }
+.cx-access-advanced-intro p { margin: 4px 0 0; }
+.cx-access-group-title { display: grid; gap: 3px; min-width: 0; }
+.cx-access-group-title small { max-width: 58ch; line-height: 1.45; }
+@media (max-width: 600px) {
+  .cx-access-level-compact { justify-content: flex-start; }
+  .cx-access-level-compact .cx-access-level-select { flex: 1 1 160px; }
+  .cx-security-summary .cx-between { align-items: flex-start; flex-direction: column; }
+}

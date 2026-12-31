@@ -109,10 +109,10 @@ for (const lang of ['en', 'zh-cn']) for (const width of [375, 1280]) {
     const state = await mockAccess(page), zh = lang === 'zh-cn';
     await page.setViewportSize({ width, height: 800 });
     await openDevice(page, 'access', lang);
-    await expect(page.getByRole('heading', { name: zh ? 'Design Mac 可以在本设备上…' : 'Design Mac can use this device to…' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: zh ? 'Design Mac 可以在本设备上做什么' : 'What Design Mac can do on this device' })).toBeVisible();
     const group = page.getByRole('region', { name: zh ? '终端与命令' : 'Terminal & commands', exact: true });
     await group.getByRole('button', { name: zh ? '允许' : 'Allow', exact: true }).first().click();
-    await expect(group.getByRole('alert')).toContainText(zh ? '无需询问' : 'without asking');
+    await expect(group.getByRole('alert')).toContainText(zh ? '不会每次询问' : 'without asking');
     await group.getByText(zh ? '高级' : 'Advanced', { exact: true }).click();
     await group.getByRole('group', { name: zh ? '执行命令' : 'Run commands', exact: true }).getByRole('button', { name: zh ? '关闭' : 'Off', exact: true }).click();
     const forwarding = page.getByRole('region', { name: zh ? '端口转发' : 'Port forwarding', exact: true });
@@ -120,7 +120,7 @@ for (const lang of ['en', 'zh-cn']) for (const width of [375, 1280]) {
     {
       const risky = page.getByRole('region', { name: zh ? '远程更新' : 'Remote updates', exact: true });
       await risky.getByRole('button', { name: zh ? '允许' : 'Allow', exact: true }).first().click();
-      await expect(risky.getByRole('alert')).toContainText(zh ? '仍需逐次批准' : 'each time');
+      await expect(risky.getByRole('alert')).toContainText(zh ? '仍会逐次询问' : 'each time');
     }
     await page.getByRole('button', { name: zh ? '保存' : 'Save', exact: true }).click();
     await expect(page.getByRole('status').filter({ hasText: zh ? '已保存' : 'Saved' })).toBeVisible();
@@ -462,10 +462,10 @@ test('this device lists what each paired device may do, with defaults for one no
   await expect(page.getByRole('heading', { name: '谁可以使用这台设备' })).toBeVisible();
   await expect(page.locator('.cx-access-list > div')).toHaveCount(1);
   await expect(page.locator('.cx-access-list')).toContainText('Design Mac');
-  await expect(page.locator('.cx-access-list').getByRole('combobox', { name: '访问级别' })).toBeVisible();
+  await expect(page.locator('.cx-access-list').getByRole('combobox', { name: '安全级别' })).toBeVisible();
   await page.goto('/?lang=zh-cn#/app/device/' + fresh + '/access');
   await openSections(page);
-  await expect(page.getByRole('radio', { name: /仅消息/ })).toBeChecked();
+  await expect(page.getByRole('radio', { name: /只允许消息/ })).toBeChecked();
   const ports = page.getByRole('region', { name: '端口转发', exact: true });
   await expect(ports.getByRole('button', { name: '关闭', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await ports.getByRole('button', { name: '询问', exact: true }).click();
@@ -485,7 +485,7 @@ test('a refused call says what was attempted and links to the setting that block
   await expect(drawer).toContainText('claude-sonnet · POST /v1/messages');
   await drawer.getByRole('link', { name: '调整访问设置' }).click();
   await expect(page).toHaveURL(new RegExp('#/app/device/' + remote + '/access$'));
-  await expect(page.getByRole('heading', { name: 'Design Mac 可以在本设备上…' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Design Mac 可以在本设备上做什么' })).toBeVisible();
 });
 
 const laptop = 'node-2b54abcdef0123456789abcdef012345';
