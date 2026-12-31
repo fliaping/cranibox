@@ -5,6 +5,13 @@ import VideoToolbox
 enum MediaColor: Equatable {
     case standard, displayP3, hdr10
 
+    // SMPTE ST 2094-50: 100 nit white, four stops, BT.2020 max RGB, unity SDR gain.
+    static let hdr10PrefixSEI: [UInt8] = [
+        0x4e, 0x01, 0x04, 0x14, 0xb5, 0x00, 0x90, 0x00, 0x01,
+        0x00, 0xc0, 0x01, 0xf4, 0x9c, 0x40, 0x18,
+        0x00, 0x00, 0x03, 0x00, 0x04, 0x03, 0xe8, 0x00, 0x00, 0x80
+    ]
+
     var pixelFormat: OSType {
         self == .hdr10 ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange
             : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange

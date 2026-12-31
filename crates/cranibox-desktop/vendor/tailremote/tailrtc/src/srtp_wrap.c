@@ -5,9 +5,7 @@
 #include <string.h>
 
 #if defined(TAILRTC_CRYPTO_OPENSSL)
-#include <openssl/core_names.h>
 #include <openssl/evp.h>
-#include <openssl/params.h>
 #else
 #include <mbedtls/aes.h>
 #include <mbedtls/md.h>
@@ -32,7 +30,7 @@
 #define SRTP_LABEL_RTCP_SALT 0x05u
 
 #define SRTP_MAX_SSRCS       16u
-#define SRTP_REPLAY_WINDOW   64u
+#include "wire/replay.h"
 
 typedef struct srtp_rtp_ssrc_s {
     int used;
@@ -54,7 +52,11 @@ typedef struct srtp_rtcp_ssrc_s {
 
 #if defined(TAILRTC_CRYPTO_OPENSSL)
 typedef EVP_CIPHER_CTX *srtp_aes_ctx_t;
-typedef EVP_MAC_CTX *srtp_hmac_ctx_t;
+typedef struct srtp_hmac_ctx_s {
+    EVP_MD_CTX *md;
+    uint8_t ipad[64];
+    uint8_t opad[64];
+} srtp_hmac_ctx_t;
 #else
 typedef mbedtls_aes_context srtp_aes_ctx_t;
 typedef mbedtls_md_context_t srtp_hmac_ctx_t;
@@ -66,7 +68,7 @@ typedef struct srtp_dir_ctx_s {
     srtp_hmac_ctx_t rtp_hmac;
     srtp_hmac_ctx_t rtcp_hmac;
 #if defined(TAILRTC_CRYPTO_OPENSSL)
-    EVP_MAC *hmac_alg;
+    EVP_MD *sha1_md;
 #endif
     uint8_t rtp_salt[SRTP_SALT_LEN];
     uint8_t rtcp_salt[SRTP_SALT_LEN];
@@ -208,6 +210,55 @@ static int srtp_ctr_crypt_inplace(srtp_aes_ctx_t *aes,
 #endif
 }
 
+static int srtp_compute_hmac_tag(srtp_hmac_ctx_t *hmac,
+                                 const uint8_t *pkt,
+                                 size_t auth_len,
+                                 const uint8_t *extra,
+                                 size_t extra_len,
+                                 uint8_t tag_out[SRTP_AUTH_TAG_LEN])
+{
+    uint8_t digest[20];
+#if defined(TAILRTC_CRYPTO_OPENSSL)
+    uint8_t inner[20];
+    unsigned int inner_len = 0u;
+    unsigned int digest_len = 0u;
+    int ok = (hmac->md != NULL) &&
+             EVP_DigestInit_ex2(hmac->md, NULL, NULL) == 1 &&
+             EVP_DigestUpdate(hmac->md, hmac->ipad, sizeof(hmac->ipad)) == 1 &&
+             EVP_DigestUpdate(hmac->md, pkt, auth_len) == 1 &&
+             (extra_len == 0u || EVP_DigestUpdate(hmac->md, extra, extra_len) == 1) &&
+             EVP_DigestFinal_ex(hmac->md, inner, &inner_len) == 1 &&
+             inner_len == sizeof(inner) &&
+             EVP_DigestInit_ex2(hmac->md, NULL, NULL) == 1 &&
+             EVP_DigestUpdate(hmac->md, hmac->opad, sizeof(hmac->opad)) == 1 &&
+             EVP_DigestUpdate(hmac->md, inner, sizeof(inner)) == 1 &&
+             EVP_DigestFinal_ex(hmac->md, digest, &digest_len) == 1 &&
+             digest_len == sizeof(digest);
+    if (ok) {
+        memcpy(tag_out, digest, SRTP_AUTH_TAG_LEN);
+    }
+    tailrtc_zeroize(inner, sizeof(inner));
+    tailrtc_zeroize(digest, sizeof(digest));
+    return ok ? 0 : -1;
+#else
+    int rc = mbedtls_md_hmac_reset(hmac);
+    if (rc == 0) {
+        rc = mbedtls_md_hmac_update(hmac, pkt, auth_len);
+    }
+    if (rc == 0 && extra_len > 0u) {
+        rc = mbedtls_md_hmac_update(hmac, extra, extra_len);
+    }
+    if (rc == 0) {
+        rc = mbedtls_md_hmac_finish(hmac, digest);
+    }
+    if (rc == 0) {
+        memcpy(tag_out, digest, SRTP_AUTH_TAG_LEN);
+    }
+    tailrtc_zeroize(digest, sizeof(digest));
+    return (rc == 0) ? 0 : -1;
+#endif
+}
+
 static int srtp_compute_rtp_tag(srtp_hmac_ctx_t *hmac,
                                 const uint8_t *pkt,
                                 size_t auth_len,
@@ -215,39 +266,8 @@ static int srtp_compute_rtp_tag(srtp_hmac_ctx_t *hmac,
                                 uint8_t tag_out[SRTP_AUTH_TAG_LEN])
 {
     uint8_t roc_be[4];
-    uint8_t digest[20];
     write_be32(roc_be, roc);
-
-#if defined(TAILRTC_CRYPTO_OPENSSL)
-    size_t digest_len = 0u;
-    int ok = (*hmac != NULL) &&
-             EVP_MAC_init(*hmac, NULL, 0u, NULL) == 1 &&
-             EVP_MAC_update(*hmac, pkt, auth_len) == 1 &&
-             EVP_MAC_update(*hmac, roc_be, sizeof(roc_be)) == 1 &&
-             EVP_MAC_final(*hmac, digest, &digest_len, sizeof(digest)) == 1 &&
-             digest_len == sizeof(digest);
-    if (ok) {
-        memcpy(tag_out, digest, SRTP_AUTH_TAG_LEN);
-    }
-    tailrtc_zeroize(digest, sizeof(digest));
-    return ok ? 0 : -1;
-#else
-    int rc = mbedtls_md_hmac_reset(hmac);
-    if (rc == 0) {
-        rc = mbedtls_md_hmac_update(hmac, pkt, auth_len);
-    }
-    if (rc == 0) {
-        rc = mbedtls_md_hmac_update(hmac, roc_be, sizeof(roc_be));
-    }
-    if (rc == 0) {
-        rc = mbedtls_md_hmac_finish(hmac, digest);
-    }
-    if (rc == 0) {
-        memcpy(tag_out, digest, SRTP_AUTH_TAG_LEN);
-    }
-    tailrtc_zeroize(digest, sizeof(digest));
-    return (rc == 0) ? 0 : -1;
-#endif
+    return srtp_compute_hmac_tag(hmac, pkt, auth_len, roc_be, sizeof(roc_be), tag_out);
 }
 
 static int srtp_compute_rtcp_tag(srtp_hmac_ctx_t *hmac,
@@ -255,97 +275,10 @@ static int srtp_compute_rtcp_tag(srtp_hmac_ctx_t *hmac,
                                  size_t auth_len,
                                  uint8_t tag_out[SRTP_AUTH_TAG_LEN])
 {
-    uint8_t digest[20];
-#if defined(TAILRTC_CRYPTO_OPENSSL)
-    size_t digest_len = 0u;
-    int ok = (*hmac != NULL) &&
-             EVP_MAC_init(*hmac, NULL, 0u, NULL) == 1 &&
-             EVP_MAC_update(*hmac, pkt, auth_len) == 1 &&
-             EVP_MAC_final(*hmac, digest, &digest_len, sizeof(digest)) == 1 &&
-             digest_len == sizeof(digest);
-    if (ok) {
-        memcpy(tag_out, digest, SRTP_AUTH_TAG_LEN);
-    }
-    tailrtc_zeroize(digest, sizeof(digest));
-    return ok ? 0 : -1;
-#else
-    int rc = mbedtls_md_hmac_reset(hmac);
-    if (rc == 0) {
-        rc = mbedtls_md_hmac_update(hmac, pkt, auth_len);
-    }
-    if (rc == 0) {
-        rc = mbedtls_md_hmac_finish(hmac, digest);
-    }
-    if (rc == 0) {
-        memcpy(tag_out, digest, SRTP_AUTH_TAG_LEN);
-    }
-    tailrtc_zeroize(digest, sizeof(digest));
-    return (rc == 0) ? 0 : -1;
-#endif
+    return srtp_compute_hmac_tag(hmac, pkt, auth_len, NULL, 0u, tag_out);
 }
 
-/* Validate RTP header per RFC 3550 and compute total header length within limit. */
-static int srtp_parse_rtp_header(const uint8_t *buf,
-                                 size_t limit,
-                                 size_t *out_hdr_len,
-                                 uint16_t *out_seq,
-                                 uint32_t *out_ssrc)
-{
-    if (limit < 12u) {
-        return -1;
-    }
-    if ((buf[0] >> 6) != 2u) {
-        return -1;
-    }
-
-    size_t cc = (size_t)(buf[0] & 0x0Fu);
-    int has_ext = (buf[0] & 0x10u) != 0u;
-    size_t hdr_len = 12u + cc * 4u;
-    if (hdr_len > limit) {
-        return -1;
-    }
-    if (has_ext) {
-        if (hdr_len + 4u > limit) {
-            return -1;
-        }
-        size_t ext_words = (size_t)read_be16(buf + hdr_len + 2u);
-        size_t ext_bytes = ext_words * 4u;
-        if (ext_bytes > limit - (hdr_len + 4u)) {
-            return -1;
-        }
-        hdr_len += 4u + ext_bytes;
-    }
-
-    *out_hdr_len = hdr_len;
-    *out_seq = read_be16(buf + 2u);
-    *out_ssrc = read_be32(buf + 8u);
-    return 0;
-}
-
-/* RFC 3711 Appendix A ROC estimation */
-static int srtp_estimate_roc(uint32_t roc, uint16_t s_l, uint16_t seq, uint32_t *out_v)
-{
-    if (s_l < 32768u) {
-        if ((int32_t)seq - (int32_t)s_l > 32768) {
-            if (roc == 0u) {
-                return -1;
-            }
-            *out_v = roc - 1u;
-        } else {
-            *out_v = roc;
-        }
-    } else {
-        if ((int32_t)s_l - 32768 > (int32_t)seq) {
-            if (roc == 0xFFFFFFFFu) {
-                return -1;
-            }
-            *out_v = roc + 1u;
-        } else {
-            *out_v = roc;
-        }
-    }
-    return 0;
-}
+#include "wire/rtp_header.h"
 
 static srtp_rtp_ssrc_t *find_rtp_ssrc(srtp_dir_ctx_t *dir, uint32_t ssrc, int create)
 {
@@ -409,14 +342,33 @@ static int has_free_rtcp_ssrc(const srtp_dir_ctx_t *dir)
     return 0;
 }
 
+#if defined(TAILRTC_CRYPTO_OPENSSL)
+static int srtp_hmac_setup_openssl(srtp_hmac_ctx_t *hmac,
+                                   EVP_MD *sha1_md,
+                                   const uint8_t key[SRTP_AUTH_KEY_LEN])
+{
+    hmac->md = EVP_MD_CTX_new();
+    if (!hmac->md || EVP_DigestInit_ex2(hmac->md, sha1_md, NULL) != 1) {
+        return -1;
+    }
+    memset(hmac->ipad, 0x36, sizeof(hmac->ipad));
+    memset(hmac->opad, 0x5C, sizeof(hmac->opad));
+    for (size_t i = 0; i < SRTP_AUTH_KEY_LEN; i++) {
+        hmac->ipad[i] ^= key[i];
+        hmac->opad[i] ^= key[i];
+    }
+    return 0;
+}
+#endif
+
 static void srtp_dir_init_empty(srtp_dir_ctx_t *dir)
 {
 #if defined(TAILRTC_CRYPTO_OPENSSL)
     dir->rtp_aes = NULL;
     dir->rtcp_aes = NULL;
-    dir->rtp_hmac = NULL;
-    dir->rtcp_hmac = NULL;
-    dir->hmac_alg = NULL;
+    dir->rtp_hmac.md = NULL;
+    dir->rtcp_hmac.md = NULL;
+    dir->sha1_md = NULL;
 #else
     mbedtls_aes_init(&dir->rtp_aes);
     mbedtls_aes_init(&dir->rtcp_aes);
@@ -430,9 +382,9 @@ static void srtp_dir_free(srtp_dir_ctx_t *dir)
 #if defined(TAILRTC_CRYPTO_OPENSSL)
     EVP_CIPHER_CTX_free(dir->rtp_aes);
     EVP_CIPHER_CTX_free(dir->rtcp_aes);
-    EVP_MAC_CTX_free(dir->rtp_hmac);
-    EVP_MAC_CTX_free(dir->rtcp_hmac);
-    EVP_MAC_free(dir->hmac_alg);
+    EVP_MD_CTX_free(dir->rtp_hmac.md);
+    EVP_MD_CTX_free(dir->rtcp_hmac.md);
+    EVP_MD_free(dir->sha1_md);
 #else
     mbedtls_aes_free(&dir->rtp_aes);
     mbedtls_aes_free(&dir->rtcp_aes);
@@ -488,20 +440,12 @@ static int srtp_dir_setup(srtp_dir_ctx_t *dir, const uint8_t master_key_salt[30]
             EVP_EncryptInit_ex2(dir->rtcp_aes, EVP_aes_128_ctr(), rtcp_enc_key, NULL, NULL) != 1) {
             break;
         }
-        dir->hmac_alg = EVP_MAC_fetch(NULL, "HMAC", NULL);
-        if (!dir->hmac_alg) {
+        dir->sha1_md = EVP_MD_fetch(NULL, "SHA1", NULL);
+        if (!dir->sha1_md) {
             break;
         }
-        dir->rtp_hmac = EVP_MAC_CTX_new(dir->hmac_alg);
-        dir->rtcp_hmac = EVP_MAC_CTX_new(dir->hmac_alg);
-        if (!dir->rtp_hmac || !dir->rtcp_hmac) {
-            break;
-        }
-        OSSL_PARAM params[2];
-        params[0] = OSSL_PARAM_construct_utf8_string(OSSL_MAC_PARAM_DIGEST, (char *)"SHA1", 0u);
-        params[1] = OSSL_PARAM_construct_end();
-        if (EVP_MAC_init(dir->rtp_hmac, rtp_auth_key, sizeof(rtp_auth_key), params) != 1 ||
-            EVP_MAC_init(dir->rtcp_hmac, rtcp_auth_key, sizeof(rtcp_auth_key), params) != 1) {
+        if (srtp_hmac_setup_openssl(&dir->rtp_hmac, dir->sha1_md, rtp_auth_key) != 0 ||
+            srtp_hmac_setup_openssl(&dir->rtcp_hmac, dir->sha1_md, rtcp_auth_key) != 0) {
             break;
         }
 #else
@@ -612,23 +556,16 @@ int tailrtc_srtp_protect_rtp(tailrtc_srtp_t *srtp, uint8_t *buf, int *len_io, in
             tailrtc_mutex_unlock(&srtp->tx_lock);
             return -1;
         }
-        uint64_t pkt_idx_chk = ((uint64_t)v << 16) | (uint64_t)seq;
-        uint64_t top_idx = ((uint64_t)slot->roc << 16) | (uint64_t)slot->s_l;
+        uint64_t pkt_idx_chk = srtp_index(v, seq);
+        uint64_t top_idx = srtp_index(slot->roc, slot->s_l);
         delta = (int64_t)pkt_idx_chk - (int64_t)top_idx;
-        if (delta <= -(int64_t)SRTP_REPLAY_WINDOW) {
+        if (!replay_allowed(slot->replay_mask, delta)) {
             tailrtc_mutex_unlock(&srtp->tx_lock);
             return -1;
         }
-        if (delta <= 0) {
-            unsigned shift = (unsigned)(-delta);
-            if (((slot->replay_mask >> shift) & 1ULL) != 0ULL) {
-                tailrtc_mutex_unlock(&srtp->tx_lock);
-                return -1;
-            }
-        }
     }
 
-    uint64_t pkt_idx = ((uint64_t)v << 16) | (uint64_t)seq;
+    uint64_t pkt_idx = srtp_index(v, seq);
 
     int rc = srtp_ctr_crypt_inplace(&srtp->tx.rtp_aes, srtp->tx.rtp_salt,
                                     ssrc, pkt_idx,
@@ -643,17 +580,12 @@ int tailrtc_srtp_protect_rtp(tailrtc_srtp_t *srtp, uint8_t *buf, int *len_io, in
             slot->roc = v;
             slot->s_l = seq;
             slot->replay_mask = 1ULL;
-        } else if (delta > 0) {
-            slot->roc = v;
-            slot->s_l = seq;
-            if ((uint64_t)delta >= SRTP_REPLAY_WINDOW) {
-                slot->replay_mask = 1ULL;
-            } else {
-                slot->replay_mask = (slot->replay_mask << (unsigned)delta) | 1ULL;
-            }
         } else {
-            unsigned shift = (unsigned)(-delta);
-            slot->replay_mask |= (1ULL << shift);
+            if (delta > 0) {
+                slot->roc = v;
+                slot->s_l = seq;
+            }
+            slot->replay_mask = replay_update(slot->replay_mask, delta);
         }
         *len_io = (int)(pkt_len + SRTP_AUTH_TAG_LEN);
     }
@@ -692,19 +624,12 @@ int tailrtc_srtp_unprotect_rtp(tailrtc_srtp_t *srtp, uint8_t *buf, int *len_io)
             tailrtc_mutex_unlock(&srtp->rx_lock);
             return -1;
         }
-        uint64_t pkt_idx = ((uint64_t)v << 16) | (uint64_t)seq;
-        uint64_t top_idx = ((uint64_t)slot->roc << 16) | (uint64_t)slot->s_l;
+        uint64_t pkt_idx = srtp_index(v, seq);
+        uint64_t top_idx = srtp_index(slot->roc, slot->s_l);
         delta = (int64_t)pkt_idx - (int64_t)top_idx;
-        if (delta <= -(int64_t)SRTP_REPLAY_WINDOW) {
+        if (!replay_allowed(slot->replay_mask, delta)) {
             tailrtc_mutex_unlock(&srtp->rx_lock);
             return -1;
-        }
-        if (delta <= 0) {
-            unsigned shift = (unsigned)(-delta);
-            if (((slot->replay_mask >> shift) & 1ULL) != 0ULL) {
-                tailrtc_mutex_unlock(&srtp->rx_lock);
-                return -1;
-            }
         }
     }
 
@@ -718,7 +643,7 @@ int tailrtc_srtp_unprotect_rtp(tailrtc_srtp_t *srtp, uint8_t *buf, int *len_io)
     }
     tailrtc_zeroize(expected_tag, sizeof(expected_tag));
 
-    uint64_t pkt_idx = ((uint64_t)v << 16) | (uint64_t)seq;
+    uint64_t pkt_idx = srtp_index(v, seq);
     if (srtp_ctr_crypt_inplace(&srtp->rx.rtp_aes, srtp->rx.rtp_salt,
                                ssrc, pkt_idx,
                                buf + hdr_len, auth_len - hdr_len) != 0) {
@@ -736,17 +661,12 @@ int tailrtc_srtp_unprotect_rtp(tailrtc_srtp_t *srtp, uint8_t *buf, int *len_io)
             slot->roc = v;
             slot->s_l = seq;
             slot->replay_mask = 1ULL;
-        } else if (delta > 0) {
-            slot->roc = v;
-            slot->s_l = seq;
-            if ((uint64_t)delta >= SRTP_REPLAY_WINDOW) {
-                slot->replay_mask = 1ULL;
-            } else {
-                slot->replay_mask = (slot->replay_mask << (unsigned)delta) | 1ULL;
-            }
         } else {
-            unsigned shift = (unsigned)(-delta);
-            slot->replay_mask |= (1ULL << shift);
+            if (delta > 0) {
+                slot->roc = v;
+                slot->s_l = seq;
+            }
+            slot->replay_mask = replay_update(slot->replay_mask, delta);
         }
     }
 
@@ -827,16 +747,9 @@ int tailrtc_srtp_unprotect_rtcp(tailrtc_srtp_t *srtp, uint8_t *buf, int *len_io)
     int64_t delta = 0;
     if (slot && slot->initialized) {
         delta = (int64_t)srtcp_index - (int64_t)slot->max_index;
-        if (delta <= -(int64_t)SRTP_REPLAY_WINDOW) {
+        if (!replay_allowed(slot->replay_mask, delta)) {
             tailrtc_mutex_unlock(&srtp->rx_lock);
             return -1;
-        }
-        if (delta <= 0) {
-            unsigned shift = (unsigned)(-delta);
-            if (((slot->replay_mask >> shift) & 1ULL) != 0ULL) {
-                tailrtc_mutex_unlock(&srtp->rx_lock);
-                return -1;
-            }
         }
     }
 
@@ -868,16 +781,11 @@ int tailrtc_srtp_unprotect_rtcp(tailrtc_srtp_t *srtp, uint8_t *buf, int *len_io)
             slot->initialized = 1;
             slot->max_index = srtcp_index;
             slot->replay_mask = 1ULL;
-        } else if (delta > 0) {
-            slot->max_index = srtcp_index;
-            if ((uint64_t)delta >= SRTP_REPLAY_WINDOW) {
-                slot->replay_mask = 1ULL;
-            } else {
-                slot->replay_mask = (slot->replay_mask << (unsigned)delta) | 1ULL;
-            }
         } else {
-            unsigned shift = (unsigned)(-delta);
-            slot->replay_mask |= (1ULL << shift);
+            if (delta > 0) {
+                slot->max_index = srtcp_index;
+            }
+            slot->replay_mask = replay_update(slot->replay_mask, delta);
         }
     }
 

@@ -3,6 +3,7 @@
 #endif
 
 #include "tr_vaapi_internal.h"
+#include "tr_capture_refresh.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -139,6 +140,8 @@ static bool vaapi_alloc_encode_resources(tr_vaapi_ctx_t *enc) {
         ? compute_hevc_level_idc(enc->enc_w, enc->enc_h, enc->fps)
         : compute_h264_level_idc(enc->enc_w, enc->enc_h, enc->fps);
 
+    enc->short_vbv = enc->is_intel_ihd && enc->level_idc >= 150 && enc->va_profile == VAProfileHEVCMain;
+
     VASurfaceAttrib surf_attrib;
     memset(&surf_attrib, 0, sizeof(surf_attrib));
     surf_attrib.type          = VASurfaceAttribPixelFormat;
@@ -193,6 +196,8 @@ static bool vaapi_alloc_encode_resources(tr_vaapi_ctx_t *enc) {
     enc->frame_num     = 0;
     enc->poc           = 0;
     enc->idr_pic_id    = 0;
+    enc->settle_fps    = 0;
+    enc->cadence_dirty = false;
     enc->cur_recon_idx = 0;
     enc->ref_recon_idx = 0;
     enc->first_frame   = true;
@@ -464,6 +469,11 @@ retry_encode:
     }
 
     if (enc->codec == TR_CODEC_HEVC) {
+        if (enc->short_vbv) {
+            uint32_t fps = !is_idr && frame->settle_step ? tr_refresh_fps(frame->settle_step, enc->fps) : 0;
+            if (fps != enc->settle_fps) enc->cadence_dirty = true;
+            enc->settle_fps = fps;
+        }
         if (tr_vaapi_build_hevc_buffers(enc, is_idr, bufs, &nbufs, 16) != 0) {
             goto done;
         }
@@ -564,6 +574,7 @@ retry_encode:
     /* Update reference tracking for next P-frame */
     enc->first_frame    = false;
     enc->bitrate_dirty  = false;
+    enc->cadence_dirty  = false;
     enc->has_ref        = true;
     enc->ref_recon_idx  = enc->cur_recon_idx;
     enc->cur_recon_idx ^= 1;

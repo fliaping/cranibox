@@ -1,4 +1,5 @@
 #include "tr_encoder_nvenc_internal.h"
+#include "tr_capture_refresh.h"
 #include "tr_hdr10.h"
 static double mono_ms(void) {
     struct timespec ts;
@@ -33,12 +34,13 @@ static int register_cuda_input(tr_nvenc_ctx_t *enc, NV_ENC_BUFFER_FORMAT fmt) {
     return 0;
 }
 
-static uint32_t compute_vbv_bits(uint32_t bitrate_bps) {
+static void set_rate(NV_ENC_RC_PARAMS *rc, uint32_t bitrate_bps) {
     uint32_t vbv = bitrate_bps / 4U;
     if (vbv < 65536U) {
         vbv = 65536U;
     }
-    return vbv;
+    rc->averageBitRate = rc->maxBitRate = bitrate_bps;
+    rc->vbvBufferSize = rc->vbvInitialDelay = vbv;
 }
 
 void tr_nvenc_destroy(void *ctx_ptr) {
@@ -200,13 +202,9 @@ void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
     enc->enc_cfg.frameFieldMode   = NV_ENC_PARAMS_FRAME_FIELD_MODE_FRAME;
 
     /* Rate control: CBR ultra-low-latency */
-    uint32_t vbv = compute_vbv_bits(enc->bitrate_bps);
     enc->enc_cfg.rcParams.version               = NV_ENC_RC_PARAMS_VER;
     enc->enc_cfg.rcParams.rateControlMode       = NV_ENC_PARAMS_RC_CBR;
-    enc->enc_cfg.rcParams.averageBitRate        = enc->bitrate_bps;
-    enc->enc_cfg.rcParams.maxBitRate            = enc->bitrate_bps;
-    enc->enc_cfg.rcParams.vbvBufferSize         = vbv;
-    enc->enc_cfg.rcParams.vbvInitialDelay       = vbv;
+    set_rate(&enc->enc_cfg.rcParams, enc->bitrate_bps);
     enc->enc_cfg.rcParams.zeroReorderDelay      = 1;
     enc->enc_cfg.rcParams.enableLookahead       = 0;
     enc->enc_cfg.rcParams.multiPass             = NV_ENC_MULTI_PASS_DISABLED;
@@ -367,6 +365,21 @@ static void scale_rgb32_bilinear(const uint8_t *src, uint32_t src_stride,
     }
 }
 
+static NVENCSTATUS reconfigure(tr_nvenc_ctx_t *enc, uint32_t fps, uint32_t bitrate_bps) {
+    set_rate(&enc->enc_cfg.rcParams, bitrate_bps);
+    NV_ENC_RECONFIGURE_PARAMS reconf = {0};
+    reconf.version = NV_ENC_RECONFIGURE_PARAMS_VER;
+    reconf.reInitEncodeParams = enc->init_params;
+    reconf.reInitEncodeParams.frameRateNum = fps;
+    reconf.reInitEncodeParams.encodeConfig = &enc->enc_cfg;
+    NVENCSTATUS st = enc->libs.fn.nvEncReconfigureEncoder(enc->nv_enc, &reconf);
+    if (st == NV_ENC_SUCCESS) {
+        enc->init_params.frameRateNum = fps;
+        enc->bitrate_bps = bitrate_bps;
+    }
+    return st;
+}
+
 int tr_nvenc_encode(void *ctx_ptr, const tr_frame_t *frame, bool force_idr) {
     tr_nvenc_ctx_t *enc = (tr_nvenc_ctx_t *)ctx_ptr;
     if (!enc || !frame || frame->is_dmabuf || !frame->shm_data ||
@@ -396,6 +409,11 @@ int tr_nvenc_encode(void *ctx_ptr, const tr_frame_t *frame, bool force_idr) {
     }
 
     double t0 = mono_ms();
+
+    if (enc->codec == TR_CODEC_HEVC && !enc->hdr) {
+        uint32_t fps = force_idr ? enc->fps : tr_refresh_fps(frame->settle_step, enc->fps);
+        if (fps != enc->init_params.frameRateNum) reconfigure(enc, fps, enc->bitrate_bps);
+    }
 
     const uint8_t *upload_ptr = frame->shm_data;
     size_t upload_pitch = frame->stride ? (size_t)frame->stride : (size_t)frame->width * 4U;
@@ -545,24 +563,8 @@ int tr_nvenc_set_bitrate(void *ctx_ptr, uint32_t bitrate_bps) {
         return -1;
     }
 
-    uint32_t vbv = compute_vbv_bits(bitrate_bps);
-    enc->enc_cfg.rcParams.averageBitRate  = bitrate_bps;
-    enc->enc_cfg.rcParams.maxBitRate      = bitrate_bps;
-    enc->enc_cfg.rcParams.vbvBufferSize   = vbv;
-    enc->enc_cfg.rcParams.vbvInitialDelay = vbv;
-
-    NV_ENC_RECONFIGURE_PARAMS reconf;
-    memset(&reconf, 0, sizeof(reconf));
-    reconf.version                       = NV_ENC_RECONFIGURE_PARAMS_VER;
-    reconf.reInitEncodeParams            = enc->init_params;
-    reconf.reInitEncodeParams.encodeConfig = &enc->enc_cfg;
-    reconf.resetEncoder                  = 0;
-    reconf.forceIDR                      = 0;
-
-    NVENCSTATUS st = enc->libs.fn.nvEncReconfigureEncoder(enc->nv_enc, &reconf);
-    if (st == NV_ENC_SUCCESS) {
-        enc->bitrate_bps = bitrate_bps;
-    } else {
+    NVENCSTATUS st = reconfigure(enc, enc->init_params.frameRateNum, bitrate_bps);
+    if (st != NV_ENC_SUCCESS) {
         fprintf(stderr, "[nvenc] nvEncReconfigureEncoder(%u bps) failed: %d\n",
                 bitrate_bps, (int)st);
     }

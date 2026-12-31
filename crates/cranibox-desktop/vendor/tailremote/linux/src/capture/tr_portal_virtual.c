@@ -32,7 +32,8 @@ static bool is_valid_token_str(const char *s, size_t len) {
     return true;
 }
 
-bool tr_portal_token_load_at(const char *path, char *out, size_t cap) {
+bool tr_portal_token_load_at_ex(const char *path, char *out, size_t cap, bool *clipboard_prompted_out) {
+    if (clipboard_prompted_out) *clipboard_prompted_out = false;
     if (!out || cap == 0) {
         return false;
     }
@@ -51,24 +52,39 @@ bool tr_portal_token_load_at(const char *path, char *out, size_t cap) {
         return false;
     }
 
-    char buf[TR_PORTAL_TOKEN_MAX];
+    char buf[TR_PORTAL_TOKEN_MAX + 64];
     ssize_t n = read(fd, buf, sizeof(buf) - 1);
     close(fd);
     if (n <= 0) {
         return false;
     }
-    while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r' || buf[n - 1] == ' ')) {
-        n--;
-    }
     buf[n] = '\0';
-    if (!is_valid_token_str(buf, (size_t)n) || (size_t)n + 1 > cap) {
+    char *nl = strchr(buf, '\n');
+    size_t tok_len = nl ? (size_t)(nl - buf) : (size_t)n;
+    if (nl && clipboard_prompted_out) {
+        const char *meta = nl + 1;
+        while (*meta == '\r' || *meta == '\n') meta++;
+        if (strncmp(meta, "clipboard=1", 11) == 0 &&
+            (meta[11] == '\0' || meta[11] == '\n' || meta[11] == '\r')) {
+            *clipboard_prompted_out = true;
+        }
+    }
+    while (tok_len > 0 && (buf[tok_len - 1] == '\r' || buf[tok_len - 1] == ' ')) {
+        tok_len--;
+    }
+    buf[tok_len] = '\0';
+    if (!is_valid_token_str(buf, tok_len) || tok_len + 1 > cap) {
         return false;
     }
-    memcpy(out, buf, (size_t)n + 1);
+    memcpy(out, buf, tok_len + 1);
     return true;
 }
 
-bool tr_portal_token_save_at(const char *path, const char *token) {
+bool tr_portal_token_load_at(const char *path, char *out, size_t cap) {
+    return tr_portal_token_load_at_ex(path, out, cap, NULL);
+}
+
+bool tr_portal_token_save_at_ex(const char *path, const char *token, bool clipboard_prompted) {
     if (!path || !path[0] || !token) {
         return false;
     }
@@ -76,13 +92,26 @@ bool tr_portal_token_save_at(const char *path, const char *token) {
     if (!is_valid_token_str(token, len)) {
         return false;
     }
+    char buf[TR_PORTAL_TOKEN_MAX + 32];
+    size_t write_len = len;
+    const char *src = token;
+    if (clipboard_prompted) {
+        int n = snprintf(buf, sizeof(buf), "%s\nclipboard=1\n", token);
+        if (n <= 0 || (size_t)n >= sizeof(buf)) return false;
+        src = buf;
+        write_len = (size_t)n;
+    }
     int lock_fd = tr_settings_lock_acquire(path);
     if (lock_fd < 0) {
         return false;
     }
-    bool ok = tr_settings_write_atomic_0600(path, token, len);
+    bool ok = tr_settings_write_atomic_0600(path, src, write_len);
     tr_settings_lock_release(lock_fd);
     return ok;
+}
+
+bool tr_portal_token_save_at(const char *path, const char *token) {
+    return tr_portal_token_save_at_ex(path, token, false);
 }
 
 void tr_portal_token_clear_at(const char *path) {
@@ -113,21 +142,30 @@ bool tr_portal_virtual_token_path(char *out, size_t cap) {
     return n > 0 && (size_t)n < cap;
 }
 
-bool tr_portal_virtual_token_load(char *out, size_t cap) {
+bool tr_portal_virtual_token_load_ex(char *out, size_t cap, bool *clipboard_prompted_out) {
     char path[PATH_MAX];
     if (!tr_portal_virtual_token_path(path, sizeof(path))) {
         if (out && cap > 0) out[0] = '\0';
+        if (clipboard_prompted_out) *clipboard_prompted_out = false;
         return false;
     }
-    return tr_portal_token_load_at(path, out, cap);
+    return tr_portal_token_load_at_ex(path, out, cap, clipboard_prompted_out);
 }
 
-bool tr_portal_virtual_token_save(const char *token) {
+bool tr_portal_virtual_token_load(char *out, size_t cap) {
+    return tr_portal_virtual_token_load_ex(out, cap, NULL);
+}
+
+bool tr_portal_virtual_token_save_ex(const char *token, bool clipboard_prompted) {
     char path[PATH_MAX];
     if (!tr_portal_virtual_token_path(path, sizeof(path))) {
         return false;
     }
-    return tr_portal_token_save_at(path, token);
+    return tr_portal_token_save_at_ex(path, token, clipboard_prompted);
+}
+
+bool tr_portal_virtual_token_save(const char *token) {
+    return tr_portal_virtual_token_save_ex(token, false);
 }
 
 void tr_portal_virtual_token_clear(void) {

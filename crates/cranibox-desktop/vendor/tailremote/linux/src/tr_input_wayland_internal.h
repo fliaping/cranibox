@@ -102,6 +102,7 @@ struct tr_input {
     bool mods_dirty;
     bool magnify_active;
     bool magnify_synth_ctrl;
+    tr_input_state_t wire_state;
     tr_xkb_t xkb;
     tr_input_hypr_t hypr;
     tr_input_portal_t portal;
@@ -118,6 +119,8 @@ int tr_input_upload_xkb_keymap(struct tr_input *in);
 void tr_input_push_modifiers_locked(struct tr_input *in, uint32_t dep, uint32_t lat,
                                     uint32_t lock, uint32_t grp, bool force);
 bool tr_input_set_magnify_ctrl_locked(struct tr_input *in, bool active);
+void tr_input_key_locked(struct tr_input *in, const char *dom_code, bool down, uint8_t mods);
+void tr_input_text_locked(struct tr_input *in, const char *utf8_text);
 void tr_input_bind_output_locked(struct tr_input *in, struct wl_registry *registry,
                                  uint32_t name, uint32_t version);
 void tr_input_bind_xdg_output_mgr_locked(struct tr_input *in, struct wl_registry *registry,

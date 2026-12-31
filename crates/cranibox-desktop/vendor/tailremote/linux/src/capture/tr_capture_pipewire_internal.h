@@ -38,7 +38,9 @@ struct tr_capture_pw {
     struct spa_hook stream_listener;
     struct spa_source *revoke_event;
     struct spa_source *settle_event;
-    struct spa_source *idle_timer;
+    struct spa_source *refresh_timer;
+    int64_t refresh_us;
+    unsigned refresh_step;
     struct pw_buffer *last_buffer;
     uint64_t last_video_pts_us;
     int64_t last_emit_us;
@@ -63,3 +65,8 @@ struct tr_capture_pw {
 
 void tr_pw_shape_start(tr_capture_pw_t *pw);
 void tr_pw_shape_stop(tr_capture_pw_t *pw);
+
+void tr_pw_emit_frame(tr_capture_pw_t *pw, bool captured, uint8_t step);
+void tr_pw_on_process(void *userdata);
+bool tr_pw_refresh_start(tr_capture_pw_t *pw);
+void tr_pw_refresh_stop(tr_capture_pw_t *pw, struct pw_loop *loop);

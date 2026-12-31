@@ -33,9 +33,9 @@
     <link rel="modulepreload" href="transfer-queue.js" />
     <link rel="modulepreload" href="zoom.js" />
     <script>
-      if (location.search.includes('token=')) {
+      if (/[?&](token|id|k)=/.test(location.search)) {
         const u = new URL(location.href);
-        u.searchParams.delete('token');
+        for (const key of ['token', 'id', 'k']) u.searchParams.delete(key);
         history.replaceState(null, '', u.pathname + u.search + u.hash);
       }
       if (!window.__trInitialStatus) {
@@ -146,6 +146,9 @@
               <circle cx="10" cy="10" r="7.5" />
               <path d="M10 6.5v4.2M10 13.5h.01" />
             </svg>
+            <svg class="playIcon" viewBox="0 0 20 20" fill="currentColor">
+              <path d="M7.5 5.4c0-.9.97-1.45 1.75-1l6.1 3.6c.76.45.76 1.55 0 2l-6.1 3.6c-.78.45-1.75-.1-1.75-1V5.4Z" />
+            </svg>
           </div>
           <div id="connectionTitle" data-i18n="conn.connecting">Connecting to your desktop…</div>
           <div id="connectionSub" class="connectionSub" hidden></div>
@@ -166,6 +169,7 @@
             <p id="unlockError" class="authError" role="alert" hidden></p>
           </form>
           <div class="connectionActions">
+            <button id="resumeVideo" type="button" hidden data-i18n="conn.resumeButton">Resume video</button>
             <button id="switchDirection" hidden data-i18n="conn.switchDirection">Disconnect and switch</button>
             <button id="keepDirection" hidden data-i18n="conn.cancel">Cancel</button>
             <button id="reconnect" hidden data-i18n="conn.reconnect">Reconnect</button>

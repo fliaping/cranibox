@@ -423,23 +423,16 @@ bool tr_settings_load_share_tab_is_direct(void) {
     return is_direct;
 }
 
-bool tr_settings_local_key_path(char *out, size_t cap) {
-    if (!out || cap == 0) return false;
-    const char *override = getenv("TAILREMOTE_SETTINGS_PATH");
-    if (override && override[0]) {
-        const char *slash = strrchr(override, '/');
-        if (slash && slash != override) {
-            size_t dir_len = (size_t)(slash - override);
-            int n = snprintf(out, cap, "%.*s/local.key", (int)dir_len, override);
-            return n > 0 && (size_t)n < cap;
-        }
-        int n = snprintf(out, cap, "local.key");
-        return n > 0 && (size_t)n < cap;
-    }
-    char dir[PATH_MAX];
-    if (!tr_settings_config_dir(dir, sizeof(dir))) return false;
-    int n = snprintf(out, cap, "%s/local.key", dir);
+bool tr_settings_file_path(char *out, size_t cap, const char *name) {
+    char path[PATH_MAX];
+    if (!out || !cap || !tr_settings_path(path, sizeof(path))) return false;
+    const char *slash = strrchr(path, '/');
+    int n = snprintf(out, cap, "%.*s%s", slash ? (int)(slash - path + 1) : 0, path, name);
     return n > 0 && (size_t)n < cap;
+}
+
+bool tr_settings_local_key_path(char *out, size_t cap) {
+    return tr_settings_file_path(out, cap, "local.key");
 }
 
 bool tr_settings_is_valid_local_key(const char *key) {

@@ -64,7 +64,19 @@ bool isExplorerWindow(HWND root) {
     return cls == L"CabinetWClass" || cls == L"ExploreWClass";
 }
 
-bool queryExplorerFolderPath(HWND rootHwnd, std::wstring& outPath) {
+HWND explorerTabAtHit(HWND root, HWND hit) {
+    HWND frontTab = nullptr;
+    for (HWND child = GetWindow(root, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
+        const auto cls = windowClassName(child);
+        if (cls != L"ShellTabWindowClass" && cls != L"TabWindowClass") continue;
+        if (child == hit || IsChild(child, hit)) return child;
+        if (!frontTab && IsWindowVisible(child)) frontTab = child;
+    }
+    return frontTab;
+}
+
+bool queryExplorerFolderPath(HWND rootHwnd, HWND hit, std::wstring& outPath) {
+    const HWND targetTab = explorerTabAtHit(rootHwnd, hit);
     CoInitGuard com;
     ComPtr<IShellWindows> shellWindows;
     if (FAILED(CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&shellWindows))) || !shellWindows) {
@@ -88,11 +100,15 @@ bool queryExplorerFolderPath(HWND rootHwnd, std::wstring& outPath) {
         if (reinterpret_cast<HWND>(hwndVal) != rootHwnd) continue;
 
         ComPtr<IServiceProvider> sp;
-        if (FAILED(browser.As(&sp)) || !sp) return false;
+        if (FAILED(browser.As(&sp)) || !sp) continue;
 
         ComPtr<IShellBrowser> shellBrowser;
         if (FAILED(sp->QueryService(SID_STopLevelBrowser, IID_PPV_ARGS(&shellBrowser))) || !shellBrowser) {
-            return false;
+            continue;
+        }
+        if (targetTab) {
+            HWND tab = nullptr;
+            if (FAILED(shellBrowser->GetWindow(&tab)) || tab != targetTab) continue;
         }
 
         ComPtr<IShellView> shellView;
@@ -220,7 +236,7 @@ DropTargetResult probeDropTarget(double normX, double normY, const RECT& display
 
     if (isExplorerWindow(root)) {
         std::wstring folderPath;
-        if (queryExplorerFolderPath(root, folderPath)) {
+        if (queryExplorerFolderPath(root, hit, folderPath)) {
             std::wstring labelW = fs::filename(folderPath);
             if (labelW.empty()) labelW = folderPath;
             return DropTargetResult{"folder", i18n::toUtf8(labelW), i18n::toUtf8(folderPath)};

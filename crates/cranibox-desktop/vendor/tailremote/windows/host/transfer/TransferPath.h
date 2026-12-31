@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../../shared/transfer_path.h"
+
 #include <cctype>
 #include <chrono>
 #include <cstdint>
@@ -64,75 +66,17 @@ inline std::string percentDecodeLenient(std::string_view in) {
 }
 
 inline bool isValidTransferId(std::string_view id) {
-    if (id.empty() || id.size() > kMaxTransferIdLen) return false;
-    for (unsigned char c : id) {
-        const bool ok = (c >= 'A' && c <= 'Z') ||
-                        (c >= 'a' && c <= 'z') ||
-                        (c >= '0' && c <= '9') ||
-                        c == '_' || c == '-';
-        if (!ok) return false;
-    }
-    return true;
+    return tr_path_is_valid_transfer_id(id.data(), id.size(), kMaxTransferIdLen);
 }
 
 inline bool isWindowsReservedDeviceName(std::string_view seg) {
-    // Strip trailing spaces and dots first, then everything from the first dot onward.
-    while (!seg.empty() && (seg.back() == ' ' || seg.back() == '.')) {
-        seg.remove_suffix(1);
-    }
-    if (auto dot = seg.find('.'); dot != std::string_view::npos) {
-        seg = seg.substr(0, dot);
-    }
-    while (!seg.empty() && seg.back() == ' ') {
-        seg.remove_suffix(1);
-    }
-    if (seg.size() < 3 || seg.size() > 4) return false;
-
-    char upper[4]{};
-    for (size_t i = 0; i < seg.size(); ++i) {
-        unsigned char c = static_cast<unsigned char>(seg[i]);
-        if (c >= 'a' && c <= 'z') c = static_cast<unsigned char>(c - 'a' + 'A');
-        upper[i] = static_cast<char>(c);
-    }
-    std::string_view u(upper, seg.size());
-    if (u == "CON" || u == "PRN" || u == "AUX" || u == "NUL") return true;
-    if (u.size() == 4 && (u.substr(0, 3) == "COM" || u.substr(0, 3) == "LPT") &&
-        u[3] >= '1' && u[3] <= '9') {
-        return true;
-    }
-    return false;
+    return tr_path_is_windows_reserved(seg.data(), seg.size());
 }
 
 inline bool isValidWindowsSegment(std::string_view seg) {
-    if (seg.empty() || seg.size() > kMaxSegmentBytes) return false;
-    if (seg == "." || seg == "..") return false;
-    // Reject trailing space or dot.
-    if (seg.back() == ' ' || seg.back() == '.') return false;
-    for (unsigned char c : seg) {
-        if (c < 0x20 || c == 0x7F) return false;
-        switch (c) {
-            case '<':
-            case '>':
-            case ':':
-            case '"':
-            case '/':
-            case '\\':
-            case '|':
-            case '?':
-            case '*':
-                return false;
-            default:
-                break;
-        }
-    }
-    if (isWindowsReservedDeviceName(seg)) return false;
-    return true;
+    return tr_path_is_valid_windows_segment(seg.data(), seg.size());
 }
 
-// Parses and strictly validates a relative path (e.g. from X-Relative-Path or clipboard file list).
-// Splits on '/' and '\\', rejecting empty paths, leading/trailing/duplicate separators,
-// '.', '..', drive letters (':'), Windows reserved device names, control chars, illegal chars,
-// excessive depth (> 32), or excessive length (> 1024 bytes).
 inline std::optional<std::vector<std::string>> parseSafeRelativePath(
     std::string_view raw, bool percentDecode = true) {
     std::string decodedStorage;
@@ -144,12 +88,10 @@ inline std::optional<std::vector<std::string>> parseSafeRelativePath(
         path = decodedStorage;
     }
     if (path.empty() || path.size() > kMaxRelativePathBytes) return std::nullopt;
-    // Reject absolute paths (leading '/' or '\\') or trailing separator.
     if (path.front() == '/' || path.front() == '\\' ||
         path.back() == '/' || path.back() == '\\') {
         return std::nullopt;
     }
-    // Reject drive letters / ADS colons and NUL / control chars anywhere in the path.
     for (unsigned char c : path) {
         if (c < 0x20 || c == 0x7F || c == ':') return std::nullopt;
     }
@@ -161,12 +103,16 @@ inline std::optional<std::vector<std::string>> parseSafeRelativePath(
         std::string_view seg = (sep == std::string_view::npos)
             ? path.substr(pos)
             : path.substr(pos, sep - pos);
-        if (!isValidWindowsSegment(seg)) return std::nullopt;
+        if (seg.empty() || seg.size() > kMaxRelativePathBytes) return std::nullopt;
+        char cleaned[kMaxRelativePathBytes + 1];
+        size_t cleanLen = tr_path_strip_bidi_slice(seg.data(), seg.size(), cleaned, sizeof(cleaned));
+        std::string_view cleanSeg(cleaned, cleanLen);
+        if (!isValidWindowsSegment(cleanSeg)) return std::nullopt;
         if (segments.size() >= kMaxRelativePathDepth) return std::nullopt;
-        segments.emplace_back(seg);
+        segments.emplace_back(cleanSeg);
         if (sep == std::string_view::npos) break;
         pos = sep + 1;
-        if (pos == path.size()) return std::nullopt; // trailing separator
+        if (pos == path.size()) return std::nullopt;
     }
     if (segments.empty()) return std::nullopt;
     return segments;

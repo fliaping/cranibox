@@ -42,10 +42,15 @@ bool tr_wol_parse_mac(const char *raw, uint8_t out[6]) {
 }
 
 bool tr_wol_normalize_mac(const char *raw, char out[18]) {
+    static const char k_hex[] = "0123456789ABCDEF";
     uint8_t mac[6];
     if (!out || !tr_wol_parse_mac(raw, mac)) return false;
-    snprintf(out, 18, "%02X:%02X:%02X:%02X:%02X:%02X",
-             mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    for (int i = 0; i < 6; ++i) {
+        out[i * 3] = k_hex[(mac[i] >> 4) & 0x0Fu];
+        out[i * 3 + 1] = k_hex[mac[i] & 0x0Fu];
+        if (i < 5) out[i * 3 + 2] = ':';
+    }
+    out[17] = '\0';
     return true;
 }
 
@@ -59,13 +64,29 @@ bool tr_wol_build_magic_packet(const char *mac_str, uint8_t out[TR_WOL_MAGIC_PAC
     return true;
 }
 
+static size_t append_u8_dec(char *dst, uint32_t v) {
+    size_t n = 0;
+    if (v >= 100u) {
+        dst[n++] = (char)('0' + (v / 100u));
+        dst[n++] = (char)('0' + ((v / 10u) % 10u));
+        dst[n++] = (char)('0' + (v % 10u));
+    } else if (v >= 10u) {
+        dst[n++] = (char)('0' + (v / 10u));
+        dst[n++] = (char)('0' + (v % 10u));
+    } else {
+        dst[n++] = (char)('0' + v);
+    }
+    return n;
+}
+
 void tr_wol_format_ipv4(uint32_t ip_host_order, char out[16]) {
     if (!out) return;
-    snprintf(out, 16, "%u.%u.%u.%u",
-             (ip_host_order >> 24) & 0xFFu,
-             (ip_host_order >> 16) & 0xFFu,
-             (ip_host_order >> 8) & 0xFFu,
-             ip_host_order & 0xFFu);
+    size_t p = 0;
+    for (int i = 3; i >= 0; --i) {
+        p += append_u8_dec(out + p, (ip_host_order >> (i * 8)) & 0xFFu);
+        if (i > 0) out[p++] = '.';
+    }
+    out[p] = '\0';
 }
 
 bool tr_wol_parse_ipv4(const char *ip, uint32_t *out_host_order) {
@@ -80,6 +101,12 @@ bool tr_wol_parse_ipv4(const char *ip, uint32_t *out_host_order) {
     return true;
 }
 
+static inline uint32_t wol_prefix_to_mask(int prefix) {
+    if (prefix <= 0) return 0u;
+    if (prefix >= 32) return 0xFFFFFFFFu;
+    return 0xFFFFFFFFu << (32 - prefix);
+}
+
 bool tr_wol_compute_subnet(uint32_t ip, uint32_t mask,
                            uint32_t *out_network, uint32_t *out_broadcast,
                            int *out_prefix, char cidr_out[20]) {
@@ -88,7 +115,7 @@ bool tr_wol_compute_subnet(uint32_t ip, uint32_t mask,
         prefix++;
     }
     if (prefix < 1 || prefix > 30) return false;
-    uint32_t expected_mask = (~0u) << (32 - prefix);
+    uint32_t expected_mask = wol_prefix_to_mask(prefix);
     if (mask != expected_mask) return false;
 
     uint32_t network = ip & mask;
@@ -98,9 +125,11 @@ bool tr_wol_compute_subnet(uint32_t ip, uint32_t mask,
     if (out_broadcast) *out_broadcast = broadcast;
     if (out_prefix) *out_prefix = prefix;
     if (cidr_out) {
-        char net_str[16];
-        tr_wol_format_ipv4(network, net_str);
-        snprintf(cidr_out, 20, "%s/%d", net_str, prefix);
+        tr_wol_format_ipv4(network, cidr_out);
+        size_t p = strlen(cidr_out);
+        cidr_out[p++] = '/';
+        p += append_u8_dec(cidr_out + p, (uint32_t)prefix);
+        cidr_out[p] = '\0';
     }
     return true;
 }
@@ -120,6 +149,7 @@ bool tr_wol_parse_cidr(const char *cidr, uint32_t *out_network,
     uint32_t ip = 0;
     if (!tr_wol_parse_ipv4(ip_buf, &ip)) return false;
 
+    if (slash[1] == '0' && slash[2] != '\0') return false;
     int prefix = 0;
     for (const char *p = slash + 1; *p; ++p) {
         if (*p < '0' || *p > '9' || prefix > 30) return false;
@@ -127,7 +157,7 @@ bool tr_wol_parse_cidr(const char *cidr, uint32_t *out_network,
     }
     if (prefix < 1 || prefix > 30) return false;
 
-    uint32_t mask = (~0u) << (32 - prefix);
+    uint32_t mask = wol_prefix_to_mask(prefix);
     if (out_network) *out_network = ip & mask;
     if (out_mask) *out_mask = mask;
     if (out_prefix) *out_prefix = prefix;

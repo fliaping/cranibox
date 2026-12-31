@@ -1,6 +1,7 @@
 #pragma once
 #include "DirectNetwork.h"
 #include "PrivacyScreen.h"
+#include "direct/DirectAuth.h"
 #include "rtc/Session.h"
 #include "Tailnet.h"
 #include "transfer/Transfer.h"
@@ -20,7 +21,13 @@
 namespace tv::host_detail {
 using Req = http::Request;
 using Res = http::Response;
-struct Active { std::string owner, clientId; std::vector<std::string> hostIPs; bool direct = false; std::shared_ptr<Session> session; };
+struct Active {
+    std::string owner, clientId;
+    std::vector<std::string> hostIPs;
+    bool direct = false;
+    std::shared_ptr<Session> session;
+    std::string peerIp;
+};
 using SessionMap = tv::FlatMap<std::string, Active>;
 struct AuthFailures {
     tv::FlatMap<std::string, std::vector<std::chrono::steady_clock::time_point>> byPeer;
@@ -48,7 +55,8 @@ struct HostState {
     std::string lastSessionErrorCode;
     uint64_t lastSessionErrorAtMs = 0;
     std::string lastVddInstallError;
-    AuthFailures authFailures;
+    AuthFailures authFailures, pairRequests;
+    DirectAuth auth;
     Rtc rtc;
     Transfer transfer;
     PrivacyScreen privacyScreen;
@@ -59,6 +67,10 @@ struct HostState {
     std::optional<std::chrono::steady_clock::time_point> privacyDisconnectSince;
     std::string privacyReason = "none";
     SessionMap sessions;
+    SessionMap::iterator endSession(SessionMap::iterator i) {
+        if (i->second.direct) auth.end(i->second.owner, i->first);
+        return sessions.erase(i);
+    }
     bool restorePending = false;
     std::optional<std::chrono::steady_clock::time_point> idleSince;
     std::function<bool(const Req&)> local;
@@ -100,7 +112,9 @@ void replyError(Res& res, std::string_view msg, int status = 400);
 JsonDoc parseBody(const std::string& text);
 std::string peerIP(const Req& req);
 std::string directPeerIP(const Req& req);
-bool isDirectCookieValid(const Req& req, const std::string& token);
+bool authorizedLocked(const HostState& state, const Req& req);
+void registerApprovalRoutes(http::Server& server, HostState& state);
+bool checkBodyLimit(const Req& r, Res& res);
 void registerTailnetAuth(http::Server& server, HostState& state);
 void registerDirectAuth(http::Server& srv, HostState& state);
 void expireAuthFailures(HostState& state);

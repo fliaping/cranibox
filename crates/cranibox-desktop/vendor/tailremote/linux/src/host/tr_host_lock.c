@@ -24,6 +24,7 @@ struct tr_host_lock {
     int wake;
     pthread_t thread;
     bool started;
+    bool blocks_capture;
     atomic_bool stop;
 };
 
@@ -32,6 +33,13 @@ static void set_locked(struct tr_host_lock *watch, bool locked) {
     tr_session_t *closed[TR_MAX_SESSIONS];
     int count = 0;
     pthread_mutex_lock(&host->mu);
+    host->prompt_locked = locked;
+    bool denied_peer = locked && tr_direct_poll_locked(host);
+    if (!watch->blocks_capture) {
+        if (denied_peer) tr_host_reap_and_unlock(host);
+        else pthread_mutex_unlock(&host->mu);
+        return;
+    }
     bool changed = host->session_locked != locked;
     host->session_locked = locked;
     if (locked) {
@@ -52,12 +60,23 @@ static void set_locked(struct tr_host_lock *watch, bool locked) {
     if (wake) tr_host_wake_reaper(host);
 }
 
+static void set_active(struct tr_host_lock *watch, bool active) {
+    tr_host_t *host = watch->host;
+    pthread_mutex_lock(&host->mu);
+    host->session_inactive = !active;
+    if (!active && tr_direct_poll_locked(host)) tr_host_reap_and_unlock(host);
+    else pthread_mutex_unlock(&host->mu);
+}
+
 static void read_locked(struct tr_host_lock *watch) {
     int value = 0;
     int r = sd_bus_get_property_trivial(watch->bus, "org.freedesktop.login1", watch->path,
                                       "org.freedesktop.login1.Session", "LockedHint", NULL, 'b', &value);
     if (r >= 0) set_locked(watch, value != 0);
     else fprintf(stderr, "[logind] LockedHint Get: %s\n", strerror(-r));
+    r = sd_bus_get_property_trivial(watch->bus, "org.freedesktop.login1", watch->path,
+                                    "org.freedesktop.login1.Session", "Active", NULL, 'b', &value);
+    if (r >= 0) set_active(watch, value != 0);
 }
 
 static int properties_changed(sd_bus_message *m, void *data, sd_bus_error *error) {
@@ -70,12 +89,13 @@ static int properties_changed(sd_bus_message *m, void *data, sd_bus_error *error
     bool found = false;
     while (sd_bus_message_enter_container(m, 'e', "sv") > 0) {
         if (sd_bus_message_read(m, "s", &key) <= 0) return 0;
-        if (strcmp(key, "LockedHint") == 0) {
+        if (!strcmp(key, "LockedHint") || !strcmp(key, "Active")) {
             int value = 0;
             if (sd_bus_message_enter_container(m, 'v', "b") <= 0 ||
                 sd_bus_message_read(m, "b", &value) <= 0) return 0;
             sd_bus_message_exit_container(m);
-            set_locked(watch, value != 0);
+            if (!strcmp(key, "Active")) set_active(watch, value != 0);
+            else set_locked(watch, value != 0);
             found = true;
         } else sd_bus_message_skip(m, "v");
         sd_bus_message_exit_container(m);
@@ -83,7 +103,7 @@ static int properties_changed(sd_bus_message *m, void *data, sd_bus_error *error
     sd_bus_message_exit_container(m);
     if (!found && sd_bus_message_enter_container(m, 'a', "s") > 0) {
         while (sd_bus_message_read(m, "s", &key) > 0)
-            if (strcmp(key, "LockedHint") == 0) read_locked(watch);
+            if (!strcmp(key, "LockedHint") || !strcmp(key, "Active")) read_locked(watch);
     }
     return 0;
 }
@@ -144,15 +164,16 @@ static bool session_blocks_capture_on_lock(void) {
 
 void tr_host_lock_start(tr_host_t *host) {
 #ifdef TAILREMOTE_HAS_SDBUS
-    if (!session_blocks_capture_on_lock()) return;
     char *session = NULL, *type = NULL;
     if (sd_uid_get_display(getuid(), &session) < 0) return;
-    bool graphical = sd_session_get_type(session, &type) >= 0 && strcmp(type, "wayland") == 0;
+    bool graphical = sd_session_get_type(session, &type) >= 0 &&
+                     (!strcmp(type, "wayland") || !strcmp(type, "x11"));
     free(type);
     if (!graphical) { free(session); return; }
     struct tr_host_lock *watch = calloc(1, sizeof(*watch));
     if (!watch) { free(session); return; }
     watch->host = host;
+    watch->blocks_capture = session_blocks_capture_on_lock();
     watch->wake = -1;
     atomic_init(&watch->stop, false);
     host->lock_watch = watch;
@@ -177,6 +198,7 @@ void tr_host_lock_start(tr_host_t *host) {
         return;
     }
     watch->started = true;
+    if (!watch->blocks_capture) return;
     void *pam = dlopen("libpam.so.0", RTLD_NOW | RTLD_LOCAL);
     pthread_mutex_lock(&host->mu);
     host->can_unlock = pam && getuid() != 0 && prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) == 0 &&

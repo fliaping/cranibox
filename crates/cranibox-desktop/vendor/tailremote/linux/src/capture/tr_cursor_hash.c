@@ -6,7 +6,8 @@
 static const char *const names[] = {
     "default", "none", "text", "pointer", "ew-resize", "ns-resize",
     "nwse-resize", "nesw-resize", "move", "wait", "progress", "crosshair",
-    "not-allowed", "grab", "grabbing"
+    "not-allowed", "grab", "grabbing",
+    "zoom-in", "zoom-out", "context-menu", "copy", "alias", "col-resize", "row-resize"
 };
 
 const char *tr_cursor_shape_name(uint8_t shape) {
@@ -73,7 +74,7 @@ static bool signature(tr_cursor_signature_t *out, const uint8_t *pixels,
     uint32_t right = opaque ? w : 0, bottom = opaque ? h : 0;
     if (!opaque) {
         for (uint32_t y = 0; y < h; ++y) for (uint32_t x = 0; x < w; ++x) {
-            if (pixels[(size_t)y * stride + x * 4 + 3] < 32) continue;
+            if (pixels[(size_t)y * stride + x * 4 + 3] < 16) continue;
             if (x < left) left = x;
             if (y < top) top = y;
             if (x + 1 > right) right = x + 1;

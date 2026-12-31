@@ -13,12 +13,51 @@ static int64_t wol_now_ms(void) {
     return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000L);
 }
 
+static inline bool wol_is_ascii_alpha(unsigned char c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+}
+
+static inline bool wol_is_ascii_alnum(unsigned char c) {
+    return wol_is_ascii_alpha(c) || (c >= '0' && c <= '9');
+}
+
+static bool is_localhost_label(const char *s, size_t len) {
+    static const char k_lh[] = "localhost";
+    if (len != 9) return false;
+    for (size_t i = 0; i < 9; ++i) {
+        unsigned char c = (unsigned char)s[i];
+        if (c >= 'A' && c <= 'Z') c = (unsigned char)(c - 'A' + 'a');
+        if (c != (unsigned char)k_lh[i]) return false;
+    }
+    return true;
+}
+
 static bool is_valid_relay_host(const char *dns) {
     if (!dns || !dns[0]) return false;
-    for (const char *p = dns; *p; ++p) {
-        unsigned char c = (unsigned char)*p;
-        if (!(isalnum(c) || c == '.' || c == '-')) return false;
+    size_t total_len = 0;
+    size_t label_start = 0;
+    size_t label_len = 0;
+    size_t dot_count = 0;
+
+    for (; dns[total_len] != '\0'; ++total_len) {
+        if (total_len >= 253) return false;
+        unsigned char c = (unsigned char)dns[total_len];
+        if (c == '.') {
+            if (label_len == 0 || dns[total_len - 1] == '-') return false;
+            dot_count++;
+            label_start = total_len + 1;
+            label_len = 0;
+            continue;
+        }
+        if (!(wol_is_ascii_alnum(c) || c == '-')) return false;
+        if (label_len == 0 && c == '-') return false;
+        label_len++;
+        if (label_len > 63) return false;
     }
+
+    if (dot_count == 0 || label_len < 2 || dns[total_len - 1] == '-') return false;
+    if (!wol_is_ascii_alpha((unsigned char)dns[label_start])) return false;
+    if (is_localhost_label(dns + label_start, label_len)) return false;
     return true;
 }
 

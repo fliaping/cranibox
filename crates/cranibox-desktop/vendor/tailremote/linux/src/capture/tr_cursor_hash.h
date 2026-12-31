@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define TR_CURSOR_SHAPE_COUNT 15u
+#define TR_CURSOR_SHAPE_COUNT 22u
 #define TR_CURSOR_HASH_CAP 32768u
 #define TR_CURSOR_SIGNATURE_CAP (TR_CURSOR_SHAPE_COUNT * 128u)
 

@@ -50,11 +50,11 @@ static void owd_update(tailrtc_bwe_t *bwe,
     int64_t prev_base_us = (bwe->owd_win_cur_us < bwe->owd_win_prev_us)
         ? bwe->owd_win_cur_us : bwe->owd_win_prev_us;
 
-    if (now_us - bwe->owd_win_start_us >= 2LL * BWE_OWD_WIN_US) {
+    if (bwe_sub_i64(now_us, bwe->owd_win_start_us) >= 2LL * BWE_OWD_WIN_US) {
         bwe->owd_win_prev_us = fb_min_owd_us;
         bwe->owd_win_cur_us = fb_min_owd_us;
         bwe->owd_win_start_us = now_us;
-    } else if (now_us - bwe->owd_win_start_us >= BWE_OWD_WIN_US) {
+    } else if (bwe_sub_i64(now_us, bwe->owd_win_start_us) >= BWE_OWD_WIN_US) {
         bwe->owd_win_prev_us = bwe->owd_win_cur_us;
         bwe->owd_win_cur_us = fb_min_owd_us;
         bwe->owd_win_start_us = now_us;
@@ -64,41 +64,40 @@ static void owd_update(tailrtc_bwe_t *bwe,
 
     int64_t base_us = (bwe->owd_win_cur_us < bwe->owd_win_prev_us)
         ? bwe->owd_win_cur_us : bwe->owd_win_prev_us;
-    if (base_us < prev_base_us - 25000LL) {
+    if (bwe_sub_i64(prev_base_us, base_us) > 25000LL) {
         bwe->owd_base_dropped = 1;
         bwe->owd_drop_us = now_us;
-        if (bwe->last_delay_max_us == 0 || (now_us - bwe->last_delay_max_us) >= 1500000LL) {
+        if (bwe->last_delay_max_us == 0 || bwe_sub_i64(now_us, bwe->last_delay_max_us) >= 1500000LL) {
             trendline_reset_bursts(bwe);
         }
     }
 
-    double new_q = (double)(fb_last_owd_us - base_us) / 1000.0;
+    double new_q = (double)bwe_sub_i64(fb_last_owd_us, base_us) / 1000.0;
     if (new_q < 0.0) new_q = 0.0;
 
-    uint32_t win_tot = bwe->loss_win_recv + bwe->loss_win_lost;
+    uint64_t win_tot = (uint64_t)bwe->loss_win_recv + (uint64_t)bwe->loss_win_lost;
     int cur_win_loss = (bwe->loss_win_lost >= 3u && win_tot > 0u &&
-                        bwe->loss_win_lost * 25u >= win_tot);
+                        (uint64_t)bwe->loss_win_lost * 25u >= win_tot);
     int congested_delivery = (bwe->last_loss_rate >= 0.025) ||
                              cur_win_loss ||
                              (bwe->acked_bps > 0.0 &&
                               bwe->sent_bps >= 600000.0 &&
                               bwe->sent_bps > 1.25 * bwe->acked_bps);
 
-    int64_t fb_dt_us = now_us - prev_owd_us;
+    int64_t fb_dt_us = bwe_sub_i64(now_us, prev_owd_us);
     if (fb_dt_us > 0 && fb_dt_us <= 350000LL) {
-        int64_t step_us = fb_min_owd_us - bwe->last_fb_min_owd_us;
-        if (step_us >= 25000LL && step_us * 4LL >= fb_dt_us &&
+        int64_t step_us = bwe_sub_i64(fb_min_owd_us, bwe->last_fb_min_owd_us);
+        if (step_us >= 25000LL && step_us >= (fb_dt_us + 3LL) / 4LL &&
             bwe->last_loss_rate < 0.025 && !cur_win_loss) {
             bwe->owd_step_jump_us = now_us;
         }
     }
     int step_onset = (bwe->owd_step_jump_us > 0 &&
-                      (now_us - bwe->owd_step_jump_us) <= 1500000LL);
+                      bwe_sub_i64(now_us, bwe->owd_step_jump_us) <= 1500000LL);
     int step_recent = (bwe->owd_step_jump_us > 0 &&
-                       (now_us - bwe->owd_step_jump_us) <= 3000000LL);
+                       bwe_sub_i64(now_us, bwe->owd_step_jump_us) <= 3000000LL);
 
-    int64_t anchor_diff = fb_last_owd_us - bwe->owd_anchor_us;
-    if (anchor_diff < 0) anchor_diff = -anchor_diff;
+    int64_t anchor_diff = bwe_abs_i64(bwe_sub_i64(fb_last_owd_us, bwe->owd_anchor_us));
     if (anchor_diff >= 3000LL) {
         bwe->owd_anchor_us = fb_last_owd_us;
         bwe->owd_anchor_sent_bps = bwe->sent_bps;
@@ -117,7 +116,7 @@ static void owd_update(tailrtc_bwe_t *bwe,
                bwe->acked_bps > 1.25 * bwe->owd_anchor_acked_bps) ||
               bwe->sent_bps < 0.75 * bwe->owd_anchor_sent_bps));
         if (!congested_delivery && (step_onset || rate_invariant_flat) &&
-            new_q > 30.0 && (now_us - bwe->last_owd_change_us) >= 600000LL) {
+            new_q > 30.0 && bwe_sub_i64(now_us, bwe->last_owd_change_us) >= 600000LL) {
             owd_reset_baseline(bwe, now_us, fb_min_owd_us);
             new_q = 0.0;
         }
@@ -130,7 +129,7 @@ static void owd_update(tailrtc_bwe_t *bwe,
                            bwe->sent_bps <= 1.20 * bwe->acked_bps);
     int64_t rev_owd_drift_us = (bwe->sent_bps >= 1500000.0) ? 24000LL : 28000LL;
     double rev_rtt_drift_ms = (bwe->sent_bps >= 1500000.0) ? 28.0 : 32.0;
-    double min_q = (double)(fb_min_owd_us - base_us) / 1000.0;
+    double min_q = (double)bwe_sub_i64(fb_min_owd_us, base_us) / 1000.0;
     if (min_q < 0.0) min_q = 0.0;
     double sym_lo = (bwe->sent_bps >= 1500000.0) ? 1.55 : 1.40;
     double sym_hi = (bwe->sent_bps >= 1500000.0) ? 2.40 : 2.55;
@@ -145,7 +144,7 @@ static void owd_update(tailrtc_bwe_t *bwe,
                     bwe->rev_shift_owd_us = fb_min_owd_us;
                     bwe->rev_shift_rtt_ms = bwe->rtt_ms;
                 }
-            } else if (fb_min_owd_us > bwe->rev_shift_owd_us + rev_owd_drift_us ||
+            } else if (bwe_sub_i64(fb_min_owd_us, bwe->rev_shift_owd_us) > rev_owd_drift_us ||
                        bwe->rtt_ms > bwe->rev_shift_rtt_ms + rev_rtt_drift_ms) {
                 bwe->rev_shift_since_us = 0;
             } else {
@@ -155,7 +154,7 @@ static void owd_update(tailrtc_bwe_t *bwe,
                 if (bwe->rtt_ms < bwe->rev_shift_rtt_ms) {
                     bwe->rev_shift_rtt_ms = bwe->rtt_ms;
                 }
-                if ((now_us - bwe->rev_shift_since_us) >= 350000LL) {
+                if (bwe_sub_i64(now_us, bwe->rev_shift_since_us) >= 350000LL) {
                     int64_t new_base = bwe->rev_shift_owd_us;
                     double new_min_rtt = bwe->rev_shift_rtt_ms;
                     owd_reset_baseline(bwe, now_us, new_base);
@@ -166,9 +165,9 @@ static void owd_update(tailrtc_bwe_t *bwe,
                     bwe->min_rtt_ms = new_min_rtt;
                     bwe->had_overuse = 0;
                     bwe->last_delay_max_us = 0;
-                    new_q = (double)(fb_last_owd_us - new_base) / 1000.0;
+                    new_q = (double)bwe_sub_i64(fb_last_owd_us, new_base) / 1000.0;
                     if (new_q < 0.0) new_q = 0.0;
-                    min_q = (double)(fb_min_owd_us - new_base) / 1000.0;
+                    min_q = (double)bwe_sub_i64(fb_min_owd_us, new_base) / 1000.0;
                     if (min_q < 0.0) min_q = 0.0;
                 }
             }
@@ -192,22 +191,22 @@ static void owd_update(tailrtc_bwe_t *bwe,
         }
         if (!congested_delivery &&
             bwe->bw_state != TAILRTC_BW_UNDERUSE &&
-            (now_us - bwe->overuse_ep_start_us) >= 750000LL) {
+            bwe_sub_i64(now_us, bwe->overuse_ep_start_us) >= 750000LL) {
             int64_t ep_min = bwe->overuse_ep_min_owd_us;
-            double floor_q_ms = (double)(ep_min - base_us) / 1000.0;
+            double floor_q_ms = (double)bwe_sub_i64(ep_min, base_us) / 1000.0;
             int rate_reduced = (bwe->overuse_ep_sent_bps > 0.0 &&
                                 bwe->sent_bps < 0.80 * bwe->overuse_ep_sent_bps) ||
                                (bwe->sent_bps > 0.0 && bwe->sent_bps < 400000.0 &&
-                                bwe->delay_target_bps <= bwe->min_bps * 2u);
-            int not_draining = (ep_min >= bwe->overuse_ep_owd_us - 20000LL &&
-                                ep_min <= bwe->overuse_ep_owd_us + 25000LL &&
-                                fb_last_owd_us >= bwe->overuse_ep_max_owd_us - 30000LL);
+                                (uint64_t)bwe->delay_target_bps <= (uint64_t)bwe->min_bps * 2u);
+            int not_draining = (bwe_sub_i64(ep_min, bwe->overuse_ep_owd_us) >= -20000LL &&
+                                bwe_sub_i64(ep_min, bwe->overuse_ep_owd_us) <= 25000LL &&
+                                bwe_sub_i64(fb_last_owd_us, bwe->overuse_ep_max_owd_us) >= -30000LL);
             if (step_onset && floor_q_ms > 30.0 && rate_reduced && not_draining) {
                 owd_reset_baseline(bwe, now_us, ep_min);
                 trendline_reset_bursts(bwe);
                 bwe->had_overuse = 0;
                 bwe->last_delay_max_us = 0;
-                new_q = (double)(fb_last_owd_us - ep_min) / 1000.0;
+                new_q = (double)bwe_sub_i64(fb_last_owd_us, ep_min) / 1000.0;
                 if (new_q < 0.0) new_q = 0.0;
             }
         }
@@ -220,14 +219,13 @@ static void owd_update(tailrtc_bwe_t *bwe,
         bwe->owd_floor_cur_us = fb_min_owd_us;
         bwe->owd_floor_start_us = now_us;
     }
-    if (now_us - bwe->owd_floor_start_us >= BWE_OWD_FLOOR_EPOCH_US) {
+    if (bwe_sub_i64(now_us, bwe->owd_floor_start_us) >= BWE_OWD_FLOOR_EPOCH_US) {
         int64_t cur_floor = bwe->owd_floor_cur_us;
         int64_t prev_floor = bwe->owd_floor_prev_us;
-        double floor_q_ms = (double)(cur_floor - base_us) / 1000.0;
-        int floor_flat = (cur_floor <= prev_floor + 12000LL &&
-                          cur_floor >= prev_floor - 15000LL);
-        int floor_not_draining = (cur_floor <= prev_floor + 25000LL &&
-                                  cur_floor >= prev_floor - 15000LL);
+        double floor_q_ms = (double)bwe_sub_i64(cur_floor, base_us) / 1000.0;
+        int64_t floor_diff = bwe_sub_i64(cur_floor, prev_floor);
+        int floor_flat = (floor_diff <= 12000LL && floor_diff >= -15000LL);
+        int floor_not_draining = (floor_diff <= 25000LL && floor_diff >= -15000LL);
         int low_rate_or_idle = (bwe->sent_bps < 3000000.0 || bwe_is_semi_idle_healthy(bwe));
         int floor_rate_dropped = (bwe->owd_floor_ref_sent_bps > 0.0 &&
                                   bwe->sent_bps < 0.65 * bwe->owd_floor_ref_sent_bps);
@@ -237,14 +235,16 @@ static void owd_update(tailrtc_bwe_t *bwe,
         if (!congested_delivery &&
             ((step_recent && low_rate_or_idle && floor_flat) || rate_drop_ok) &&
             floor_q_ms > 30.0) {
-            bwe->owd_floor_flat_epochs++;
+            if (bwe->owd_floor_flat_epochs < 2) {
+                bwe->owd_floor_flat_epochs++;
+            }
             if (bwe->owd_floor_flat_epochs >= 2) {
                 int64_t reset_owd = (prev_floor < cur_floor) ? prev_floor : cur_floor;
                 owd_reset_baseline(bwe, now_us, reset_owd);
                 trendline_reset_bursts(bwe);
                 bwe->had_overuse = 0;
                 bwe->last_delay_max_us = 0;
-                new_q = (double)(fb_last_owd_us - reset_owd) / 1000.0;
+                new_q = (double)bwe_sub_i64(fb_last_owd_us, reset_owd) / 1000.0;
                 if (new_q < 0.0) new_q = 0.0;
             }
         } else {

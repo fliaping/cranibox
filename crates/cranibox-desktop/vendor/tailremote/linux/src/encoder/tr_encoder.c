@@ -190,8 +190,10 @@ int tr_encoder_set_bitrate(tr_encoder_t *enc, uint32_t bitrate_bps) {
     if (!enc || !enc->ops || !enc->impl) {
         return -1;
     }
-    enc->cfg.bitrate_bps = bitrate_bps;
-    return enc->ops->set_bitrate(enc->impl, bitrate_bps);
+    if (enc->cfg.bitrate_bps == bitrate_bps) return 0;
+    int rc = enc->ops->set_bitrate(enc->impl, bitrate_bps);
+    if (rc == 0) enc->cfg.bitrate_bps = bitrate_bps;
+    return rc;
 }
 
 const char *tr_encoder_backend_name(const tr_encoder_t *enc) {

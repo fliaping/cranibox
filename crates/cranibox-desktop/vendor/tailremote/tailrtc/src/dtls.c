@@ -18,27 +18,13 @@
 
 #define DTLS_RX_QUEUE_CAP 32u
 #define DTLS_RX_PKT_MAX   2048u
-#define DTLS_CH_REASM_MAX 8192u
-#define DTLS_REC_HDR_LEN  13u
-#define DTLS_HS_HDR_LEN   12u
+
+#include "wire/hello_state.h"
 
 typedef struct dtls_rx_pkt_s {
     uint8_t data[DTLS_RX_PKT_MAX];
     size_t len;
 } dtls_rx_pkt_t;
-
-/* Lazily allocated only while reassembling a fragmented DTLS ClientHello
- * (freed immediately once handed to Mbed TLS; 0 bytes steady-state overhead). */
-typedef struct dtls_ch_reasm_s {
-    int ready;
-    uint16_t msg_seq;
-    uint32_t total_len;
-    uint32_t received;
-    uint64_t min_rec_seq;
-    size_t record_len;
-    uint8_t bitmap[(DTLS_CH_REASM_MAX + 7u) / 8u];
-    uint8_t record[DTLS_REC_HDR_LEN + DTLS_HS_HDR_LEN + DTLS_CH_REASM_MAX];
-} dtls_ch_reasm_t;
 
 struct tailrtc_dtls_s {
     mbedtls_pk_context key;
@@ -168,69 +154,7 @@ static int dtls_bio_recv(void *ctx, unsigned char *buf, size_t len)
     return (int)copy_len;
 }
 
-typedef struct der_writer_s {
-    uint8_t *buf;
-    size_t pos;
-    int err;
-} der_writer_t;
-
-static void der_put_bytes(der_writer_t *w, const uint8_t *src, size_t len)
-{
-    if (w->err || len > w->pos) {
-        w->err = 1;
-        return;
-    }
-    w->pos -= len;
-    if (len > 0u) {
-        memcpy(w->buf + w->pos, src, len);
-    }
-}
-
-static void der_put_u8(der_writer_t *w, uint8_t v)
-{
-    der_put_bytes(w, &v, 1u);
-}
-
-static void der_put_len(der_writer_t *w, size_t len)
-{
-    if (len < 0x80u) {
-        der_put_u8(w, (uint8_t)len);
-    } else if (len <= 0xFFu) {
-        der_put_u8(w, (uint8_t)len);
-        der_put_u8(w, 0x81u);
-    } else if (len <= 0xFFFFu) {
-        der_put_u8(w, (uint8_t)(len & 0xFFu));
-        der_put_u8(w, (uint8_t)(len >> 8));
-        der_put_u8(w, 0x82u);
-    } else {
-        w->err = 1;
-    }
-}
-
-static void der_put_tlv(der_writer_t *w, uint8_t tag, const uint8_t *val, size_t len)
-{
-    der_put_bytes(w, val, len);
-    der_put_len(w, len);
-    der_put_u8(w, tag);
-}
-
-static void der_wrap(der_writer_t *w, uint8_t tag, size_t end_pos)
-{
-    if (w->err || end_pos < w->pos) {
-        w->err = 1;
-        return;
-    }
-    der_put_len(w, end_pos - w->pos);
-    der_put_u8(w, tag);
-}
-
-static void der_put_bit_string(der_writer_t *w, const uint8_t *bits, size_t len)
-{
-    size_t end = w->pos;
-    der_put_bytes(w, bits, len);
-    der_put_u8(w, 0x00u); /* 0 unused bits */
-    der_wrap(w, 0x03u, end);
-}
+#include "wire/der.h"
 
 static int dtls_generate_self_signed_cert(tailrtc_dtls_t *dtls)
 {
@@ -575,122 +499,7 @@ static int dtls_step_handshake(tailrtc_dtls_t *dtls, tailrtc_srtp_keys_t *out_ke
     return 1;
 }
 
-/* Returns: 0 = not a fragmented ClientHello (process normally),
- *          1 = fragment(s) buffered (need more fragments),
- *          2 = full ClientHello reassembled into dtls->ch->record (ready to step). */
-static int dtls_try_reassemble_client_hello(tailrtc_dtls_t *dtls,
-                                            const uint8_t *buf,
-                                            size_t len)
-{
-    if (!dtls->is_server || dtls->connected || len < DTLS_REC_HDR_LEN + DTLS_HS_HDR_LEN) {
-        return 0;
-    }
-
-    int handled_any = 0;
-    size_t off = 0;
-    while (off + DTLS_REC_HDR_LEN <= len) {
-        const uint8_t *rec = buf + off;
-        uint16_t rec_len = (uint16_t)(((uint16_t)rec[11] << 8) | rec[12]);
-        if ((size_t)DTLS_REC_HDR_LEN + rec_len > len - off) {
-            return handled_any ? 1 : 0;
-        }
-        uint16_t epoch = (uint16_t)(((uint16_t)rec[3] << 8) | rec[4]);
-        if (rec[0] != 0x16u || epoch != 0u || rec_len < DTLS_HS_HDR_LEN) {
-            return handled_any ? 1 : 0;
-        }
-
-        /* Walk handshake messages/fragments inside this DTLS record */
-        size_t hs_off = DTLS_REC_HDR_LEN;
-        size_t rec_end = (size_t)DTLS_REC_HDR_LEN + rec_len;
-        while (hs_off + DTLS_HS_HDR_LEN <= rec_end) {
-            const uint8_t *hs = rec + hs_off;
-            if (hs[0] != 0x01u) {
-                return handled_any ? 1 : 0;
-            }
-            uint32_t total_len = ((uint32_t)hs[1] << 16) | ((uint32_t)hs[2] << 8) | hs[3];
-            uint16_t msg_seq   = (uint16_t)(((uint16_t)hs[4] << 8) | hs[5]);
-            uint32_t frag_off  = ((uint32_t)hs[6] << 16) | ((uint32_t)hs[7] << 8) | hs[8];
-            uint32_t frag_len  = ((uint32_t)hs[9] << 16) | ((uint32_t)hs[10] << 8) | hs[11];
-
-            if (frag_off == 0u && frag_len == total_len) {
-                return handled_any ? 1 : 0;
-            }
-            handled_any = 1;
-            if (total_len == 0u || total_len > DTLS_CH_REASM_MAX ||
-                DTLS_HS_HDR_LEN + frag_len > rec_end - hs_off ||
-                frag_off > total_len || frag_len > total_len - frag_off) {
-                return 1; /* Malformed fragment: ignore without poisoning Mbed TLS */
-            }
-
-            uint64_t rec_seq = ((uint64_t)rec[5] << 40) | ((uint64_t)rec[6] << 32) |
-                               ((uint64_t)rec[7] << 24) | ((uint64_t)rec[8] << 16) |
-                               ((uint64_t)rec[9] << 8)  | (uint64_t)rec[10];
-
-            if (!dtls->ch) {
-                dtls->ch = (dtls_ch_reasm_t *)calloc(1, sizeof(dtls_ch_reasm_t));
-                if (!dtls->ch) {
-                    return 1;
-                }
-                dtls->ch->msg_seq = msg_seq;
-                dtls->ch->total_len = total_len;
-                dtls->ch->min_rec_seq = rec_seq;
-            } else if (dtls->ch->ready || dtls->ch->msg_seq != msg_seq || dtls->ch->total_len != total_len) {
-                memset(dtls->ch, 0, sizeof(*dtls->ch));
-                dtls->ch->msg_seq = msg_seq;
-                dtls->ch->total_len = total_len;
-                dtls->ch->min_rec_seq = rec_seq;
-            } else if (rec_seq < dtls->ch->min_rec_seq) {
-                dtls->ch->min_rec_seq = rec_seq;
-            }
-
-            dtls_ch_reasm_t *ch = dtls->ch;
-            memcpy(ch->record + DTLS_REC_HDR_LEN + DTLS_HS_HDR_LEN + frag_off,
-                   hs + DTLS_HS_HDR_LEN, frag_len);
-            for (uint32_t i = frag_off; i < frag_off + frag_len; i++) {
-                uint8_t mask = (uint8_t)(1u << (i & 7u));
-                if ((ch->bitmap[i >> 3] & mask) == 0u) {
-                    ch->bitmap[i >> 3] |= mask;
-                    ch->received++;
-                }
-            }
-
-            if (ch->received == ch->total_len) {
-                uint16_t full_rec_len = (uint16_t)(DTLS_HS_HDR_LEN + total_len);
-                memcpy(ch->record, rec, DTLS_REC_HDR_LEN);
-                ch->record[5]  = (uint8_t)((ch->min_rec_seq >> 40) & 0xFFu);
-                ch->record[6]  = (uint8_t)((ch->min_rec_seq >> 32) & 0xFFu);
-                ch->record[7]  = (uint8_t)((ch->min_rec_seq >> 24) & 0xFFu);
-                ch->record[8]  = (uint8_t)((ch->min_rec_seq >> 16) & 0xFFu);
-                ch->record[9]  = (uint8_t)((ch->min_rec_seq >> 8)  & 0xFFu);
-                ch->record[10] = (uint8_t)(ch->min_rec_seq & 0xFFu);
-                ch->record[11] = (uint8_t)((full_rec_len >> 8) & 0xFFu);
-                ch->record[12] = (uint8_t)(full_rec_len & 0xFFu);
-
-                uint8_t *out_hs = ch->record + DTLS_REC_HDR_LEN;
-                out_hs[0]  = 0x01u;
-                out_hs[1]  = (uint8_t)((total_len >> 16) & 0xFFu);
-                out_hs[2]  = (uint8_t)((total_len >> 8) & 0xFFu);
-                out_hs[3]  = (uint8_t)(total_len & 0xFFu);
-                out_hs[4]  = (uint8_t)((msg_seq >> 8) & 0xFFu);
-                out_hs[5]  = (uint8_t)(msg_seq & 0xFFu);
-                out_hs[6]  = 0u;
-                out_hs[7]  = 0u;
-                out_hs[8]  = 0u;
-                out_hs[9]  = out_hs[1];
-                out_hs[10] = out_hs[2];
-                out_hs[11] = out_hs[3];
-
-                ch->record_len = DTLS_REC_HDR_LEN + DTLS_HS_HDR_LEN + total_len;
-                ch->ready = 1;
-                return 2;
-            }
-            hs_off += DTLS_HS_HDR_LEN + frag_len;
-        }
-        off += (size_t)DTLS_REC_HDR_LEN + rec_len;
-    }
-
-    return handled_any ? 1 : 0;
-}
+#include "wire/hello.h"
 
 int tailrtc_dtls_feed_packet(tailrtc_dtls_t *dtls,
                              const uint8_t *buf,
@@ -705,7 +514,8 @@ int tailrtc_dtls_feed_packet(tailrtc_dtls_t *dtls,
         return 0;
     }
 
-    int ch_rc = dtls_try_reassemble_client_hello(dtls, buf, len);
+    int ch_rc = dtls->is_server && !dtls->connected
+        ? dtls_try_reassemble_client_hello(&dtls->ch, buf, len) : 0;
     if (ch_rc == 1) {
         return 0;
     }

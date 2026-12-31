@@ -426,6 +426,7 @@ final class NativeFileDrag {
         }
         fallbackReleaseUp.setIntegerValueField(.mouseEventClickState, value: 1)
 
+        var press = MousePress()
         let postEvent: (CGEventType, CGPoint, CGPoint?) -> Bool = { type, point, prev in
             if let event = CGEvent(
                 mouseEventSource: source,
@@ -433,6 +434,7 @@ final class NativeFileDrag {
                 mouseCursorPosition: point,
                 mouseButton: .left
             ) {
+                press.stamp(event)
                 if type == .leftMouseDown || type == .leftMouseUp {
                     event.setIntegerValueField(.mouseEventClickState, value: 1)
                 }
@@ -444,6 +446,7 @@ final class NativeFileDrag {
                 return true
             }
             if type == .leftMouseUp {
+                press.stamp(fallbackReleaseUp)
                 fallbackReleaseUp.location = point
                 fallbackReleaseUp.post(tap: .cghidEventTap)
                 return true

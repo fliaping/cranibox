@@ -87,59 +87,6 @@ ScopedClipboardLock acquireClipboard(std::mutex& clipboardMutex, HWND owner = nu
     return {};
 }
 
-bool isConcealedClipboard() {
-    static const UINT kFmtExclude = RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
-    if (kFmtExclude != 0 && IsClipboardFormatAvailable(kFmtExclude)) {
-        return true;
-    }
-    static const UINT kFmtCanHistory = RegisterClipboardFormatW(L"CanIncludeInClipboardHistory");
-    if (kFmtCanHistory != 0 && IsClipboardFormatAvailable(kFmtCanHistory)) {
-        if (HANDLE h = GetClipboardData(kFmtCanHistory)) {
-            if (GlobalSize(h) >= sizeof(DWORD)) {
-                if (const auto* val = static_cast<const DWORD*>(GlobalLock(h))) {
-                    const DWORD allowed = *val;
-                    GlobalUnlock(h);
-                    if (allowed == 0) return true;
-                }
-            }
-        }
-    }
-    return false;
-}
-
-ClipboardTextStatus readBoundedClipboardText(HANDLE h, std::string& out) {
-    out.clear();
-    if (!h) return ClipboardTextStatus::Empty;
-    const size_t maxWchars = static_cast<size_t>(GlobalSize(h)) / sizeof(wchar_t);
-    const auto* wptr = static_cast<const wchar_t*>(GlobalLock(h));
-    if (!wptr) return ClipboardTextStatus::Empty;
-    struct UnlockGuard { HANDLE h; ~UnlockGuard() { GlobalUnlock(h); } } unlock{h};
-    return decodeBoundedUtf16ToUtf8(wptr, maxWchars, Transfer::kMaxClipboardTextBytes, out);
-}
-
-bool htmlContainsMedia(std::string_view html) {
-    std::string lower;
-    lower.reserve(html.size());
-    for (unsigned char c : html) {
-        lower.push_back(static_cast<char>(std::tolower(c)));
-    }
-    if (lower.find("data:image/") != std::string::npos) return true;
-    static constexpr std::string_view kTags[] = {
-        "<img", "<svg", "<picture", "<canvas", "<video", "<object"
-    };
-    for (auto tag : kTags) {
-        size_t pos = 0;
-        while ((pos = lower.find(tag, pos)) != std::string::npos) {
-            size_t end = pos + tag.size();
-            if (end >= lower.size()) return true;
-            unsigned char next = static_cast<unsigned char>(lower[end]);
-            if (!std::isalnum(next) && next != '_' && next != '-') return true;
-            pos = end;
-        }
-    }
-    return false;
-}
-
 std::string formatCfHtml(const std::string& html) {
     constexpr std::string_view kPrefix = "<!--StartFragment-->";
     constexpr std::string_view kSuffix = "<!--EndFragment-->";
@@ -313,6 +260,23 @@ std::vector<uint8_t> makeClipboardRichFrame() {
     return {0x15u};
 }
 
+std::vector<uint8_t> makeClipboardTextFrame(std::string_view text) {
+    std::vector<uint8_t> frame;
+    if (text.size() <= Transfer::kMaxInlineClipboardBytes) {
+        frame.reserve(6u + text.size());
+        frame.push_back(0x12u);
+        frame.push_back(0u);
+        appendLE32(frame, static_cast<uint32_t>(text.size()));
+        frame.insert(frame.end(), text.data(), text.data() + text.size());
+    } else {
+        frame.reserve(6u);
+        frame.push_back(0x12u);
+        frame.push_back(1u);
+        appendLE32(frame, 0u);
+    }
+    return frame;
+}
+
 bool encodeWicBitmapToPng(IWICImagingFactory* factory, IWICBitmapSource* source, std::vector<uint8_t>& out) {
     out.clear();
     if (!factory || !source) return false;
@@ -463,6 +427,8 @@ ClipboardTextStatus decodeBoundedUtf16ToUtf8(const wchar_t* wptr, size_t maxWcha
 
 } // namespace transfer_detail
 
+namespace {
+
 void Transfer::syncSequence() {
     std::lock_guard lock(mutex_);
     lastSeq_ = GetClipboardSequenceNumber();
@@ -472,12 +438,41 @@ std::string Transfer::clipboardText() const {
     auto clip = acquireClipboard(clipboardMutex_);
     if (!clip) return {};
     if (isConcealedClipboard()) return {};
-    if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) return {};
-    std::string text;
-    if (readBoundedClipboardText(GetClipboardData(CF_UNICODETEXT), text) != ClipboardTextStatus::Ok) {
+    if (IsClipboardFormatAvailable(CF_UNICODETEXT)) {
+        std::string text;
+        const auto status = readBoundedClipboardText(GetClipboardData(CF_UNICODETEXT), text);
+        if (status == ClipboardTextStatus::Ok) {
+            return text;
+        }
+        if (status == ClipboardTextStatus::TooLarge) {
+            return {};
+        }
+    }
+
+    const DWORD seq = GetClipboardSequenceNumber();
+    const auto inspected = inspectOpenClipboard();
+    clip.reset();
+
+    if (inspected.kind != ClipboardInspectionKind::Empty &&
+        inspected.kind != ClipboardInspectionKind::OpaqueFormats) {
         return {};
     }
-    return text;
+
+    bool isSys = false;
+    if (!fixtureDirectory_.empty() || !isLocalSystemProcess(isSys) || !isSys) {
+        return {};
+    }
+    if (!isSafeClipboardProbeDesktop()) {
+        return {};
+    }
+    auto probe = readUserSessionClipboard();
+    if (!isSafeClipboardProbeDesktop() || GetClipboardSequenceNumber() != seq) {
+        return {};
+    }
+    if (probe.kind == UserClipboardProbeKind::Text) {
+        return probe.text;
+    }
+    return {};
 }
 
 bool Transfer::setClipboardText(const std::string& text, std::string* err) {
@@ -800,123 +795,68 @@ std::optional<std::vector<uint8_t>> Transfer::pollClipboard() {
 
     auto clip = acquireClipboard(clipboardMutex_);
     if (!clip) return std::nullopt;
+    DWORD seq = 0;
     {
         std::lock_guard lock(mutex_);
-        const DWORD seq = GetClipboardSequenceNumber();
+        seq = GetClipboardSequenceNumber();
         if (seq == lastSeq_) return std::nullopt;
         lastSeq_ = seq;
     }
 
-    if (isConcealedClipboard()) {
-        return std::nullopt;
+    const auto inspected = inspectOpenClipboard();
+    // [CraniBox] Extract PNG image while clipboard is open so images sync natively.
+    std::vector<uint8_t> imagePng;
+    if (inspected.kind == ClipboardInspectionKind::Rich) {
+        imagePng = extractOpenClipboardImagePng();
     }
-
-    if (IsClipboardFormatAvailable(CF_HDROP)) {
-        std::vector<std::wstring> dropPaths;
-        if (HANDLE h = GetClipboardData(CF_HDROP)) {
-            extractDropPaths(static_cast<HDROP>(h), dropPaths, 64);
-        }
-        if (!dropPaths.empty()) {
-            clip.reset();
-            if (auto evt = registerClipboardFiles(dropPaths)) return evt;
-            return makeClipboardRichFrame();
-        }
-    }
-
-    static const UINT kFmtPng = RegisterClipboardFormatW(L"PNG");
-    static const UINT kFmtJfif = RegisterClipboardFormatW(L"JFIF");
-    static const UINT kFmtGif = RegisterClipboardFormatW(L"GIF");
-    static const UINT kFmtImagePng = RegisterClipboardFormatW(L"image/png");
-    static const UINT kFmtImageJpeg = RegisterClipboardFormatW(L"image/jpeg");
-    static const UINT kFmtHtml = RegisterClipboardFormatW(L"HTML Format");
-
-    const bool hasImage =
-        IsClipboardFormatAvailable(CF_DIB) ||
-        IsClipboardFormatAvailable(CF_DIBV5) ||
-        IsClipboardFormatAvailable(CF_BITMAP) ||
-        IsClipboardFormatAvailable(CF_ENHMETAFILE) ||
-        (kFmtPng != 0 && IsClipboardFormatAvailable(kFmtPng)) ||
-        (kFmtJfif != 0 && IsClipboardFormatAvailable(kFmtJfif)) ||
-        (kFmtGif != 0 && IsClipboardFormatAvailable(kFmtGif)) ||
-        (kFmtImagePng != 0 && IsClipboardFormatAvailable(kFmtImagePng)) ||
-        (kFmtImageJpeg != 0 && IsClipboardFormatAvailable(kFmtImageJpeg));
-
-    if (hasImage) {
-        auto png = extractOpenClipboardImagePng();
-        clip.reset();
-        if (!png.empty()) {
-            if (auto evt = registerClipboardImage(png)) return evt;
-        }
-        return makeClipboardRichFrame();
-    }
-
-    bool htmlHasMedia = false;
-    if (!hasImage && kFmtHtml != 0 && IsClipboardFormatAvailable(kFmtHtml)) {
-        if (HANDLE h = GetClipboardData(kFmtHtml)) {
-            const SIZE_T maxBytes = GlobalSize(h);
-            if (maxBytes > 0) {
-                if (const auto* ptr = static_cast<const char*>(GlobalLock(h))) {
-                    const size_t len = strnlen(ptr, std::min<size_t>(maxBytes, kMaxClipboardTextBytes));
-                    htmlHasMedia = (len == kMaxClipboardTextBytes) || htmlContainsMedia(std::string_view(ptr, len));
-                    GlobalUnlock(h);
-                }
-            }
-        }
-    }
-
-    std::string text;
-    bool hasText = false;
-    bool textTooLarge = false;
-    if (!hasImage && !htmlHasMedia && IsClipboardFormatAvailable(CF_UNICODETEXT)) {
-        const auto status = readBoundedClipboardText(GetClipboardData(CF_UNICODETEXT), text);
-        if (status == ClipboardTextStatus::TooLarge) {
-            textTooLarge = true;
-        } else if (status == ClipboardTextStatus::Ok) {
-            hasText = !text.empty();
-        }
-    }
-
-    const int formatCount = CountClipboardFormats();
-    const bool hasOwner = GetClipboardOwner() != nullptr;
-    const bool hasOpaqueFormat = EnumClipboardFormats(0) != 0;
     clip.reset();
+
+    switch (inspected.kind) {
+        case ClipboardInspectionKind::Concealed:
+            return std::nullopt;
+        case ClipboardInspectionKind::Files:
+            if (auto evt = registerClipboardFiles(inspected.paths)) return evt;
+            return makeClipboardRichFrame();
+        case ClipboardInspectionKind::Rich:
+            if (!imagePng.empty()) {
+                if (auto evt = registerClipboardImage(imagePng)) return evt;
+            }
+            return makeClipboardRichFrame();
+        case ClipboardInspectionKind::Text:
+            if (inspected.text.size() <= kMaxClipboardTextBytes) {
+                return makeClipboardTextFrame(inspected.text);
+            }
+            return makeClipboardRichFrame();
+        case ClipboardInspectionKind::Empty:
+        case ClipboardInspectionKind::OpaqueFormats:
+            break;
+    }
 
     bool isSys = false;
     if (fixtureDirectory_.empty() && isLocalSystemProcess(isSys) && isSys &&
-        !hasImage && !htmlHasMedia && !hasText && !textTooLarge &&
-        (hasOwner || hasOpaqueFormat || formatCount > 0)) {
-        const auto desktop = checkThreadInputDesktop();
-        if (desktop.lastError == ERROR_SUCCESS && (desktop.attachedToInput || desktop.mismatch) && !desktop.isSecure) {
-            auto probe = readUserSessionClipboardFiles();
-            if (!probe.paths.empty()) {
+        isSafeClipboardProbeDesktop()) {
+        auto probe = readUserSessionClipboard();
+        if (!isSafeClipboardProbeDesktop() || GetClipboardSequenceNumber() != seq) {
+            return std::nullopt;
+        }
+        switch (probe.kind) {
+            case UserClipboardProbeKind::Files:
                 if (auto evt = registerClipboardFiles(probe.paths)) return evt;
                 return makeClipboardRichFrame();
-            }
-            if (probe.hasRichFormats) {
+            case UserClipboardProbeKind::Text:
+                if (probe.text.size() <= kMaxClipboardTextBytes) {
+                    return makeClipboardTextFrame(probe.text);
+                }
                 return makeClipboardRichFrame();
-            }
+            case UserClipboardProbeKind::Rich:
+                return makeClipboardRichFrame();
+            case UserClipboardProbeKind::None:
+                return std::nullopt;
         }
     }
 
-    if (hasImage || htmlHasMedia || textTooLarge || (formatCount > 0 && !hasText)) {
+    if (inspected.kind == ClipboardInspectionKind::OpaqueFormats) {
         return makeClipboardRichFrame();
-    }
-
-    if (hasText && text.size() <= kMaxClipboardTextBytes) {
-        std::vector<uint8_t> frame;
-        if (text.size() <= kMaxInlineClipboardBytes) {
-            frame.reserve(6u + text.size());
-            frame.push_back(0x12u);
-            frame.push_back(0u);
-            appendLE32(frame, static_cast<uint32_t>(text.size()));
-            frame.insert(frame.end(), text.data(), text.data() + text.size());
-        } else {
-            frame.reserve(6u);
-            frame.push_back(0x12u);
-            frame.push_back(1u);
-            appendLE32(frame, 0u);
-        }
-        return frame;
     }
 
     return std::nullopt;

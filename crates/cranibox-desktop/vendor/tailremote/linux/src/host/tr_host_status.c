@@ -43,12 +43,13 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     tr_jb_obj_begin(&jb);
 
     pthread_mutex_lock(&host->mu);
-    if (has_device_id) tr_jb_kv_str(&jb, "deviceId", device_id);
+    tr_jb_kv_str(&jb, "deviceId", host->device_id);
+    tr_jb_kv_str(&jb, "hostKey", host->host_key);
     tr_jb_kv_str(&jb, "name", host->hostname);
     tr_jb_kv_str(&jb, "platform", "linux");
     tr_jb_kv_str(&jb, "deviceType", host->device_type ? host->device_type : "desktop");
     tr_jb_kv_str(&jb, "language", "en");
-    tr_jb_kv_str(&jb, "url", host->url);
+    if (!host->cfg.direct_mode || local) tr_jb_kv_str(&jb, "url", host->url);
     tr_jb_kv_bool(&jb, "screenRecording", disp_count > 0);
     if (disp_count == 0 && backend == TR_CAPTURE_BACKEND_NONE && !cap_vdisp) {
         tr_jb_kv_bool(&jb, "desktopSessionUnavailable", true);
@@ -62,6 +63,7 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     tr_jb_str(&jb, "H264");
     tr_jb_arr_end(&jb);
 
+    if (host->tailvision) tr_jb_kv_bool(&jb, "supportsQualityMode", true);
     tr_jb_kv_bool(&jb, "sameDevice", local && !host->cfg.allow_local_offer);
     tr_jb_kv_bool(&jb, "localSettings", local);
 
@@ -93,7 +95,7 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     tr_jb_kv_arr_begin(&jb, "sessions");
     for (int i = 0; i < TR_MAX_SESSIONS; ++i) {
         tr_session_t *s = host->sessions[i];
-        if (!s) continue;
+        if (!s || (is_direct_req && !local && strcmp(s->owner, req->auth_id))) continue;
         tailrtc_stats_t rstats;
         memset(&rstats, 0, sizeof(rstats));
         if (s->rtc) tailrtc_get_stats(s->rtc, &rstats);
@@ -107,13 +109,14 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
 
         tr_jb_obj_begin(&jb);
         tr_jb_kv_str(&jb, "id", s->id);
-        if (s->owner[0]) tr_jb_kv_str(&jb, "clientIp", s->owner);
+        tr_jb_kv_str(&jb, "clientIp", s->direct ? s->peer_ip : s->owner);
         tr_jb_kv_bool(&jb, "direct", s->direct);
         tr_jb_kv_str(&jb, "connectionState", rstats.connected ? "connected" : "connecting");
         tr_jb_kv_str(&jb, "iceState", rstats.ice_connected ? "connected" : "checking");
         tr_jb_kv_uint(&jb, "width", frame_w);
         tr_jb_kv_uint(&jb, "height", frame_h);
         tr_jb_kv_int(&jb, "fps", s->fps);
+        if (host->tailvision) tr_jb_kv_bool(&jb, "dataSaver", s->budget.data_saver);
         tr_jb_kv_uint(&jb, "framesEncoded", atomic_load(&s->frames_encoded));
         if (backend[0]) tr_jb_kv_str(&jb, "encoder", backend);
         tr_jb_kv_str(&jb, "capture", atomic_load(&s->capture_dmabuf) ? "dmabuf" : "shm");
@@ -365,7 +368,7 @@ void tr_host_handle_index_html(tr_host_t *host, tailhttp_conn_t *conn, const tai
 void tr_host_handle_device(tr_host_t *host, tailhttp_conn_t *conn,
                            const tailhttp_req_t *req, bool is_direct_req) {
     char caller[64];
-    tr_host_get_caller_ip(host, req, is_direct_req, caller, sizeof(caller));
+    tr_host_get_owner(host, req, is_direct_req, caller, sizeof(caller));
     tr_host_reap_stale_sessions(host);
     bool viewing = false;
     char hostname[128] = {0};
@@ -381,11 +384,9 @@ void tr_host_handle_device(tr_host_t *host, tailhttp_conn_t *conn,
     tr_jb_t jb;
     tr_jb_init(&jb, 256);
     tr_jb_obj_begin(&jb);
-    char device_id[64] = {0};
     tr_jb_kv_str(&jb, "service", "tailremote");
-    if (!host->cfg.direct_mode && tr_settings_load_or_create_device_id(device_id, sizeof(device_id))) {
-        tr_jb_kv_str(&jb, "deviceId", device_id);
-    }
+    tr_jb_kv_str(&jb, "deviceId", host->device_id);
+    tr_jb_kv_str(&jb, "hostKey", host->host_key);
     tr_jb_kv_str(&jb, "name", hostname);
     tr_jb_kv_str(&jb, "deviceType", host->device_type ? host->device_type : "desktop");
     tr_jb_kv_str(&jb, "language", "en");

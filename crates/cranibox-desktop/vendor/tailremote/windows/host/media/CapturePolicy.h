@@ -13,6 +13,19 @@ enum class DuplicationErrorKind {
     Permanent,
 };
 
+enum class WgcUnsupportedReason {
+    None,
+    Unavailable,
+    BorderlessUnavailable,
+};
+
+enum class BridgeConnectStatus {
+    Connected,
+    Transient,
+    Unsupported,
+    BorderlessUnsupported,
+};
+
 inline constexpr uint64_t kSecureDesktopGraceMs = 2000;
 inline constexpr uint64_t kDesktopFallbackGraceMs = 2000;
 inline constexpr uint64_t kSoftwareBridgeProbeMs = 2000;
@@ -331,6 +344,39 @@ inline bool isSystemCursorHidden(bool queryOk, uint32_t flags,
 
 inline const char* resolveCaptureErrorCode(bool sessionLocked) {
     return sessionLocked ? "session-locked" : "";
+}
+
+inline constexpr uint32_t kDxgiRotationUnspecified = 0u;
+inline constexpr uint32_t kDxgiRotationIdentity = 1u;
+inline constexpr uint32_t kDxgiRotationRotate90 = 2u;
+inline constexpr uint32_t kDxgiRotationRotate180 = 3u;
+inline constexpr uint32_t kDxgiRotationRotate270 = 4u;
+
+struct FrameDims {
+    int width = 0;
+    int height = 0;
+};
+
+inline uint32_t normalizeDxgiRotationCode(uint32_t dupRot, uint32_t fallbackRot) {
+    auto valid = [](uint32_t r) {
+        return r >= kDxgiRotationIdentity && r <= kDxgiRotationRotate270;
+    };
+    if (valid(dupRot)) return dupRot;
+    if (valid(fallbackRot)) return fallbackRot;
+    return kDxgiRotationIdentity;
+}
+
+inline uint32_t dxgiRotationQuarterTurns(uint32_t dxgiRot) {
+    switch (dxgiRot) {
+        case kDxgiRotationRotate90: return 1u;
+        case kDxgiRotationRotate180: return 2u;
+        case kDxgiRotationRotate270: return 3u;
+        default: return 0u;
+    }
+}
+
+inline FrameDims dxgiOrientedDims(int w, int h, uint32_t dxgiRot) {
+    return (dxgiRotationQuarterTurns(dxgiRot) & 1u) != 0u ? FrameDims{h, w} : FrameDims{w, h};
 }
 
 } // namespace tv

@@ -2,7 +2,7 @@
 
 #include <ctype.h>
 #include <errno.h>
-#include <stdio.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -231,6 +231,61 @@ static void parse_rtcp_fb(const char *fb, sdp_pt_entry_t *entry)
     }
 }
 
+static const char *next_field(const char *p)
+{
+    while (*p == ' ' || *p == '\t') p++;
+    return p;
+}
+
+#if defined(_MSC_VER)
+#define SDP_NOINLINE __declspec(noinline)
+#else
+#define SDP_NOINLINE __attribute__((noinline))
+#endif
+
+static SDP_NOINLINE int read_field(const char **cursor, char *dst, size_t cap)
+{
+    const char *p = next_field(*cursor);
+    size_t n = 0;
+    while (p[n] && p[n] != ' ' && p[n] != '\t') {
+        if (++n >= cap) return 0;
+    }
+    if (!n) return 0;
+    memcpy(dst, p, n);
+    dst[n] = '\0';
+    *cursor = p + n;
+    return 1;
+}
+
+static SDP_NOINLINE int read_uint(const char **cursor, unsigned *out)
+{
+    const char *p = next_field(*cursor);
+    if (*p < '0' || *p > '9') return 0;
+    unsigned value = 0;
+    do {
+        unsigned digit = (unsigned)(*p++ - '0');
+        if (value > (UINT_MAX - digit) / 10u) return 0;
+        value = value * 10u + digit;
+    } while (*p >= '0' && *p <= '9');
+    if (*p && *p != ' ' && *p != '\t') return 0;
+    *cursor = p;
+    *out = value;
+    return 1;
+}
+
+#define READ_FIELD(cursor, dst) read_field(&(cursor), dst, sizeof(dst))
+
+#include "wire/sdp_audio.h"
+
+static int read_media(const char *p, tailrtc_sdp_msection_t *ms)
+{
+    unsigned port;
+    if (!READ_FIELD(p, ms->kind) || !read_uint(&p, &port) ||
+        !READ_FIELD(p, ms->proto) || !READ_FIELD(p, ms->first_fmt)) return 0;
+    ms->port = (uint16_t)(port > 65535u ? 65535u : port);
+    return 1;
+}
+
 static void parse_candidate_line(const char *val, tailrtc_sdp_offer_t *out)
 {
     if (out->candidate_count >= TAILRTC_MAX_CANDIDATES) {
@@ -238,8 +293,10 @@ static void parse_candidate_line(const char *val, tailrtc_sdp_offer_t *out)
     }
     char foundation[64], transport[16], ip[64], typ_kw[16], cand_type[32];
     unsigned int component = 0, priority = 0, port = 0;
-    if (sscanf(val, "%63s %u %15s %u %63s %u %15s %31s",
-               foundation, &component, transport, &priority, ip, &port, typ_kw, cand_type) < 8) {
+    if (!READ_FIELD(val, foundation) || !read_uint(&val, &component) ||
+        !READ_FIELD(val, transport) || !read_uint(&val, &priority) ||
+        !READ_FIELD(val, ip) || !read_uint(&val, &port) ||
+        !READ_FIELD(val, typ_kw) || !READ_FIELD(val, cand_type)) {
         return;
     }
     if (component != 1 || !str_eq_ci(transport, "udp") || port == 0 || port > 65535) {
@@ -350,16 +407,10 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
         copy_str(line, sizeof(line), p, len);
 
         if (str_starts_with(line, "m=")) {
-            unsigned int port = 0;
-            char kind[16] = {0}, proto[32] = {0}, first_fmt[32] = {0};
             if (out->msection_count < TAILRTC_MAX_MSECTIONS &&
-                sscanf(line + 2, "%15s %u %31s %31s", kind, &port, proto, first_fmt) >= 4) {
+                read_media(line + 2, &out->msections[out->msection_count])) {
                 cur_msection_idx = (int)out->msection_count++;
                 tailrtc_sdp_msection_t *ms = &out->msections[cur_msection_idx];
-                copy_str(ms->kind, sizeof(ms->kind), kind, strlen(kind));
-                copy_str(ms->proto, sizeof(ms->proto), proto, strlen(proto));
-                copy_str(ms->first_fmt, sizeof(ms->first_fmt), first_fmt, strlen(first_fmt));
-                ms->port = (uint16_t)(port > 65535u ? 65535u : port);
                 ms->bundle_only = 0;
                 ms->direction = session_dir;
             } else {
@@ -430,9 +481,7 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
     sdp_pt_entry_t wildcard_fb;
     memset(&wildcard_fb, 0, sizeof(wildcard_fb));
 
-    int audio_opus_pt = -1;
-    char audio_fmtp_table[128][128];
-    memset(audio_fmtp_table, 0, sizeof(audio_fmtp_table));
+    sdp_audio_t audio = {0};
 
     /* Pass 2: parse session/transport attributes and selected m-section attributes */
     size_t m_cursor = 0;
@@ -454,15 +503,15 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
 
         char line[1024];
         copy_str(line, sizeof(line), p, len);
+        const char *fields;
 
         if (str_starts_with(line, "m=")) {
-            unsigned int port = 0;
-            char kind[16] = {0}, proto[32] = {0}, first_fmt[32] = {0};
-            if (m_cursor < out->msection_count &&
-                sscanf(line + 2, "%15s %u %31s %31s", kind, &port, proto, first_fmt) >= 4) {
+            tailrtc_sdp_msection_t media;
+            if (m_cursor < out->msection_count && read_media(line + 2, &media)) {
                 cur_msection_idx = (int)m_cursor++;
                 in_video = (cur_msection_idx == out->video_mline_idx);
                 in_audio = (cur_msection_idx == out->audio_mline_idx);
+                if (in_audio) parse_audio_formats(&audio, line + 2);
                 in_app = (cur_msection_idx == out->app_mline_idx);
             } else {
                 cur_msection_idx = -1;
@@ -509,25 +558,12 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
         } else if (str_starts_with(line, "a=candidate:")) {
             parse_candidate_line(line + 12, out);
         } else if (in_audio) {
-            if (str_starts_with(line, "a=rtpmap:")) {
-                unsigned int pt = 0;
-                char codec_clock[64] = {0};
-                if (sscanf(line + 9, "%u %63s", &pt, codec_clock) == 2 && pt <= 127u) {
-                    if (str_eq_ci(codec_clock, "opus/48000/2") && audio_opus_pt < 0) {
-                        audio_opus_pt = (int)pt;
-                    }
-                }
-            } else if (str_starts_with(line, "a=fmtp:")) {
-                unsigned int pt = 0;
-                const char *sp = strchr(line + 7, ' ');
-                if (sp && sscanf(line + 7, "%u", &pt) == 1 && pt <= 127u) {
-                    copy_str(audio_fmtp_table[pt], sizeof(audio_fmtp_table[pt]), sp + 1, strlen(sp + 1));
-                }
-            }
+            parse_audio_attr(&audio, line);
         } else if (in_app) {
             if (str_starts_with(line, "a=sctp-port:")) {
                 unsigned int sport = 0;
-                if (sscanf(line + 12, "%u", &sport) == 1 && sport > 0 && sport <= 65535u) {
+                fields = line + 12;
+                if (read_uint(&fields, &sport) && sport > 0 && sport <= 65535u) {
                     out->sctp_port = (uint16_t)sport;
                 }
             } else if (str_starts_with(line, "a=max-message-size:")) {
@@ -546,7 +582,8 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
                 out->rtcp_mux = 1;
             } else if (str_starts_with(line, "a=extmap:")) {
                 char id_tok[32] = {0}, uri[128] = {0};
-                if (sscanf(line + 9, "%31s %127s", id_tok, uri) == 2) {
+                fields = line + 9;
+                if (READ_FIELD(fields, id_tok) && READ_FIELD(fields, uri)) {
                     char *endptr = NULL;
                     unsigned long parsed_id = strtoul(id_tok, &endptr, 10);
                     if (endptr && endptr != id_tok && (*endptr == '\0' || *endptr == '/') &&
@@ -561,7 +598,8 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
             } else if (str_starts_with(line, "a=rtpmap:")) {
                 unsigned int pt = 0;
                 char codec_clock[64] = {0};
-                if (sscanf(line + 9, "%u %63s", &pt, codec_clock) == 2 && pt <= 127u) {
+                fields = line + 9;
+                if (read_uint(&fields, &pt) && READ_FIELD(fields, codec_clock) && pt <= 127u) {
                     if (str_eq_ci(codec_clock, "H264/90000")) {
                         pt_table[pt].is_h264 = 1;
                         pt_table[pt].pt = (uint8_t)pt;
@@ -577,7 +615,8 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
             } else if (str_starts_with(line, "a=fmtp:")) {
                 unsigned int pt = 0;
                 const char *sp = strchr(line + 7, ' ');
-                if (sp && sscanf(line + 7, "%u", &pt) == 1 && pt <= 127u) {
+                fields = line + 7;
+                if (sp && read_uint(&fields, &pt) && pt <= 127u) {
                     pt_table[pt].pt = (uint8_t)pt;
                     parse_fmtp_params(sp + 1, &pt_table[pt]);
                 }
@@ -589,7 +628,7 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
                         parse_rtcp_fb(sp + 1, &wildcard_fb);
                     } else {
                         unsigned int pt = 0;
-                        if (sscanf(val, "%u", &pt) == 1 && pt <= 127u) {
+                        if (read_uint(&val, &pt) && pt <= 127u) {
                             pt_table[pt].pt = (uint8_t)pt;
                             parse_rtcp_fb(sp + 1, &pt_table[pt]);
                         }
@@ -694,35 +733,7 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
         if (out->audio_mid[0] == '\0') {
             copy_str(out->audio_mid, sizeof(out->audio_mid), "1", 1);
         }
-        if (audio_opus_pt >= 0) {
-            out->audio_pt = (uint8_t)audio_opus_pt;
-            if (audio_fmtp_table[audio_opus_pt][0] != '\0') {
-                copy_str(out->audio_fmtp, sizeof(out->audio_fmtp),
-                         audio_fmtp_table[audio_opus_pt], strlen(audio_fmtp_table[audio_opus_pt]));
-                /* Check if stereo=1 or sprop-stereo=1 was offered */
-                const char *fp = out->audio_fmtp;
-                while (*fp) {
-                    while (*fp == ' ' || *fp == '\t' || *fp == ';') fp++;
-                    const char *semi = strchr(fp, ';');
-                    size_t tlen = semi ? (size_t)(semi - fp) : strlen(fp);
-                    while (tlen > 0 && (fp[tlen - 1] == ' ' || fp[tlen - 1] == '\t')) {
-                        tlen--;
-                    }
-                    if ((tlen == 8u && strncasecmp(fp, "stereo=1", 8) == 0) ||
-                        (tlen == 14u && strncasecmp(fp, "sprop-stereo=1", 14) == 0)) {
-                        out->audio_stereo = 1;
-                    }
-                    if (!semi) break;
-                    fp = semi + 1;
-                }
-            }
-            /* TailRTC is a sendonly media host: only enable audio sending when the peer
-             * is willing to receive (recvonly or sendrecv). */
-            tailrtc_sdp_dir_t adir = out->msections[out->audio_mline_idx].direction;
-            if (adir == TAILRTC_DIR_RECVONLY || adir == TAILRTC_DIR_SENDRECV) {
-                out->has_audio = 1;
-            }
-        }
+        select_audio(&audio, out);
     }
 
     if (out->has_application && out->app_mid[0] == '\0') {

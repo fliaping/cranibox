@@ -15,7 +15,7 @@ void *tr_host_start_media(void *userdata) {
         ? tr_capture_start_cancellable(cap, &s->tearing_down) : -1;
     pthread_mutex_lock(&s->media_mu);
     if (rc == 0 && !atomic_load(&s->tearing_down)) {
-        s->cap = cap;
+        tr_host_set_capture_locked(s, cap);
         snprintf(s->display_id, sizeof(s->display_id), "%s", tr_capture_get_display_id(cap));
         tr_stylus_uinput_set_display(&s->stylus, s->display_id);
         if (atomic_load(&s->connected)) tr_capture_request_settle(cap);

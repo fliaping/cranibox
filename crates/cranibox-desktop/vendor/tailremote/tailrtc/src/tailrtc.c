@@ -274,7 +274,7 @@ tailrtc_t *tailrtc_create(const tailrtc_config_t *config)
     atomic_init(&rtc->audio_tail, 0);
     atomic_init(&rtc->video_enabled, 0);
     atomic_init(&rtc->audio_enabled, 0);
-    atomic_init(&rtc->audio_pt, 0);
+    atomic_init(&rtc->audio_pts, 0);
     atomic_init(&rtc->audio_stereo, 0);
     rtc->sdp_version = 2u;
     atomic_init(&rtc->stop_flag, 0);
@@ -287,6 +287,7 @@ tailrtc_t *tailrtc_create(const tailrtc_config_t *config)
     atomic_init(&rtc->desired_min_bps, rtc->config.min_bitrate_bps);
     atomic_init(&rtc->desired_max_bps, rtc->config.max_bitrate_bps);
     atomic_init(&rtc->limits_dirty, 0);
+    atomic_init(&rtc->pace_video_bursts, 0);
 
     tailrtc_bwe_init(&rtc->bwe, rtc->config.min_bitrate_bps, rtc->config.max_bitrate_bps);
 
@@ -612,7 +613,7 @@ int tailrtc_handle_offer(tailrtc_t *rtc,
 
     int audio_enabled = tailrtc_sdp_audio_send_enabled(&rtc->offer);
     if (audio_enabled) {
-        atomic_store_explicit(&rtc->audio_pt, rtc->offer.audio_pt, memory_order_release);
+        atomic_store_explicit(&rtc->audio_pts, rtc->offer.audio_pt | (rtc->offer.audio_red_pt << 8), memory_order_release);
         atomic_store_explicit(&rtc->audio_stereo, rtc->offer.audio_stereo, memory_order_release);
         atomic_store_explicit(&rtc->audio_enabled, 1, memory_order_release);
     }
@@ -761,12 +762,12 @@ int tailrtc_renegotiate_offer(tailrtc_t *rtc,
     atomic_store_explicit(&rtc->video_enabled, offer_video_send_enabled(&new_offer), memory_order_release);
 
     if (audio_enabled) {
-        atomic_store_explicit(&rtc->audio_pt, new_offer.audio_pt, memory_order_release);
+        atomic_store_explicit(&rtc->audio_pts, new_offer.audio_pt | (new_offer.audio_red_pt << 8), memory_order_release);
         atomic_store_explicit(&rtc->audio_stereo, new_offer.audio_stereo, memory_order_release);
         atomic_store_explicit(&rtc->audio_enabled, 1, memory_order_release);
     } else {
         atomic_store_explicit(&rtc->audio_enabled, 0, memory_order_release);
-        atomic_store_explicit(&rtc->audio_pt, 0u, memory_order_release);
+        atomic_store_explicit(&rtc->audio_pts, 0u, memory_order_release);
         atomic_store_explicit(&rtc->audio_stereo, 0, memory_order_release);
     }
 
@@ -787,7 +788,7 @@ void tailrtc_get_stats(tailrtc_t *rtc, tailrtc_stats_t *out)
     out->ice_connected = atomic_load_explicit(&rtc->ice_connected, memory_order_acquire);
     out->dtls_connected = atomic_load_explicit(&rtc->dtls_connected, memory_order_acquire);
     out->slab_drops = atomic_load_explicit(&rtc->tx_slab.drops, memory_order_relaxed);
-    out->negotiated_audio_pt = atomic_load_explicit(&rtc->audio_pt, memory_order_acquire);
+    out->negotiated_audio_pt = (uint8_t)atomic_load_explicit(&rtc->audio_pts, memory_order_acquire);
     out->audio_enabled = atomic_load_explicit(&rtc->audio_enabled, memory_order_acquire);
     out->audio_stereo = atomic_load_explicit(&rtc->audio_stereo, memory_order_acquire);
     out->sctp_connected = rtc->sctp ? tailrtc_sctp_is_established(rtc->sctp) : 0;

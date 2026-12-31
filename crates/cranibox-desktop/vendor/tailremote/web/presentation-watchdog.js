@@ -196,3 +196,89 @@ export function createPresentationWatchdog({
     onPlaying,
   };
 }
+
+export function createVideoPlaybackController({
+  video,
+  stream,
+  isActive,
+  isSuppressed = () => false,
+  wantsAudio,
+  refreshSound,
+  onBlocked,
+}) {
+  let autoplayBlocked = false;
+  let playbackBlocked = false;
+  let playInFlight = false;
+  let playSeq = 0;
+
+  const reportBlocked = () => {
+    if (!isActive() || isSuppressed() || !video.paused || playInFlight) return;
+    playbackBlocked = true;
+    onBlocked?.();
+  };
+
+  const play = (userGesture = false) => {
+    if (!isActive() || video.srcObject !== stream) return;
+    if (!userGesture && (playbackBlocked || playInFlight)) return;
+    if (userGesture) {
+      playbackBlocked = false;
+      autoplayBlocked = false;
+    }
+    video.muted = autoplayBlocked || !wantsAudio();
+    refreshSound();
+    const seq = ++playSeq;
+    playInFlight = true;
+    video.play().then(
+      () => { if (seq === playSeq) playInFlight = false; },
+      (err) => {
+        if (!isActive() || seq !== playSeq) return;
+        if (!video.muted) {
+          autoplayBlocked = true;
+          video.muted = true;
+          refreshSound();
+          if (video.srcObject !== stream || !video.paused) {
+            playInFlight = false;
+            return;
+          }
+          video.play().then(
+            () => { if (seq === playSeq) playInFlight = false; },
+            (mutedErr) => {
+              if (seq !== playSeq) return;
+              playInFlight = false;
+              if (isActive() && mutedErr?.name === 'NotAllowedError') reportBlocked();
+            },
+          );
+        } else {
+          playInFlight = false;
+          if (err?.name === 'NotAllowedError') reportBlocked();
+        }
+      },
+    );
+  };
+
+  const applyAudio = () => {
+    autoplayBlocked = false;
+    playbackBlocked = false;
+    playInFlight = false;
+    ++playSeq;
+    play();
+    refreshSound();
+  };
+
+  const tryAutoUnmute = () => {
+    if (!autoplayBlocked || playInFlight || !wantsAudio() || !video.muted) return;
+    play(true);
+  };
+
+  return {
+    play,
+    applyAudio,
+    tryAutoUnmute,
+    isBlocked: () => playbackBlocked,
+    isPlayInFlight: () => playInFlight,
+    onPlaying: () => {
+      playInFlight = false;
+      playbackBlocked = false;
+    },
+  };
+}

@@ -5,8 +5,7 @@
 
 static void bwe_advance_loss_win(tailrtc_bwe_t *bwe)
 {
-    bwe->loss_win_id++;
-    if (bwe->loss_win_id == 0u) bwe->loss_win_id = 1u;
+    bwe->loss_win_id = (bwe->loss_win_id == UINT32_MAX) ? 1u : (bwe->loss_win_id + 1u);
 }
 
 static int bwe_is_sym_osc_delay(const tailrtc_bwe_t *bwe)
@@ -25,11 +24,11 @@ static void loss_controller_update(tailrtc_bwe_t *bwe, int64_t now_us, uint32_t 
     if (bwe->loss_win_start_us == 0) {
         bwe->loss_win_start_us = now_us;
     }
-    bwe->loss_win_recv += recv_cnt;
-    bwe->loss_win_lost += lost_cnt;
+    bwe->loss_win_recv = bwe_add_u32(bwe->loss_win_recv, recv_cnt);
+    bwe->loss_win_lost = bwe_add_u32(bwe->loss_win_lost, lost_cnt);
 
-    uint32_t total = bwe->loss_win_recv + bwe->loss_win_lost;
-    int64_t elapsed_us = now_us - bwe->loss_win_start_us;
+    uint64_t total = (uint64_t)bwe->loss_win_recv + (uint64_t)bwe->loss_win_lost;
+    int64_t elapsed_us = bwe_sub_i64(now_us, bwe->loss_win_start_us);
     int ready = (total >= 100u) ||
                 (total >= 20u && elapsed_us >= 250000LL) ||
                 (total >= 20u && bwe->loss_win_lost >= 10u) ||
@@ -53,12 +52,12 @@ static void loss_controller_update(tailrtc_bwe_t *bwe, int64_t now_us, uint32_t 
                                   bwe->acked_bps >= 0.55 * bwe->sent_bps &&
                                   bwe->loss_win_lost < 5u && total < 25u);
         int rtt_drop_reorder = (bwe->owd_drop_us > 0 &&
-                                (now_us - bwe->owd_drop_us) < 350000LL &&
+                                bwe_sub_i64(now_us, bwe->owd_drop_us) < 350000LL &&
                                 bwe->qdelay_ms < 15.0);
         if ((loss_rate > 0.10 || queue_loss) && !sparse_sample &&
             !empty_queue_sparse && !rtt_drop_reorder && !is_idle_alr) {
-            int64_t since_any_dec = (bwe->last_decrease_us > 0) ? (now_us - bwe->last_decrease_us) : 1000000LL;
-            if ((bwe->last_loss_decrease_us == 0 || (now_us - bwe->last_loss_decrease_us) >= 300000LL) &&
+            int64_t since_any_dec = (bwe->last_decrease_us > 0) ? bwe_sub_i64(now_us, bwe->last_decrease_us) : 1000000LL;
+            if ((bwe->last_loss_decrease_us == 0 || bwe_sub_i64(now_us, bwe->last_loss_decrease_us) >= 300000LL) &&
                 since_any_dec >= 200000LL) {
                 double factor = 1.0 - 0.5 * loss_rate;
                 if (factor < 0.72) factor = 0.72;
@@ -89,7 +88,7 @@ static void loss_controller_update(tailrtc_bwe_t *bwe, int64_t now_us, uint32_t 
                 int was_loss_limited = (bwe->loss_target_bps < bwe->max_bps);
                 bwe->loss_target_bps = bwe->max_bps;
                 if (was_loss_limited && bwe->qdelay_ms < 25.0 &&
-                    (bwe->last_delay_max_us == 0 || (now_us - bwe->last_delay_max_us) >= 2500000LL)) {
+                    (bwe->last_delay_max_us == 0 || bwe_sub_i64(now_us, bwe->last_delay_max_us) >= 2500000LL)) {
                     bwe->had_overuse = 0;
                     bwe->rate_state = 0; /* INCREASE */
                 }

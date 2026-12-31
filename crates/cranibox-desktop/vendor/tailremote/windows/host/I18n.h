@@ -16,6 +16,11 @@ enum class Key {
     TrayOpen,
     TrayUpdateAvailableFmt, // "Update Available (v{version})…"
     TrayQuit,
+    PairTitle,
+    PairContent,
+    PairOnce,
+    PairTrust,
+    PairDeny,
 
     // Panel header & status
     StatusStarting,
@@ -125,6 +130,8 @@ enum class Key {
     TimeMinAgoFmt,
     TimeHourAgoFmt,
     TimeDayAgoFmt,
+    ErrRemoteUnlockFolder,
+    InstRemoteUnlockFolder,
 
     // English-only technical errors (non-English tables omit these and fall back to kEn)
     DirectStatusNoInterface,

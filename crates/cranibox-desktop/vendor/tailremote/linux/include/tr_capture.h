@@ -62,7 +62,7 @@ typedef struct {
     int64_t pts_us;         /* monotonic microseconds */
     bool hdr;
     bool is_dmabuf;
-    bool is_settle;         /* true for post-stop static refinement frames */
+    uint8_t settle_step;
     bool y_invert;
     bool has_cursor_shape;
     uint8_t cursor_shape;

@@ -42,6 +42,8 @@ typedef struct tailrtc_video_frame_s {
     size_t sps_len;
     const uint8_t *pps;
     size_t pps_len;
+    const uint8_t *prefix_sei; /* Optional HEVC keyframe NAL without a start code. Must fit one RTP payload. */
+    size_t prefix_sei_len;
 } tailrtc_video_frame_t;
 
 typedef struct tailrtc_stats_s {

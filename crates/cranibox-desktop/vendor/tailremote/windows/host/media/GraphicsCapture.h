@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CapturePolicy.h"
 #include "Desktop.h"
 #include <objidl.h>
 #include <roapi.h>
@@ -189,8 +190,9 @@ class GraphicsCapture {
     GraphicsCapture() = default;
 
     bool init(HMONITOR monitor, ID3D11Device* device, HWND window, bool showCursor, bool requireBorderless,
-              std::string* err, bool* unsupportedOut = nullptr, bool hdr = false) {
-        if (unsupportedOut) *unsupportedOut = false;
+              std::string* err, WgcUnsupportedReason* unsupportedOut = nullptr, bool hdr = false,
+              bool requireCursorCtrl = false) {
+        if (unsupportedOut) *unsupportedOut = WgcUnsupportedReason::None;
         cursorEnabled_ = showCursor;
         auto fail = [&](const char* op, HRESULT hr) {
             setHrError(hr, op, err);
@@ -226,7 +228,7 @@ class GraphicsCapture {
         if (seh.caught) return failSeh("WGC activation factory", seh);
         hr = seh.hr;
         if (FAILED(hr)) {
-            if (unsupportedOut && hr == REGDB_E_CLASSNOTREG) *unsupportedOut = true;
+            if (unsupportedOut && hr == REGDB_E_CLASSNOTREG) *unsupportedOut = WgcUnsupportedReason::Unavailable;
             return fail("WGC activation factory", hr);
         }
 
@@ -286,7 +288,7 @@ class GraphicsCapture {
         if (seh.caught) return failSeh("WGC pool factory", seh);
         hr = seh.hr;
         if (FAILED(hr)) {
-            if (unsupportedOut && hr == REGDB_E_CLASSNOTREG) *unsupportedOut = true;
+            if (unsupportedOut && hr == REGDB_E_CLASSNOTREG) *unsupportedOut = WgcUnsupportedReason::Unavailable;
             return fail("WGC pool factory", hr);
         }
 
@@ -332,9 +334,15 @@ class GraphicsCapture {
         seh = sehQueryInterface(session_.Get(), session3);
         if (seh.caught) return failSeh("WGC ICaptureSession3", seh);
         const bool hasBorderCtrl = SUCCEEDED(seh.hr) && session3;
-        if (requireBorderless && (!hasCursorCtrl || !hasBorderCtrl)) {
-            if (unsupportedOut) *unsupportedOut = true;
-            if (err) *err = "WGC borderless cursor control unavailable";
+        if ((requireCursorCtrl || requireBorderless) && !hasCursorCtrl) {
+            if (unsupportedOut) *unsupportedOut = WgcUnsupportedReason::Unavailable;
+            if (err) *err = "WGC cursor control unavailable";
+            cleanup();
+            return false;
+        }
+        if (requireBorderless && !hasBorderCtrl) {
+            if (unsupportedOut) *unsupportedOut = WgcUnsupportedReason::BorderlessUnavailable;
+            if (err) *err = "WGC borderless capture unavailable";
             cleanup();
             return false;
         }
@@ -384,10 +392,15 @@ public:
 
     static std::unique_ptr<GraphicsCapture> create(HMONITOR monitor, ID3D11Device* device, HWND window = nullptr,
                                                    bool showCursor = false, bool requireBorderless = false,
-                                                   std::string* err = nullptr, bool* unsupportedOut = nullptr,
-                                                   bool hdr = false) {
+                                                   std::string* err = nullptr,
+                                                   WgcUnsupportedReason* unsupportedOut = nullptr,
+                                                   bool hdr = false,
+                                                   bool requireCursorCtrl = false) {
         std::unique_ptr<GraphicsCapture> cap(new GraphicsCapture());
-        if (!cap->init(monitor, device, window, showCursor, requireBorderless, err, unsupportedOut, hdr)) return nullptr;
+        if (!cap->init(monitor, device, window, showCursor, requireBorderless, err, unsupportedOut, hdr,
+                       requireCursorCtrl)) {
+            return nullptr;
+        }
         return cap;
     }
 

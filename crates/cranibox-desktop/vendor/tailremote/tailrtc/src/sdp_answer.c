@@ -453,12 +453,14 @@ int tailrtc_sdp_generate_answer(const tailrtc_sdp_answer_params_t *params,
                 return -1;
             }
         } else if ((int)i == offer->audio_mline_idx && accept_audio) {
+            char red_fmt[8] = "";
+            if (offer->audio_red_pt) snprintf(red_fmt, sizeof(red_fmt), " %u", offer->audio_red_pt);
             char afmtp[sizeof(offer->audio_fmtp) + 48];
             format_opus_fmtp(offer->audio_fmtp, afmtp, sizeof(afmtp));
             if (append_fmt(out_buf, out_cap, &pos,
-                           "m=audio %u UDP/TLS/RTP/SAVPF %u\r\n",
+                           "m=audio %u UDP/TLS/RTP/SAVPF %u%s\r\n",
                            (unsigned)answer_port,
-                           (unsigned)offer->audio_pt) != 0 ||
+                           (unsigned)offer->audio_pt, red_fmt) != 0 ||
                 append_msection_transport(out_buf, out_cap, &pos, params,
                                           primary_addr_type, primary_ip, answer_port,
                                           setup_str, offer->audio_mid, 1) != 0 ||
@@ -475,6 +477,10 @@ int tailrtc_sdp_generate_answer(const tailrtc_sdp_answer_params_t *params,
                            afmtp,
                            (unsigned)params->audio_ssrc,
                            (unsigned)params->audio_ssrc) != 0 ||
+                (offer->audio_red_pt && append_fmt(out_buf, out_cap, &pos,
+                           "a=rtpmap:%u red/48000/2\r\na=fmtp:%u %u/%u\r\n",
+                           offer->audio_red_pt, offer->audio_red_pt,
+                           offer->audio_pt, offer->audio_pt) != 0) ||
                 append_candidates_once(out_buf, out_cap, &pos, params,
                                        answer_port, &emitted_candidates) != 0) {
                 return -1;

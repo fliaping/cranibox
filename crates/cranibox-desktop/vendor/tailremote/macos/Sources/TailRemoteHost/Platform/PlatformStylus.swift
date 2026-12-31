@@ -73,6 +73,7 @@ final class PlatformStylusState {
     private var timerArmed = false
     private var lastActivityNs: UInt64 = 0
     private var inProximity = false
+    private var mousePress = MousePress()
     private var inContact = false
     var isInContact: Bool { inContact }
     private var currentEraser = false
@@ -450,6 +451,7 @@ final class PlatformStylusState {
             mouseCursorPosition: point,
             mouseButton: .left
         ) else { return }
+        mousePress.stamp(event)
         event.flags = modifierFlags
         if let previous {
             let dx = Int64((point.x - previous.x).rounded())

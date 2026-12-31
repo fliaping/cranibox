@@ -36,6 +36,8 @@ typedef enum {
 } parse_status_t;
 
 
+bool tailhttp_negotiate(tailhttp_conn_t *conn);
+ssize_t tailhttp_tls_write(tailhttp_conn_t *conn, const void *buf, size_t len);
 ssize_t tailhttp_recv_interruptible(tailhttp_conn_t *conn, void *buf, size_t len, int timeout_ms);
 void tailhttp_free_req(tailhttp_req_t *req);
 parse_status_t tailhttp_parse_request_head(tailhttp_conn_t *conn, tailhttp_req_t *req);

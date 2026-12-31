@@ -55,12 +55,16 @@ let package = Package(
             cSettings: [.unsafeFlags(cTailRTCCFlags)]
         ),
         .target(
+            name: "CTailVision",
+            cSettings: [.unsafeFlags(["-std=c11", "-ffp-contract=off"])]
+        ),
+        .target(
             name: "VirtualDisplay",
             linkerSettings: [.linkedFramework("CoreGraphics"), .linkedFramework("Foundation")]
         ),
         .target(
             name: "TailRemoteHost",
-            dependencies: ["CTailRTC", "VirtualDisplay"]
+            dependencies: ["CTailRTC", "CTailVision", "VirtualDisplay"]
         )
     ]
 )

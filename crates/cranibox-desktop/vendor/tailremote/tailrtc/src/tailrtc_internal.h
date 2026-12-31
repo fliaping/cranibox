@@ -37,44 +37,7 @@ static inline void tailrtc_wr_be32(uint8_t *p, uint32_t v)
     p[3] = (uint8_t)(v & 0xFFu);
 }
 
-/* ---- Slab ring buffer (zero malloc on hot RTP send path) ---- */
-#define TAILRTC_SLAB_SLOTS 2048u
-#define TAILRTC_SLAB_MASK  (TAILRTC_SLAB_SLOTS - 1u)
-#define TAILRTC_SLAB_SLOT_SIZE 1500u
-
-typedef struct tailrtc_slab_slot_s {
-    _Alignas(4) uint8_t data[TAILRTC_SLAB_SLOT_SIZE];
-    uint16_t len;
-    uint8_t hdr_len;
-    uint8_t twcc_offset; /* 0 if no TWCC ext, else byte offset of 2-byte BE twcc_seq */
-    uint64_t enqueue_ms;
-} tailrtc_slab_slot_t;
-
-_Static_assert(_Alignof(tailrtc_slab_slot_t) >= 4 &&
-               (sizeof(tailrtc_slab_slot_t) % 4) == 0 &&
-               (offsetof(tailrtc_slab_slot_t, data) % 4) == 0,
-               "tailrtc_slab_slot_t must be 4-byte aligned for SRTP");
-
-typedef struct tailrtc_slab_s {
-    tailrtc_slab_slot_t slots[TAILRTC_SLAB_SLOTS];
-    _Atomic uint32_t head; /* producer write index */
-    _Atomic uint32_t tail; /* consumer read index */
-    _Atomic uint64_t drops;
-} tailrtc_slab_t;
-
-void tailrtc_slab_init(tailrtc_slab_t *slab);
-uint8_t *tailrtc_slab_acquire_write(tailrtc_slab_t *slab, uint32_t *out_idx);
-void tailrtc_slab_commit_write(tailrtc_slab_t *slab, uint32_t idx, uint16_t len, uint64_t enqueue_ms);
-void tailrtc_slab_commit_write_ex(tailrtc_slab_t *slab,
-                                  uint32_t idx,
-                                  uint16_t len,
-                                  uint8_t hdr_len,
-                                  uint8_t twcc_offset,
-                                  uint64_t enqueue_ms);
-const uint8_t *tailrtc_slab_peek_read(tailrtc_slab_t *slab, uint32_t *out_idx, uint16_t *out_len, uint64_t *out_enqueue_ms);
-tailrtc_slab_slot_t *tailrtc_slab_peek_slot(tailrtc_slab_t *slab, uint32_t *out_idx);
-void tailrtc_slab_release_read(tailrtc_slab_t *slab, uint32_t idx);
-uint32_t tailrtc_slab_used(const tailrtc_slab_t *slab);
+#include "wire/slab.h"
 
 /* ---- SDP Parser & Answer Generator ---- */
 #define TAILRTC_MAX_CANDIDATES 16
@@ -136,6 +99,7 @@ typedef struct tailrtc_sdp_offer_s {
     int has_audio;
     char audio_mid[32];
     uint8_t audio_pt; /* Opus payload type (opus/48000/2) */
+    uint8_t audio_red_pt;
     int audio_stereo; /* 1 if stereo=1 / sprop-stereo=1 offered */
     char audio_fmtp[128];
 
@@ -350,18 +314,10 @@ int tailrtc_h264_packetize_frame(tailrtc_rtp_sender_t *sender,
                                  tailrtc_rtp_commit_buf_t commit_buf,
                                  void *ctx);
 
+uint32_t tailrtc_h265_prefix_packet_count(const tailrtc_video_frame_t *frame, size_t max_pay);
+
 int tailrtc_h265_packetize_frame(tailrtc_rtp_sender_t *sender,
-                                 const uint8_t *frame,
-                                 size_t frame_len,
-                                 int is_avcc,
-                                 uint32_t rtp_ts,
-                                 int is_keyframe,
-                                 const uint8_t *vps,
-                                 size_t vps_len,
-                                 const uint8_t *sps,
-                                 size_t sps_len,
-                                 const uint8_t *pps,
-                                 size_t pps_len,
+                                 const tailrtc_video_frame_t *frame,
                                  tailrtc_rtp_acquire_buf_t acquire_buf,
                                  tailrtc_rtp_commit_buf_t commit_buf,
                                  void *ctx);
@@ -401,6 +357,7 @@ typedef struct tailrtc_rtcp_fir_state_s {
 
 typedef struct tailrtc_rtcp_events_s {
     int got_rr;
+    int rr_loss;
     int got_pli;
     int got_fir;
     int got_nack;
@@ -415,6 +372,7 @@ typedef struct tailrtc_rtcp_events_s {
 void tailrtc_rtcp_parse_compound(const uint8_t *pkt,
                                  size_t len,
                                  uint32_t local_ssrc,
+                                 uint32_t audio_ssrc,
                                  uint64_t now_us_unix,
                                  tailrtc_rtcp_fir_state_t *fir_state,
                                  tailrtc_rtcp_events_t *out_events);
@@ -561,11 +519,17 @@ struct tailrtc_s {
     _Atomic uint32_t audio_tail;
     _Atomic int video_enabled;
     _Atomic int audio_enabled;
-    _Atomic uint8_t audio_pt;
+    _Atomic uint16_t audio_pts; /* low byte Opus, high byte RED */
+    uint64_t red_until_us;
+    uint32_t prev_audio_ts;
+    uint16_t prev_audio_len;
+    uint8_t prev_audio[1023];
     _Atomic int audio_stereo;
 
     /* I/O-thread-only TX/RTX/BWE/Pacer state (zero lock contention on hot path) */
     unsigned rtx_remaining;
+    unsigned rtx_pending_count;
+    uint16_t rtx_pending[40];
     uint16_t rtx_seq;
     uint16_t twcc_seq;
     int has_protected_slot;
@@ -589,6 +553,7 @@ struct tailrtc_s {
     _Atomic uint32_t desired_min_bps;
     _Atomic uint32_t desired_max_bps;
     _Atomic int limits_dirty;
+    _Atomic int pace_video_bursts;
 
 #if defined(_WIN32)
     HANDLE io_thread;

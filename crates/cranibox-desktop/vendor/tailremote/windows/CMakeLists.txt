@@ -21,13 +21,15 @@ add_library(media STATIC
   host/media/EncoderFrame.cpp
   host/media/EncoderSelection.cpp
 )
-target_include_directories(media PUBLIC host host/json)
+target_include_directories(media PUBLIC host host/json ../shared ../tailvision/include)
 target_compile_definitions(media PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
 target_link_libraries(media PUBLIC advapi32 uuid uiautomationcore d3d11 d3dcompiler dxgi shcore windowsapp mfplat mfuuid ole32 oleaut32 winmm)
 
 set(TAILRTC_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(TAILRTC_DTLS_SERVER_ONLY ON CACHE BOOL "" FORCE)
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../tailrtc" "${CMAKE_CURRENT_BINARY_DIR}/tailrtc")
+
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../tailvision" "${CMAKE_CURRENT_BINARY_DIR}/tailvision")
 
 add_library(rtc STATIC
   host/json/Json.cpp
@@ -44,7 +46,7 @@ target_compile_definitions(rtc PUBLIC _WIN32_WINNT=0x0A00)
 if(MSVC)
   target_compile_options(rtc PUBLIC /utf-8)
 endif()
-target_link_libraries(rtc PUBLIC media tailrtc ws2_32 iphlpapi avrt
+target_link_libraries(rtc PUBLIC media tailrtc tailvision ws2_32 iphlpapi avrt
   ole32 oleaut32 crypt32 bcrypt advapi32 shell32 user32 gdi32 shlwapi uuid mf mfplat mfuuid d3dcompiler dwmapi winmm wtsapi32)
 
 add_library(tailremote_host STATIC
@@ -53,6 +55,8 @@ add_library(tailremote_host STATIC
   host/transfer/DropTargetProbe.cpp
   host/Host.cpp
   host/HostAuth.cpp
+  host/direct/DirectTls.cpp
+  host/direct/DirectAuth.cpp
   host/HostRoutes.cpp
   host/HostSessionRoutes.cpp
   host/TailHTTP.cpp
@@ -74,6 +78,6 @@ add_library(tailremote_host STATIC
   host/VirtualDisplay.cpp
   host/VirtualDisplayPackage.cpp
 )
-target_compile_definitions(tailremote_host PRIVATE CRANIBOX_EMBEDDED=1)
-target_include_directories(tailremote_host PRIVATE host host/json ../tailrtc/include ../shared)
-target_link_libraries(tailremote_host PUBLIC rtc winhttp wtsapi32 wintrust version setupapi cfgmgr32 newdev windowscodecs powrprof)
+target_compile_definitions(tailremote_host PRIVATE CRANIBOX_EMBEDDED=1 TAILRTC_DTLS_SERVER_ONLY=1)
+target_include_directories(tailremote_host PRIVATE host host/json ../tailrtc/include ../tailvision/include ../shared ${MBEDTLS_INCLUDE_DIR})
+target_link_libraries(tailremote_host PUBLIC rtc winhttp wtsapi32 userenv wintrust version setupapi cfgmgr32 newdev windowscodecs powrprof)

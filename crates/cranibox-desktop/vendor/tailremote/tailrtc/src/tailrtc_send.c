@@ -127,13 +127,7 @@ uint32_t tailrtc_video_frame_packet_count(const tailrtc_rtp_sender_t *sender,
     int is_h265 = (frame->codec == TAILRTC_CODEC_H265);
     if (frame->is_keyframe) {
         if (is_h265) {
-            if (frame->vps && frame->vps_len > 0 &&
-                frame->sps && frame->sps_len > 0 &&
-                frame->pps && frame->pps_len > 0) {
-                size_t ap_len = 2u + (2u + frame->vps_len) + (2u + frame->sps_len) + (2u + frame->pps_len);
-                total += (ap_len <= max_pay && frame->vps_len >= 2u &&
-                          frame->sps_len >= 2u && frame->pps_len >= 2u) ? 1u : 3u;
-            }
+            total += tailrtc_h265_prefix_packet_count(frame, max_pay);
         } else {
             if (frame->sps && frame->sps_len > 0 &&
                 frame->pps && frame->pps_len > 0) {
@@ -205,18 +199,7 @@ int tailrtc_send_video_frame_ex(tailrtc_t *rtc, const tailrtc_video_frame_t *fra
 
     int pkts;
     if (frame->codec == TAILRTC_CODEC_H265) {
-        pkts = tailrtc_h265_packetize_frame(
-            &rtc->rtp_sender,
-            frame->data, frame->len,
-            frame->is_avcc,
-            frame->rtp_timestamp_90khz,
-            frame->is_keyframe,
-            frame->vps, frame->vps_len,
-            frame->sps, frame->sps_len,
-            frame->pps, frame->pps_len,
-            slab_acquire_cb,
-            slab_commit_cb,
-            &ctx);
+        pkts = tailrtc_h265_packetize_frame(&rtc->rtp_sender, frame, slab_acquire_cb, slab_commit_cb, &ctx);
     } else {
         pkts = tailrtc_h264_packetize_frame(
             &rtc->rtp_sender,

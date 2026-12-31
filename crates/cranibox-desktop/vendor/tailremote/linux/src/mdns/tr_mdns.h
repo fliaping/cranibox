@@ -8,6 +8,7 @@
 typedef struct {
     char display_name[128];
     char device_id[128];
+    char host_key[44];
     char host_ip[64];
     uint16_t port;
     char scheme[16];

@@ -22,7 +22,14 @@ typedef struct {
 } tr_pacer_clock_t;
 
 static inline bool tr_pacer_bitrate_dropped(int64_t previous, int64_t current) {
-    return previous > 0 && current * 100 <= previous * (100 - TR_PACER_BITRATE_DROP_PERCENT);
+    if (previous <= 0) return false;
+    if (current <= 0) return true;
+    if (current >= previous) return false;
+    const uint64_t up = (uint64_t)previous;
+    const uint64_t drop = up - (uint64_t)current;
+    const uint64_t min_drop = (up / 100ULL) * TR_PACER_BITRATE_DROP_PERCENT +
+        ((up % 100ULL) * TR_PACER_BITRATE_DROP_PERCENT + 99ULL) / 100ULL;
+    return drop >= min_drop;
 }
 
 static inline uint64_t tr_pacer_congest(tr_pacer_clock_t *clock, uint64_t cap, uint64_t now) {
@@ -36,15 +43,20 @@ static inline uint64_t tr_pacer_congest(tr_pacer_clock_t *clock, uint64_t cap, u
 }
 
 static inline uint64_t tr_pacer_recover(tr_pacer_clock_t *clock, uint64_t cap, uint64_t now) {
-    const uint64_t start = clock->last_congestion_ns + TR_PACER_RECOVERY_DELAY_NS;
-    if (now < start) return cap;
+    if (!cap || cap >= TR_PACER_MAX_BYTES_PER_SEC) return 0;
+    if (now < clock->last_congestion_ns ||
+        now - clock->last_congestion_ns < TR_PACER_RECOVERY_DELAY_NS) {
+        return cap;
+    }
 
-    uint64_t base = start - TR_PACER_RECOVERY_STEP_NS;
+    uint64_t base = clock->last_congestion_ns +
+        (TR_PACER_RECOVERY_DELAY_NS - TR_PACER_RECOVERY_STEP_NS);
     if (clock->last_adjust_ns > base) base = clock->last_adjust_ns;
     if (now < base) return cap;
 
     const uint64_t steps = (now - base) / TR_PACER_RECOVERY_STEP_NS;
     if (!steps) return cap;
+    if (cap < TR_PACER_MIN_BYTES_PER_SEC) cap = TR_PACER_MIN_BYTES_PER_SEC;
     for (uint64_t i = 0; i < steps; ++i) {
         cap += cap / 2;
         if (cap >= TR_PACER_MAX_BYTES_PER_SEC) return 0;
@@ -66,6 +78,6 @@ static inline uint64_t tr_pacer_reserve(tr_pacer_clock_t *clock, uint64_t *cap,
         ? TR_PACER_MAX_WAIT_NS : bytes * 1000000000ULL / *cap;
     const uint64_t floor_ns = now > TR_PACER_MAX_BURST_NS ? now - TR_PACER_MAX_BURST_NS : 0;
     const uint64_t base = clock->next_allowed_ns > floor_ns ? clock->next_allowed_ns : floor_ns;
-    clock->next_allowed_ns = base + slot;
+    clock->next_allowed_ns = base > UINT64_MAX - slot ? UINT64_MAX : base + slot;
     return clock->next_allowed_ns > now ? clock->next_allowed_ns : 0;
 }

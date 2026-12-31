@@ -1,53 +1,5 @@
 #include "tailhttp_request_internal.h"
-
-static int64_t monotonic_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000L);
-}
-
-ssize_t tailhttp_recv_interruptible(tailhttp_conn_t *conn, void *buf, size_t len, int timeout_ms) {
-    if (conn->srv && !atomic_load_explicit(&conn->srv->running, memory_order_relaxed)) {
-        return -1;
-    }
-    for (;;) {
-        ssize_t n = recv(conn->fd, buf, len, MSG_DONTWAIT);
-        if (n >= 0) return n;
-        if (errno == EINTR) continue;
-        if (errno != EAGAIN && errno != EWOULDBLOCK) return -1;
-        break;
-    }
-
-    int64_t deadline_ms = monotonic_ms() + timeout_ms;
-    for (;;) {
-        if (conn->srv && !atomic_load_explicit(&conn->srv->running, memory_order_relaxed)) {
-            return -1;
-        }
-        int64_t rem_ms = deadline_ms - monotonic_ms();
-        if (rem_ms <= 0) return -1;
-        int slice = rem_ms > TAILHTTP_POLL_SLICE_MS ? TAILHTTP_POLL_SLICE_MS : (int)rem_ms;
-        struct pollfd pfd;
-        pfd.fd = conn->fd;
-        pfd.events = POLLIN;
-        pfd.revents = 0;
-        int rc = poll(&pfd, 1, slice);
-        if (rc < 0) {
-            if (errno == EINTR) continue;
-            return -1;
-        }
-        if (rc == 0) continue;
-        if (pfd.revents & (POLLERR | POLLNVAL)) return -1;
-        if (pfd.revents & (POLLIN | POLLHUP)) {
-            for (;;) {
-                ssize_t n = recv(conn->fd, buf, len, MSG_DONTWAIT);
-                if (n >= 0) return n;
-                if (errno == EINTR) continue;
-                if (errno == EAGAIN || errno == EWOULDBLOCK) break;
-                return -1;
-            }
-        }
-    }
-}
+#include "tailhttp_parse.h"
 
 static ssize_t recv_more(tailhttp_conn_t *conn, uint8_t *dst, size_t max_len) {
     if (conn->rx_pos < conn->rx_len) {
@@ -68,18 +20,18 @@ typedef enum {
 } line_status_t;
 
 static line_status_t conn_fill_line(tailhttp_conn_t *conn, char *line, size_t cap) {
-    size_t out = 0;
+    tailhttp_line_accum_t acc = {0, 0};
     for (;;) {
-        while (conn->rx_pos < conn->rx_len) {
-            uint8_t b = conn->rx_buf[conn->rx_pos++];
-            if (b == '\0') return LINE_INVALID;
-            if (b == '\n') {
-                if (out > 0 && line[out - 1] == '\r') out--;
-                line[out] = '\0';
-                return LINE_OK;
-            }
-            if (out + 1 >= cap) return LINE_TOO_LONG;
-            line[out++] = (char)b;
+        if (conn->rx_pos < conn->rx_len) {
+            size_t used = 0;
+            tailhttp_line_status_t st = tailhttp_line_push(
+                &acc, line, cap,
+                conn->rx_buf + conn->rx_pos, conn->rx_len - conn->rx_pos,
+                &used, NULL);
+            conn->rx_pos += used;
+            if (st == TAILHTTP_LINE_OK) return LINE_OK;
+            if (st == TAILHTTP_LINE_TOO_LONG) return LINE_TOO_LONG;
+            if (st == TAILHTTP_LINE_BAD) return LINE_INVALID;
         }
         conn->rx_pos = 0;
         conn->rx_len = 0;
@@ -91,52 +43,9 @@ static line_status_t conn_fill_line(tailhttp_conn_t *conn, char *line, size_t ca
     }
 }
 
-static bool is_tchar(unsigned char c) {
-    if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
-        return true;
-    }
-    switch (c) {
-    case '!': case '#': case '$': case '%': case '&': case '\'': case '*':
-    case '+': case '-': case '.': case '^': case '_': case '`': case '|': case '~':
-        return true;
-    default:
-        return false;
-    }
-}
-
-static bool is_bad_ctl(unsigned char c) {
-    return (c < 0x20 && c != '\t') || c == 0x7f;
-}
-
-static int hex_digit(char c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
-}
-
 bool tailhttp_percent_decode(const char *src, char *dst, size_t dst_cap) {
     if (!src || !dst || dst_cap == 0) return false;
-    size_t out = 0;
-    for (size_t i = 0; src[i] != '\0'; ++i) {
-        char c = src[i];
-        if (c == '%' && src[i + 1] && src[i + 2]) {
-            int hi = hex_digit(src[i + 1]);
-            int lo = hex_digit(src[i + 2]);
-            if (hi >= 0 && lo >= 0) {
-                char decoded = (char)((hi << 4) | lo);
-                if (decoded == '\0') return false;
-                if (out + 1 >= dst_cap) return false;
-                dst[out++] = decoded;
-                i += 2;
-                continue;
-            }
-        }
-        if (out + 1 >= dst_cap) return false;
-        dst[out++] = c;
-    }
-    dst[out] = '\0';
-    return true;
+    return tailhttp_percent_decode_slice(src, strlen(src), dst, dst_cap, NULL, false, false, false);
 }
 
 const char *tailhttp_header(const tailhttp_req_t *req, const char *name) {
@@ -161,13 +70,7 @@ bool tailhttp_query_param(const tailhttp_req_t *req, const char *key, char *out,
             size_t nlen = (size_t)(eq - p);
             if (nlen == klen && memcmp(p, key, klen) == 0) {
                 size_t vlen = seg_len - nlen - 1;
-                char tmp[1024];
-                if (vlen >= sizeof(tmp)) return false;
-                for (size_t i = 0; i < vlen; ++i) {
-                    tmp[i] = (eq[1 + i] == '+') ? ' ' : eq[1 + i];
-                }
-                tmp[vlen] = '\0';
-                return tailhttp_percent_decode(tmp, out, out_cap);
+                return tailhttp_percent_decode_slice(eq + 1, vlen, out, out_cap, NULL, false, true, false);
             }
         }
         if (!amp) break;
@@ -238,24 +141,13 @@ int tailhttp_stream_body(tailhttp_conn_t *conn, tailhttp_body_chunk_cb cb, void 
                 conn->keep_alive = false;
                 return -1;
             }
-            char *semi = strchr(line, ';');
-            if (semi) *semi = '\0';
-            size_t llen = strlen(line);
-            while (llen > 0 && (line[llen - 1] == ' ' || line[llen - 1] == '\t')) {
-                line[--llen] = '\0';
-            }
-            if (llen == 0 || !isxdigit((unsigned char)line[0])) {
-                conn->keep_alive = false;
-                return -1;
-            }
-            errno = 0;
-            char *ep = NULL;
-            unsigned long long chunk_size = strtoull(line, &ep, 16);
-            if (errno == ERANGE || !ep || ep == line || *ep != '\0') {
+            uint64_t chunk_size = 0;
+            if (!tailhttp_parse_chunk_line(line, strlen(line), &chunk_size)) {
                 conn->keep_alive = false;
                 return -1;
             }
             if (chunk_size == 0) {
+                size_t trailer_bytes = 0;
                 for (;;) {
                     line_status_t ls = conn_fill_line(conn, line, sizeof(line));
                     if (ls != LINE_OK) {
@@ -266,9 +158,17 @@ int tailhttp_stream_body(tailhttp_conn_t *conn, tailhttp_body_chunk_cb cb, void 
                         conn->body_complete = true;
                         return 0;
                     }
+                    size_t tlen = strlen(line);
+                    trailer_bytes += tlen + 2;
+                    tailhttp_hdr_line_t thdr;
+                    if (trailer_bytes > TAILHTTP_MAX_HEADER_BYTES ||
+                        !tailhttp_parse_header_line(line, tlen, &thdr)) {
+                        conn->keep_alive = false;
+                        return -1;
+                    }
                 }
             }
-            unsigned long long rem = chunk_size;
+            uint64_t rem = chunk_size;
             while (rem > 0) {
                 size_t want = rem > sizeof(buf) ? sizeof(buf) : (size_t)rem;
                 ssize_t n = recv_more(conn, buf, want);
@@ -280,7 +180,7 @@ int tailhttp_stream_body(tailhttp_conn_t *conn, tailhttp_body_chunk_cb cb, void 
                     conn->keep_alive = false;
                     return -1;
                 }
-                rem -= (unsigned long long)n;
+                rem -= (uint64_t)n;
             }
             if (conn_fill_line(conn, line, sizeof(line)) != LINE_OK || line[0] != '\0') {
                 conn->keep_alive = false;
@@ -321,26 +221,6 @@ void tailhttp_free_req(tailhttp_req_t *req) {
     memset(req, 0, sizeof(*req));
 }
 
-static bool connection_has_token(const tailhttp_req_t *req, const char *token) {
-    size_t tlen = strlen(token);
-    for (size_t i = 0; i < req->header_count; ++i) {
-        if (strcasecmp(req->headers[i].name, "Connection") != 0) continue;
-        const char *p = req->headers[i].value;
-        while (*p) {
-            while (*p == ' ' || *p == '\t' || *p == ',') p++;
-            if (!*p) break;
-            const char *start = p;
-            while (*p && *p != ',') p++;
-            const char *end = p;
-            while (end > start && (end[-1] == ' ' || end[-1] == '\t')) end--;
-            if ((size_t)(end - start) == tlen && strncasecmp(start, token, tlen) == 0) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
 parse_status_t tailhttp_parse_request_head(tailhttp_conn_t *conn, tailhttp_req_t *req) {
     memset(req, 0, sizeof(*req));
     req->content_length = -1;
@@ -353,42 +233,35 @@ parse_status_t tailhttp_parse_request_head(tailhttp_conn_t *conn, tailhttp_req_t
     if (rls == LINE_TOO_LONG) return PARSE_HEADER_TOO_LARGE;
     if (rls == LINE_INVALID) return PARSE_BAD_REQUEST;
 
-    char *sp1 = strchr(line, ' ');
-    if (!sp1 || sp1 == line) return PARSE_BAD_REQUEST;
-    *sp1++ = '\0';
-    char *sp2 = strchr(sp1, ' ');
-    if (!sp2 || sp2 == sp1) return PARSE_BAD_REQUEST;
-    *sp2++ = '\0';
+    tailhttp_req_line_t rl;
+    if (!tailhttp_parse_request_line(line, strlen(line), true, &rl)) {
+        return PARSE_BAD_REQUEST;
+    }
+    if (rl.method_len >= sizeof(req->method) || rl.target_len >= sizeof(req->raw_target)) {
+        return PARSE_BAD_REQUEST;
+    }
+    for (size_t i = 0; i < rl.method_len; ++i) {
+        char mc = line[rl.method_off + i];
+        if (mc < 'A' || mc > 'Z') return PARSE_BAD_REQUEST;
+    }
+    memcpy(req->method, line + rl.method_off, rl.method_len);
+    req->method[rl.method_len] = '\0';
+    memcpy(req->raw_target, line + rl.target_off, rl.target_len);
+    req->raw_target[rl.target_len] = '\0';
 
-    bool is_http11 = (strcmp(sp2, "HTTP/1.1") == 0);
-    if (!is_http11 && strcmp(sp2, "HTTP/1.0") != 0) {
+    if (rl.has_query) {
+        if (rl.query_len >= sizeof(req->query)) return PARSE_BAD_REQUEST;
+        memcpy(req->query, line + rl.query_off, rl.query_len);
+        req->query[rl.query_len] = '\0';
+    }
+    if (!tailhttp_percent_decode_slice(line + rl.path_off, rl.path_len,
+                                       req->path, sizeof(req->path), NULL,
+                                       true, false, true)) {
         return PARSE_BAD_REQUEST;
     }
 
-    size_t mlen = strlen(line);
-    if (mlen == 0 || mlen >= sizeof(req->method)) return PARSE_BAD_REQUEST;
-    for (size_t i = 0; i < mlen; ++i) {
-        if (line[i] < 'A' || line[i] > 'Z') return PARSE_BAD_REQUEST;
-    }
-    if (sp1[0] != '/' || strlen(sp1) >= sizeof(req->raw_target)) return PARSE_BAD_REQUEST;
-    for (const char *p = sp1; *p; ++p) {
-        unsigned char uc = (unsigned char)*p;
-        if (uc < 0x20 || uc == 0x7f) return PARSE_BAD_REQUEST;
-    }
-
-    snprintf(req->method, sizeof(req->method), "%s", line);
-    snprintf(req->raw_target, sizeof(req->raw_target), "%s", sp1);
-
-    char *q = strchr(sp1, '?');
-    if (q) {
-        *q++ = '\0';
-        if (strlen(q) >= sizeof(req->query)) return PARSE_BAD_REQUEST;
-        snprintf(req->query, sizeof(req->query), "%s", q);
-    }
-    if (!tailhttp_percent_decode(sp1, req->path, sizeof(req->path))) {
-        return PARSE_BAD_REQUEST;
-    }
-
+    tailhttp_framing_t framing;
+    memset(&framing, 0, sizeof(framing));
     size_t total_hdr = 0;
     for (;;) {
         line_status_t ls = conn_fill_line(conn, line, sizeof(line));
@@ -405,40 +278,25 @@ parse_status_t tailhttp_parse_request_head(tailhttp_conn_t *conn, tailhttp_req_t
             return PARSE_BAD_REQUEST;
         }
         if (line[0] == '\0') break;
-        total_hdr += strlen(line) + 2;
+        size_t llen = strlen(line);
+        total_hdr += llen + 2;
         if (total_hdr > TAILHTTP_MAX_HEADER_BYTES) {
             tailhttp_free_req(req);
             return PARSE_HEADER_TOO_LARGE;
         }
-        char *colon = strchr(line, ':');
-        if (!colon || colon == line) {
+        tailhttp_hdr_line_t hl;
+        if (!tailhttp_parse_header_line(line, llen, &hl) ||
+            !tailhttp_framing_on_header(&framing, line + hl.name_off, hl.name_len,
+                                        line + hl.val_off, hl.val_len)) {
             tailhttp_free_req(req);
             return PARSE_BAD_REQUEST;
-        }
-        *colon++ = '\0';
-        for (const char *p = line; *p; ++p) {
-            if (!is_tchar((unsigned char)*p)) {
-                tailhttp_free_req(req);
-                return PARSE_BAD_REQUEST;
-            }
-        }
-        while (*colon == ' ' || *colon == '\t') colon++;
-        size_t vlen = strlen(colon);
-        while (vlen > 0 && (colon[vlen - 1] == ' ' || colon[vlen - 1] == '\t')) {
-            colon[--vlen] = '\0';
-        }
-        for (size_t i = 0; i < vlen; ++i) {
-            if (is_bad_ctl((unsigned char)colon[i])) {
-                tailhttp_free_req(req);
-                return PARSE_BAD_REQUEST;
-            }
         }
         if (req->header_count >= TAILHTTP_MAX_HEADERS) {
             tailhttp_free_req(req);
             return PARSE_HEADER_TOO_LARGE;
         }
-        char *hname = strdup(line);
-        char *hval = strdup(colon);
+        char *hname = strndup(line + hl.name_off, hl.name_len);
+        char *hval = strndup(line + hl.val_off, hl.val_len);
         if (!hname || !hval) {
             free(hname);
             free(hval);
@@ -450,52 +308,9 @@ parse_status_t tailhttp_parse_request_head(tailhttp_conn_t *conn, tailhttp_req_t
         req->header_count++;
     }
 
-    bool seen_cl = false;
-    bool seen_te = false;
-    for (size_t i = 0; i < req->header_count; ++i) {
-        if (strcasecmp(req->headers[i].name, "Content-Length") == 0) {
-            const char *cl = req->headers[i].value;
-            if (!cl[0]) {
-                tailhttp_free_req(req);
-                return PARSE_BAD_REQUEST;
-            }
-            for (const char *p = cl; *p; ++p) {
-                if (*p < '0' || *p > '9') {
-                    tailhttp_free_req(req);
-                    return PARSE_BAD_REQUEST;
-                }
-            }
-            errno = 0;
-            char *ep = NULL;
-            long long v = strtoll(cl, &ep, 10);
-            if (errno == ERANGE || !ep || ep == cl || *ep != '\0' || v < 0) {
-                tailhttp_free_req(req);
-                return PARSE_BAD_REQUEST;
-            }
-            if (seen_cl && req->content_length != (int64_t)v) {
-                tailhttp_free_req(req);
-                return PARSE_BAD_REQUEST;
-            }
-            req->content_length = (int64_t)v;
-            seen_cl = true;
-        } else if (strcasecmp(req->headers[i].name, "Transfer-Encoding") == 0) {
-            const char *te = req->headers[i].value;
-            if (seen_te || strcasecmp(te, "chunked") != 0) {
-                tailhttp_free_req(req);
-                return PARSE_BAD_REQUEST;
-            }
-            req->chunked = true;
-            seen_te = true;
-        }
-    }
-    if (req->chunked && seen_cl) {
-        tailhttp_free_req(req);
-        return PARSE_BAD_REQUEST;
-    }
-
-    bool wants_close = connection_has_token(req, "close");
-    bool wants_keep = connection_has_token(req, "keep-alive");
-    conn->keep_alive = wants_close ? false : (is_http11 ? true : wants_keep);
+    req->content_length = framing.has_content_length ? (int64_t)framing.content_length : -1;
+    req->chunked = (framing.chunked != 0u);
+    conn->keep_alive = tailhttp_should_keep_alive(&framing, rl.http_minor);
     conn->content_length = req->content_length;
     conn->chunked = req->chunked;
     conn->body_complete = (!req->chunked && req->content_length <= 0);

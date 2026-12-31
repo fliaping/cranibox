@@ -376,7 +376,7 @@ bool tr_input_set_magnify_ctrl_locked(struct tr_input *in, bool active) {
     return true;
 }
 
-void tr_input_key(tr_input_t *in, const char *dom_code, bool down, uint8_t mods) {
+void tr_input_key_locked(struct tr_input *in, const char *dom_code, bool down, uint8_t mods) {
     if (!in || !dom_code) {
         return;
     }
@@ -386,11 +386,13 @@ void tr_input_key(tr_input_t *in, const char *dom_code, bool down, uint8_t mods)
         return;
     }
 
-    pthread_mutex_lock(&in->lock);
-    tr_input_sync_events_locked(in, false, true);
     if (in->vkbd && in->display && !in->main_keymap_restore_pending) {
+        const bool phys_held = tr_input_key_bitset_get(in->pressed_keys, keycode);
+        if (!down && !phys_held) {
+            return;
+        }
         const uint32_t ts = tr_input_now_ms();
-        const bool was_down = tr_input_key_bitset_get(in->pressed_keys, keycode) ||
+        const bool was_down = phys_held ||
                               (keycode == TR_KEY_LEFTCTRL && in->magnify_synth_ctrl);
         if (down && keycode == TR_KEY_LEFTCTRL && in->magnify_synth_ctrl) {
             in->magnify_synth_ctrl = false;
@@ -448,16 +450,22 @@ void tr_input_key(tr_input_t *in, const char *dom_code, bool down, uint8_t mods)
     } else if (tr_input_portal_is_active(&in->portal)) {
         tr_input_portal_key(&in->portal, keycode, down);
     }
+}
+
+void tr_input_key(tr_input_t *in, const char *dom_code, bool down, uint8_t mods) {
+    if (!in || !dom_code) {
+        return;
+    }
+    pthread_mutex_lock(&in->lock);
+    tr_input_sync_events_locked(in, false, true);
+    tr_input_key_locked(in, dom_code, down, mods);
     pthread_mutex_unlock(&in->lock);
 }
 
-void tr_input_text(tr_input_t *in, const char *utf8_text) {
+void tr_input_text_locked(struct tr_input *in, const char *utf8_text) {
     if (!in || !utf8_text || !utf8_text[0]) {
         return;
     }
-
-    pthread_mutex_lock(&in->lock);
-    tr_input_sync_events_locked(in, false, true);
     if (in->vkbd && in->display && !in->main_keymap_restore_pending) {
         const uint32_t saved_locked = in->mods_locked;
         const uint32_t saved_group = in->active_group;
@@ -529,6 +537,15 @@ void tr_input_text(tr_input_t *in, const char *utf8_text) {
     } else if (tr_input_portal_is_active(&in->portal)) {
         tr_input_portal_text(&in->portal, utf8_text);
     }
+}
+
+void tr_input_text(tr_input_t *in, const char *utf8_text) {
+    if (!in || !utf8_text || !utf8_text[0]) {
+        return;
+    }
+    pthread_mutex_lock(&in->lock);
+    tr_input_sync_events_locked(in, false, true);
+    tr_input_text_locked(in, utf8_text);
     pthread_mutex_unlock(&in->lock);
 }
 

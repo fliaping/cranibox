@@ -20,6 +20,20 @@ using CacheKey = std::tuple<LONG, DWORD, int, int, int, VideoCodec, H264Profile,
 std::mutex cacheMutex;
 FlatMap<CacheKey, std::string> cache;
 
+bool sameGpuModel(IDXGIAdapter* adapter, const DXGI_ADAPTER_DESC& capture) {
+    ComPtr<IDXGIFactory1> factory;
+    if (FAILED(adapter->GetParent(IID_PPV_ARGS(&factory)))) return false;
+    for (UINT i = 0;; ++i) {
+        ComPtr<IDXGIAdapter1> other;
+        HRESULT hr = factory->EnumAdapters1(i, &other);
+        if (hr == DXGI_ERROR_NOT_FOUND) return true;
+        DXGI_ADAPTER_DESC1 desc{};
+        if (FAILED(hr) || FAILED(other->GetDesc1(&desc))) return false;
+        if (!(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) &&
+            (desc.VendorId != capture.VendorId || desc.DeviceId != capture.DeviceId)) return false;
+    }
+}
+
 bool measure(Encoder& enc, ID3D11Texture2D* sample, const uint8_t* nv12, int fps, bool onCaptureGpu,
              EncoderMetrics& out, std::string* err) {
     constexpr int kProbeFrames = 16;
@@ -81,7 +95,7 @@ bool measure(Encoder& enc, ID3D11Texture2D* sample, const uint8_t* nv12, int fps
 
 std::unique_ptr<Encoder> selectEncoder(ID3D11Texture2D* sample, UINT vendor, VideoCodec codec, int fps, int bitrate,
                                       std::string& implementation, const std::vector<std::string>& failed,
-                                      std::string* err, H264Profile h264Profile, bool hdr) {
+                                      std::string* err, H264Profile h264Profile, bool hdr, bool keepLocal) {
     ComPtr<ID3D11Device> source;
     sample->GetDevice(&source);
     D3D11_TEXTURE2D_DESC desc{};
@@ -112,7 +126,12 @@ std::unique_ptr<Encoder> selectEncoder(ID3D11Texture2D* sample, UINT vendor, Vid
             std::fprintf(stderr, "%s: %s\n", c.label.c_str(), candErr.c_str());
             return;
         }
-        if (c.label == cached) { implementation = c.label; ready = std::move(encoder); return; }
+        if (c.label == cached || (keepLocal && cached.empty() && onCaptureGpu &&
+                                  c.label == implementation && sameGpuModel(adapter.Get(), info))) {
+            implementation = c.label;
+            ready = std::move(encoder);
+            return;
+        }
         EncoderMetrics metrics{};
         if (!measure(*encoder, sample, nullptr, fps, onCaptureGpu, metrics, &candErr)) {
             std::fprintf(stderr, "%s: %s\n", c.label.c_str(), candErr.c_str());

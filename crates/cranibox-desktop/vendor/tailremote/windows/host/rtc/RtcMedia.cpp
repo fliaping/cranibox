@@ -1,4 +1,5 @@
 #include "RtcMedia.h"
+#include "video_budget.h"
 #include "../media/MediaClock.h"
 #include "../media/CapturePolicy.h"
 #include "../media/DesktopSync.h"
@@ -22,10 +23,10 @@ VideoPipeline::VideoPipeline(Display display,
                              std::function<void()> onFatalStop,
                              std::function<void(bool)> onCursorEmbedded,
                              std::function<void(const char*)> onCursorShape,
-                             bool hdr)
+                             bool hdr, std::function<void(PixelSize)> onSize)
     : targetBitrate_(std::max(300000, initialBitrate)) {
     worker_ = std::jthread([this, display, stats = std::move(stats), codec, h264Profile, fitPolicy, hdr,
-                            onPacket = std::move(onPacket),
+                            onPacket = std::move(onPacket), onSize = std::move(onSize),
                             onBoundsChanged = std::move(onBoundsChanged),
                             onFatalStop = std::move(onFatalStop),
                             onCursorEmbedded = std::move(onCursorEmbedded),
@@ -237,6 +238,7 @@ VideoPipeline::VideoPipeline(Display display,
                         completedSeq_ = pendingSeq;
                         switchOk_ = true;
                     }
+                    if (onSize) onSize({desktop->width(), desktop->height()});
                     {
                         std::lock_guard lock(stats->mutex);
                         stats->backend = implementation;
@@ -271,6 +273,7 @@ VideoPipeline::VideoPipeline(Display display,
                     }
 
                     bool valid = false;
+                    uint64_t lastContentUs = 0;
                     int settleRemaining = 0;
                     int lastPacedFps = 0;
                     auto lastSent = std::chrono::steady_clock::time_point{};
@@ -292,9 +295,16 @@ VideoPipeline::VideoPipeline(Display display,
                                 break;
                             }
                         }
-                        const int fps = std::max(1, stats->captureFps.load(std::memory_order_relaxed));
-                        const auto desiredSize = targetSizeFor(currentDisplay, fps);
-                        if (desiredSize.width != desktop->width() || desiredSize.height != desktop->height()) {
+                        const int requestedFps = std::max(1, stats->captureFps.load(std::memory_order_relaxed));
+                        const auto desiredSize = targetSizeFor(currentDisplay, requestedFps);
+                        const bool resize = desiredSize.width != desktop->width() || desiredSize.height != desktop->height();
+                        const bool rateChange = requestedFps > openedFps || requestedFps * 2 < openedFps;
+                        const bool local = encoder && (resize || rateChange) && !encoderForCpuInput &&
+                                           !desktop->isHdrOutput() && implementation == "hevc_mf";
+                        const bool reuse = local && encoderPackets.load(std::memory_order_relaxed) != 0;
+                        const bool firstPending = local && !reuse && encoderWatchdog.hasFirstSubmit;
+                        const int fps = firstPending ? std::min(openedFps, requestedFps) : requestedFps;
+                        if (resize && !firstPending) {
                             encoder.reset();
                             encoderPackets.store(0, std::memory_order_release);
                             encoderWatchdog.reset(false);
@@ -376,20 +386,26 @@ VideoPipeline::VideoPipeline(Display display,
                         bool encoded = false;
                         // Resend a still frame on a fast post-motion settle burst, then every 250 ms.
                         if (valid && (changed || kfPending || now - lastSent >= stillInterval())) {
-                            const int rate = std::max(300000, targetBitrate_.load(std::memory_order_relaxed));
-                            bool key = stats->forceKeyFrame.exchange(false, std::memory_order_acq_rel);
-                            if (encoder && (fps > openedFps || fps * 2 < openedFps || encoderForCpuInput != desktop->isSoftwareCapture())) {
+                            if (encoder && ((rateChange && !firstPending) || encoderForCpuInput != desktop->isSoftwareCapture())) {
                                 encoder.reset();
                                 encoderPackets.store(0, std::memory_order_release);
                                 encoderWatchdog.reset(false);
                                 failed.clear();
+                            }
+                            if (!encoder && onSize) onSize({desktop->width(), desktop->height()});
+                            bool key = stats->forceKeyFrame.exchange(false, std::memory_order_acq_rel);
+                            int rate = targetBitrate_.load(std::memory_order_relaxed);
+                            if (changed) {
+                                rate = tr_video_frame_rate(&lastContentUs, desktop->captureTimeNs() / 1000,
+                                    fps, rate, stats->motionLimit.load(std::memory_order_relaxed), key || !encoder);
                             }
                             std::string encErr;
                             bool encOk = true;
                             if (!encoder) {
                                 encoder = desktop->texture()
                                     ? selectEncoder(desktop->texture(), currentDisplay.vendor, codec,
-                                                    fps, rate, implementation, failed, &encErr, h264Profile, desktop->isHdrOutput())
+                                                    fps, rate, implementation, failed, &encErr, h264Profile, desktop->isHdrOutput(),
+                                                    reuse)
                                     : selectNv12Encoder(desktop->width(), desktop->height(), codec,
                                                         fps, rate, implementation, failed, &encErr, h264Profile);
                                 if (!encoder && desktop->isHdrOutput()) {

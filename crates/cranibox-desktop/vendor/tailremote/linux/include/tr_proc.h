@@ -30,6 +30,18 @@ int tr_proc_capture(const char *const *argv,
                     size_t *out_len,
                     int *out_exit_code);
 
+/*
+ * Run exec_path directly via execv() with explicit argv[] and capture output.
+ */
+int tr_proc_capture_exec(const char *exec_path,
+                         const char *const *argv,
+                         int timeout_ms,
+                         size_t max_bytes,
+                         bool merge_stderr,
+                         char **out_buf,
+                         size_t *out_len,
+                         int *out_exit_code);
+
 /* Same as tr_proc_capture, aborting and reaping the child if *stop_flag becomes true. */
 int tr_proc_capture_cancellable(const char *const *argv,
                                 int timeout_ms,

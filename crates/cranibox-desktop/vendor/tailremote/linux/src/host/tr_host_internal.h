@@ -1,7 +1,10 @@
 #pragma once
 
 #include "tr_host.h"
+#include "direct/tr_direct.h"
 #include "tr_capture_fit.h"
+#include "../../../shared/video_budget.h"
+#include "../../../shared/wire_frames.h"
 #include "tr_vdisp_state.h"
 #include "tr_audio.h"
 #include "tr_capture.h"
@@ -46,17 +49,20 @@ typedef struct tr_session {
     char id[40];
     char owner[64];
     char client_id[65];
+    char peer_ip[64];
+    bool tailscale_only;
     char display_id[64];
     char host_ips[8][64];
     size_t host_ip_count;
     bool direct;
     int fps;
+    tr_video_budget_t budget;
     uint32_t max_bitrate_bps;
     bool show_cursor;
     bool clipboard_ready;
+    atomic_bool clipboard_reset;
     uint64_t clipboard_revision;
-    bool cursor_shape_sent;
-    uint8_t cursor_shape;
+    atomic_uchar cursor_shape;
     bool audio_enabled;
     tr_codec_t codec;
     bool hdr_requested;
@@ -71,10 +77,13 @@ typedef struct tr_session {
     tailrtc_t *rtc;
     tr_capture_t *cap;
     tr_encoder_t *enc;
+    uint64_t last_content_us;
     tr_audio_t *audio;
     tr_input_t *input;
+    tr_wire_seq_t pointer_seq;
 
     pthread_mutex_t media_mu;
+    pthread_mutex_t capture_mu;
     pthread_cond_t capture_idle;
     unsigned captures_draining;
     pthread_t startup_thread;
@@ -99,9 +108,14 @@ typedef struct tr_session {
     char backend[64];
     char last_error[128];
     bool codec_renegotiate_sent;
-    uint32_t last_pointer_seq;
     tr_stylus_uinput_t stylus;
 } tr_session_t;
+
+static inline void tr_host_set_capture_locked(tr_session_t *s, tr_capture_t *cap) {
+    pthread_mutex_lock(&s->capture_mu);
+    s->cap = cap;
+    pthread_mutex_unlock(&s->capture_mu);
+}
 
 struct tr_host_lock;
 void tr_host_lock_start(tr_host_t *host);
@@ -116,9 +130,19 @@ struct tr_host {
     uint64_t unlock_window_ms;
     bool unlock_busy;
     tr_host_config_t cfg;
+    bool tailvision;
     char web_dir[PATH_MAX];
     char hostname[128];
     const char *device_type;
+    SSL_CTX *tls;
+    char device_id[64];
+    char host_key[44];
+    struct tr_grant *grants;
+    struct tr_pair *pair;
+    struct tr_pair *denied;
+    bool prompt_available;
+    bool prompt_locked;
+    bool session_inactive;
     char direct_token[65];
     char local_key[65];
     bool local_key_written;
@@ -158,11 +182,11 @@ struct tr_host {
     pthread_mutex_t reaper_mu;
     pthread_cond_t reaper_cv;
     bool reaper_stop;
+    bool reaper_wake;
 };
 
 /* tr_host.c */
 uint64_t tr_host_now_ms(void);
-bool tr_host_generate_random_hex(char *out, size_t nbytes);
 int tr_host_generate_direct_token(char *out, size_t cap);
 bool tr_host_is_short_direct_token(const char *token);
 bool tr_host_direct_token_matches(const char *candidate, const char *expected);
@@ -175,10 +199,11 @@ bool tr_host_detach_session_locked(tr_host_t *host, tr_session_t *s);
 void tr_host_wake_reaper(tr_host_t *host);
 bool tr_host_update_idle_state_locked(tr_host_t *host);
 void tr_host_reap_stale_sessions(tr_host_t *host);
+void tr_host_reap_and_unlock(tr_host_t *host);
 
 /* tr_host_http.c */
-void tr_host_get_caller_ip(const tr_host_t *host, const tailhttp_req_t *req, bool is_direct_req,
-                           char *out, size_t cap);
+void tr_host_get_owner(const tr_host_t *host, const tailhttp_req_t *req, bool is_direct_req,
+                       char *out, size_t cap);
 bool tr_host_is_local_request(const tr_host_t *host, const tailhttp_req_t *req, bool is_direct_req);
 tailhttp_server_t *tr_host_start_direct_listener(tr_host_t *host, uint16_t port);
 void tr_host_sync_direct_mdns(tr_host_t *host);
@@ -186,6 +211,7 @@ int tr_host_start_http(tr_host_t *host);
 
 /* tr_host_status.c */
 void tr_host_write_display_json(tr_jb_t *jb, const tr_display_t *d, bool hdr, tr_capture_backend_t backend);
+void tr_host_request_update_refresh(tr_host_t *host);
 void tr_host_handle_status(tr_host_t *host, tailhttp_conn_t *conn,
                            const tailhttp_req_t *req, bool is_direct_req);
 void tr_host_handle_index_html(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req,
@@ -215,7 +241,8 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
 
 /* tr_host_sessions.c */
 bool tr_host_parse_valid_fps(const tr_jv_t *v, int *out);
-bool tr_host_parse_bitrate_limit(const tr_jv_t *obj, uint32_t *out);
+bool tr_host_parse_budget(const tr_jv_t *body, bool enabled, tr_video_budget_t *budget);
+void tr_host_update_limit(tr_session_t *s, uint32_t width, uint32_t height);
 void tr_host_handle_control_state(tr_host_t *host, tailhttp_conn_t *conn,
                                   const tailhttp_req_t *req, bool is_direct_req);
 void tr_host_handle_session_routes(tr_host_t *host, tailhttp_conn_t *conn,

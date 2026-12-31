@@ -39,7 +39,17 @@ bool parseBitrateLimit(JsonVal body, int& out, std::string* err = nullptr) {
     out = int(std::clamp(value.num(), 1., 50.)) * 1000000;
     return true;
 }
+bool parseQualityMode(JsonVal body, std::optional<bool>& mode, std::string* err) {
+    if (!tailVisionEnabled() || body["dataSaver"].isNull()) return true;
+    if (!body["dataSaver"].isBool()) {
+        if (err) *err = "Invalid video settings";
+        return false;
+    }
+    mode = body.boolean("dataSaver");
+    return true;
+}
 struct StreamOptions {
+    std::optional<bool> dataSaver;
     std::optional<int> fps;
     std::optional<int> cap;
     std::optional<bool> showCursor;
@@ -51,7 +61,8 @@ bool parseStreamOptions(JsonVal body, StreamOptions& out, std::string* err = nul
         if (!parseFrameRate(body["fps"], v, err)) return false;
         out.fps = v;
     }
-    if (body.boolean("updateBitrate", false)) {
+    if (!parseQualityMode(body, out.dataSaver, err)) return false;
+    if (out.dataSaver || body.boolean("updateBitrate", false)) {
         int v = 0;
         if (!parseBitrateLimit(body, v, err)) return false;
         out.cap = v;
@@ -105,7 +116,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
     auto& lastSessionError = state.lastSessionError;
     auto& lastSessionErrorAtMs = state.lastSessionErrorAtMs;
     auto& idleSince = state.idleSince;
-    auto ownerOf = [isDirect](const Req& r) { return isDirect ? directPeerIP(r) : peerIP(r); };
+    auto ownerOf = [isDirect](const Req& r) { return isDirect ? r.authorizationId : peerIP(r); };
     auto control = [&, ownerOf](const Req& r, Res& res){
         std::vector<std::shared_ptr<Session>> kicked;
         bool active = false;
@@ -116,7 +127,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
                 for (auto it = sessions.begin(); it != sessions.end(); ) {
                     if (it->second.owner == owner) {
                         kicked.push_back(std::move(it->second.session));
-                        it = sessions.erase(it);
+                        it = state.endSession(it);
                     } else {
                         ++it;
                     }
@@ -154,13 +165,16 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
         if (!offer.isObject()) return replyError(res, "Expected an offer object", 400);
         std::string parseErr;
         int fps = 60, cap = 50000000;
-        if (!parseFrameRate(offer["fps"], fps, &parseErr) || !parseBitrateLimit(offer, cap, &parseErr))
+        std::optional<bool> saver;
+        if (!parseFrameRate(offer["fps"], fps, &parseErr) || !parseBitrateLimit(offer, cap, &parseErr) ||
+            !parseQualityMode(offer, saver, &parseErr))
             return replyError(res, parseErr, 400);
 
         std::string dns, key, idErr;
         std::vector<std::string> hostIPs;
         if (!generateId(key, &idErr)) return replyError(res, idErr, 400);
         auto owner = ownerOf(r);
+        const auto peerIp = isDirect ? directPeerIP(r) : std::string{};
         if (!offer["displayID"].isString()) return replyError(res, "Missing displayID", 400);
         const auto displayID = offer.str("displayID");
         const bool showCursor = offer.boolean("showCursor", false);
@@ -185,19 +199,24 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
             return count;
         };
         Display targetDisplay{};
+        bool allowLan = isDirect;
         {
             std::lock_guard lock(mutex);
             if (survivingSessions() >= 8) return replyError(res, "Host session limit reached", 429);
             if (isDirect) {
-                if (!directCfg.enabled || !isDirectCookieValid(r, directCfg.token)) {
+                if (!authorizedLocked(state, r)) {
                     return replyError(res, "Authentication required.", 401);
                 }
-                auto directIp = resolveDirectHostIP(r.get_header_value("Host"), owner);
+                auto directIp = resolveDirectHostIP(r.get_header_value("Host"), peerIp);
                 if (directIp.empty()) return replyError(res, "No active IPv4 interface available for Direct Network.", 500);
                 hostIPs = {std::move(directIp)};
             } else {
                 hostIPs = net.candidateIps();
                 if (hostIPs.empty()) return replyError(res, "No Tailscale IP address", 400);
+                allowLan = directCfg.enabled;
+                if (allowLan) {
+                    for (const auto& iface : listDirectInterfaces()) insertUnique(hostIPs, iface.address);
+                }
                 if (!test) {
                     for (const auto& peer : net.peers) for (const auto& address : peer.ips)
                         if (address == owner) dns = peer.dns;
@@ -221,12 +240,15 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
             if (survivingSessions() >= 8) {
                 rejectStatus = 429;
                 rejectMsg = "Host session limit reached";
-            } else if (isDirect && (!directCfg.enabled || !isDirectCookieValid(r, directCfg.token))) {
+            } else if (isDirect && !authorizedLocked(state, r)) {
                 rejectStatus = 401;
                 rejectMsg = "Authentication required.";
+            } else if (isDirect && !state.auth.bind(owner, key)) {
+                rejectStatus = 403;
+                rejectMsg = "Approval already used.";
             } else {
                 wasEmpty = sessions.empty();
-                sessions.emplace(key, Active{owner, clientId, hostIPs, isDirect, session});
+                sessions.emplace(key, Active{owner, clientId, hostIPs, isDirect, session, peerIp});
                 state.privacyHadActiveSession = true;
                 state.privacyDisconnectSince.reset();
                 idleSince.reset();
@@ -239,7 +261,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
         auto failOffer = [&](const std::string& msg) {
             {
                 std::lock_guard lock(mutex);
-                sessions.erase(key);
+                if (auto i = sessions.find(key); i != sessions.end()) state.endSession(i);
                 lastSessionError = msg;
                 state.lastSessionErrorCode.clear();
                 lastSessionErrorAtMs = GetTickCount64();
@@ -248,7 +270,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
         };
         if (!isDirect && !test && reverseActive(dns, offer.boolean("switchDirection",false))) {
             std::lock_guard lock(mutex);
-            sessions.erase(key);
+            if (auto i = sessions.find(key); i != sessions.end()) state.endSession(i);
             auto doc = MutJsonDoc::object();
             doc.root().set("code", "reverse-control").set("error", "The other desktop is controlling this one.");
             return reply(res, doc, 409);
@@ -278,24 +300,24 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
         const bool hdr = offer.boolean("hdr", false);
         std::string sdp, ansErr;
         if (!session->answer(offer.str("sdp"), hostIPs, offer.boolean("audio",false), sdp, ansErr,
-                             codec, preferred, isDirect, hevcLevel, maxWidth, maxHeight, hdr)) {
+                             codec, preferred, allowLan, hevcLevel, maxWidth, maxHeight, hdr, saver.value_or(false))) {
             return failOffer(ansErr.empty() ? "Session offer failed" : ansErr);
         }
         std::vector<std::shared_ptr<Session>> displaced;
         {
             std::lock_guard lock(mutex);
-            if (isDirect && (!directCfg.enabled || !isDirectCookieValid(r, directCfg.token))) {
-                sessions.erase(key);
+            if (isDirect && !authorizedLocked(state, r)) {
+                if (auto i = sessions.find(key); i != sessions.end()) state.endSession(i);
                 return replyError(res, "Authentication required.", 401);
             }
             if (sessions.find(key) == sessions.end()) {
-                return replyError(res, isDirect ? "Authentication required." : "Session closed", isDirect ? 401 : 404);
+                return replyError(res, "Session closed", 404);
             }
             if (!clientId.empty()) {
                 for (auto it = sessions.begin(); it != sessions.end(); ) {
                     if (it->first != key && it->second.clientId != clientId) {
                         displaced.push_back(std::move(it->second.session));
-                        it = sessions.erase(it);
+                        it = state.endSession(it);
                     } else {
                         ++it;
                     }
@@ -349,7 +371,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
             }
             if (r.method == "DELETE") {
                 recordSessionDiagLocked(state, session->diagnostics());
-                sessions.erase(i);
+                state.endSession(i);
             }
         }
         if (r.method == "DELETE") {
@@ -365,7 +387,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
             StreamOptions opts;
             std::string parseErr;
             if (!parseStreamOptions(bodyDoc.root(), opts, &parseErr)) return replyError(res, parseErr, 400);
-            if (!session->updateStream(opts.fps, opts.cap, opts.showCursor, &parseErr, opts.maxSize)) return replyError(res, parseErr, 400);
+            if (!session->updateStream(opts.fps, opts.cap, opts.showCursor, &parseErr, opts.maxSize, opts.dataSaver)) return replyError(res, parseErr, 400);
             auto doc = MutJsonDoc::object();
             if (opts.maxSize) doc.root().set("maxSizeApplied", true);
             return reply(res, doc);
@@ -387,7 +409,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
             auto d = std::find_if(outputs.begin(), outputs.end(), [&](const auto& disp) { return disp.id == displayID; });
             if (d == outputs.end()) return replyError(res, "Display unavailable", 404);
             const Display targetDisplay = *d;
-            if (!session->switchDisplay(targetDisplay, opts.fps, opts.cap, opts.showCursor)) {
+            if (!session->switchDisplay(targetDisplay, opts.fps, opts.cap, opts.showCursor, std::nullopt, opts.dataSaver)) {
                 return replyError(res, session->expired() ? "Session closed" : "Could not switch display",
                                   session->expired() ? 404 : 500);
             }
@@ -420,6 +442,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
                   .set("totalEncodeTime", s.seconds)
                   .set("error", s.error);
         if (!s.errorCode.empty()) doc.root().set("errorCode", s.errorCode);
+        if (tailVisionEnabled()) doc.root().set("dataSaver", s.motionLimit.load() != 0);
         if (!networkPath.empty()) doc.root().set("networkPath", networkPath);
         reply(res, doc);
     };

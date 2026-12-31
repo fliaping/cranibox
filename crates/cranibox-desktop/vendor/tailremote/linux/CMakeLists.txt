@@ -11,6 +11,9 @@ set(TAILRTC_CRYPTO_BACKEND "openssl" CACHE STRING "" FORCE)
 set(TAILRTC_DTLS_SERVER_ONLY ON CACHE BOOL "" FORCE)
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../tailrtc" "${CMAKE_CURRENT_BINARY_DIR}/tailrtc")
 
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../tailvision" "${CMAKE_CURRENT_BINARY_DIR}/tailvision")
+
+find_package(OpenSSL 3.0 REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
 pkg_check_modules(DRM REQUIRED libdrm)
@@ -58,22 +61,27 @@ tr_add_wayland_protocol("${WAYLAND_PROTOCOLS_DIR}/unstable/xdg-decoration/xdg-de
 set(TR_SHARED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../shared")
 
 add_library(tailhttp STATIC
+  src/tailhttp/tailhttp_io.c
   src/tailhttp/tailhttp.c
-  src/tailhttp/tailhttp_request.c
-  src/tailhttp/tailhttp_response.c
+  src/tailhttp/tailhttp_proto.c
+  src/tailhttp/tailhttp_files.c
 )
 target_include_directories(tailhttp PUBLIC src/tailhttp src PRIVATE "${TR_SHARED_DIR}")
 target_compile_definitions(tailhttp PRIVATE _GNU_SOURCE)
-target_link_libraries(tailhttp PRIVATE pthread)
+target_link_libraries(tailhttp PUBLIC OpenSSL::SSL OpenSSL::Crypto PRIVATE pthread)
 
 add_library(tailremote_host STATIC
   src/tr_embedded_bridge.c
   src/tr_tailscale_stub.c
+  src/host/direct/tr_direct_tls.c
+  src/host/direct/tr_direct_credentials.c
+  src/host/direct/tr_direct_auth.c
+  src/host/direct/tr_direct_prompt.c
   src/tr_json.c
   src/tr_proc.c
   src/util/tr_proc_spawn.c
   src/util/tr_curl.c
-  src/util/tr_diag.c
+  src/tr_diag.c
   src/util/tr_hypr.c
   src/tr_settings.c
   src/tr_omarchy.c
@@ -98,6 +106,8 @@ add_library(tailremote_host STATIC
   src/capture/tr_capture_wayland.c
   src/capture/tr_capture_wayland_dmabuf.c
   src/capture/tr_portal_session.c
+  src/capture/portal/tr_portal_clipboard.c
+  src/capture/portal/tr_portal_clipboard_io.c
   src/capture/portal/tr_portal_gnome.c
   src/capture/portal/tr_portal_stream_parse.c
   src/capture/portal/tr_portal_streams.c
@@ -105,6 +115,7 @@ add_library(tailremote_host STATIC
   src/capture/tr_portal_monitor.c
   src/capture/tr_portal_eis.c
   src/capture/tr_portal_dbus_input.c
+  src/capture/pipewire/tr_capture_refresh.c
   src/capture/pipewire/tr_capture_hdr.c
   src/capture/pipewire/tr_capture_hdr_cursor.c
   src/capture/tr_capture_pipewire.c
@@ -155,13 +166,16 @@ target_include_directories(tailremote_host PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}"
 )
 target_compile_definitions(tailremote_host PRIVATE
-  TAILREMOTE_VERSION="2.5.1"
+  TAILREMOTE_VERSION="2.6.0"
   TAILREMOTE_HAS_VAAPI=1
   _GNU_SOURCE
 )
 target_link_libraries(tailremote_host PUBLIC
+  tailvision
   tailrtc
   tailhttp
+  OpenSSL::SSL
+  OpenSSL::Crypto
   PkgConfig::WAYLAND_CLIENT
   pthread
   dl

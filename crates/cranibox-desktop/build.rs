@@ -33,6 +33,10 @@ fn main() {
     );
     println!(
         "cargo:rerun-if-changed={}",
+        vendor_dir.join("tailvision").display()
+    );
+    println!(
+        "cargo:rerun-if-changed={}",
         vendor_dir.join("shared").display()
     );
 
@@ -270,7 +274,7 @@ fn build_linux(vendor_dir: &Path, out_dir: &Path, profile: &str) {
         .expect("failed to build Linux TailRemote via cmake");
     assert!(built.success(), "cmake build for Linux TailRemote failed");
 
-    for lib in ["tailremote_host", "tailhttp", "tailrtc"] {
+    for lib in ["tailremote_host", "tailhttp", "tailrtc", "tailvision"] {
         if let Some(found) = find_file_recursive(&build_dir, &format!("lib{lib}.a")) {
             println!(
                 "cargo:rustc-link-search=native={}",
@@ -352,7 +356,7 @@ fn build_windows(vendor_dir: &Path, out_dir: &Path, profile: &str) {
         .expect("failed to build Windows TailRemote via cmake");
     assert!(built.success(), "cmake build for Windows TailRemote failed");
 
-    for lib in ["tailremote_host", "rtc", "media", "tailrtc"] {
+    for lib in ["tailremote_host", "rtc", "media", "tailrtc", "tailvision"] {
         if let Some(found) = find_file_recursive(&build_dir, &format!("{lib}.lib")) {
             println!(
                 "cargo:rustc-link-search=native={}",
@@ -403,6 +407,7 @@ fn build_windows(vendor_dir: &Path, out_dir: &Path, profile: &str) {
         "shell32",
         "shlwapi",
         "user32",
+        "userenv",
         "uuid",
         "version",
         "windowscodecs",

@@ -29,6 +29,8 @@ export function createZoom(stage, video) {
     kbAnchorNormY = null,
     kbUserPanned = false,
     kbPanTimer = null,
+    kbViewportHeight = 0,
+    kbCloseTimer = null,
     cachedTopSlack = null,
     cachedBottomSlack = null;
 
@@ -48,7 +50,7 @@ export function createZoom(stage, video) {
   function getTopSlack() {
     if (!isTouchMode() || !viewport) return 0;
     if (cachedTopSlack !== null) return cachedTopSlack;
-    const maxSlack = Math.max(56, viewport.height * 0.22);
+    const maxSlack = Math.max(56, Math.max(viewport.height, kbViewportHeight) * 0.22);
     let slack = 56;
     if (toolbarEl && !toolbarEl.hidden && !toolbarEl.classList.contains('collapsed')) {
       const r = toolbarEl.getBoundingClientRect();
@@ -86,6 +88,13 @@ export function createZoom(stage, video) {
     return Math.max(getBottomSlack() * overscrollFactor(s), kbSlack);
   }
 
+  function clearKbCloseTimer() {
+    if (kbCloseTimer) {
+      clearTimeout(kbCloseTimer);
+      kbCloseTimer = null;
+    }
+  }
+
   function clearKbPan() {
     if (kbPanTimer) {
       clearTimeout(kbPanTimer);
@@ -117,9 +126,10 @@ export function createZoom(stage, video) {
 
   function boundsY(viewLength, imageLength, s) {
     const centered = (viewLength - imageLength) / 2;
+    const maxRefHeight = s > 1 && kbViewportHeight > viewLength ? kbViewportHeight : viewLength;
     return [
       Math.min(centered, viewLength - imageLength - effectiveBottomSlack(s)),
-      Math.max(centered, getTopSlack() * overscrollFactor(s)),
+      Math.max((maxRefHeight - imageLength) / 2, getTopSlack() * overscrollFactor(s)),
     ];
   }
 
@@ -334,22 +344,45 @@ export function createZoom(stage, video) {
     lastPlacedY = NaN;
     const next = stage.getBoundingClientRect();
     if (!next.width || !next.height || !video.videoWidth || !video.videoHeight) {
+      if (keyboardInset === 0) {
+        clearKbCloseTimer();
+        kbViewportHeight = 0;
+      }
       frame = null;
       scale = maxScale = 1;
       onChange?.();
       return;
     }
+    const prevViewport = viewport;
+    const prevFrame = frame;
+    const prevScale = scale;
+    const sameWidth = Boolean(prevViewport && Math.abs(next.width - prevViewport.width) <= 1);
+    const heightChanged = Boolean(prevViewport && Math.abs(next.height - prevViewport.height) > 0.5);
+    const sameMedia =
+      sourceWidth === video.videoWidth &&
+      sourceHeight === video.videoHeight &&
+      dpr === window.devicePixelRatio;
+    const kbResizeActive = keyboardInset > 0 || kbViewportHeight > 0;
+    if (!sameWidth) {
+      clearKbCloseTimer();
+      kbViewportHeight = 0;
+    } else if (keyboardInset > 0) {
+      kbViewportHeight = Math.max(kbViewportHeight, prevViewport.height, next.height);
+    } else if (kbViewportHeight > 0 && next.height >= kbViewportHeight - 1) {
+      clearKbCloseTimer();
+      kbViewportHeight = 0;
+    }
     let u = 0.5,
       v = 0.5,
       pixelRatio = 0;
     const prevAutoShiftY = keyboardInset > 0 && !kbUserPanned ? autoKbShiftY : 0;
-    const prevFrameHeight = frame ? frame.height : 0;
+    const prevFrameHeight = prevFrame ? prevFrame.height : 0;
     const prevShiftNorm = prevFrameHeight > 0 ? prevAutoShiftY / prevFrameHeight : 0;
-    if (frame) {
-      const oldCenter = center(viewport);
-      u = (oldCenter.x - frame.left) / frame.width;
-      v = (oldCenter.y - (frame.top - prevAutoShiftY)) / frame.height;
-      pixelRatio = scale > 1 ? (frame.width / sourceWidth) * dpr : 0;
+    if (prevFrame) {
+      const oldCenter = center(prevViewport);
+      u = (oldCenter.x - prevFrame.left) / prevFrame.width;
+      v = (oldCenter.y - (prevFrame.top - prevAutoShiftY)) / prevFrame.height;
+      pixelRatio = prevScale > 1 ? (prevFrame.width / sourceWidth) * dpr : 0;
     } else if (
       savedZoom &&
       savedZoom.sourceWidth === video.videoWidth &&
@@ -372,15 +405,27 @@ export function createZoom(stage, video) {
     clearKbPan();
     autoKbShiftY = 0;
     const nextScale = pixelRatio ? pixelRatio / (fit * dpr) : 1;
+    const clampedScale = Math.max(1, Math.min(maxScale, nextScale));
+    const newHeight = baseHeight * clampedScale;
+    const preserveKbTop = Boolean(
+      prevFrame &&
+        prevScale > 1 &&
+        sameWidth &&
+        sameMedia &&
+        heightChanged &&
+        kbResizeActive &&
+        Math.abs(newHeight - prevFrameHeight) < 1,
+    );
+    const mid = center(next);
+    const rawBaseY = preserveKbTop
+      ? prevFrame.top - prevAutoShiftY - next.top
+      : mid.y - next.top - v * newHeight;
     if (keyboardInset > 0 && !kbUserPanned && (kbAnchorNormY !== null || prevShiftNorm !== 0)) {
       const savedInset = keyboardInset;
       const savedMargin = keyboardMargin;
       keyboardInset = 0;
       keyboardMargin = 0;
-      const clampedScale = Math.max(1, Math.min(maxScale, nextScale));
-      const newHeight = baseHeight * clampedScale;
-      const mid = center(next);
-      const clampedBaseY = offsetY(mid.y - next.top - v * newHeight, next.height, newHeight, clampedScale);
+      const clampedBaseY = offsetY(rawBaseY, next.height, newHeight, clampedScale);
       keyboardInset = savedInset;
       keyboardMargin = savedMargin;
       let desiredShift = prevShiftNorm * newHeight;
@@ -392,8 +437,9 @@ export function createZoom(stage, video) {
       const nextY = offsetY(clampedBaseY + desiredShift, next.height, newHeight, clampedScale);
       autoKbShiftY = nextY - clampedBaseY;
       place(nextScale, u, 0, mid.x, next.top + nextY);
+    } else if (preserveKbTop) {
+      place(nextScale, u, 0, mid.x, next.top + rawBaseY);
     } else {
-      const mid = center(next);
       place(nextScale, u, v, mid.x, mid.y);
     }
   }
@@ -422,6 +468,29 @@ export function createZoom(stage, video) {
     if (next === prev && (next === 0 || margin === prevMargin) && anchorClientY == null) return;
     keyboardInset = next;
     keyboardMargin = next > 0 ? margin : 0;
+    if (next > 0) {
+      clearKbCloseTimer();
+      if (prev === 0 && viewport) {
+        kbViewportHeight = Math.max(kbViewportHeight, viewport.height);
+        invalidateSlacks();
+      }
+    } else if (prev > 0) {
+      clearKbCloseTimer();
+      if (!viewport || viewport.height >= kbViewportHeight - 1) {
+        kbViewportHeight = 0;
+        invalidateSlacks();
+      } else {
+        kbCloseTimer = setTimeout(() => {
+          kbCloseTimer = null;
+          if (keyboardInset === 0 && kbViewportHeight > 0) {
+            kbViewportHeight = 0;
+            invalidateSlacks();
+            if (frame && viewport && isOutOfBounds()) settle();
+          }
+        }, 700);
+        kbCloseTimer?.unref?.();
+      }
+    }
     if (!frame || !viewport) return;
 
     const curY = frame.top - viewport.top;

@@ -118,6 +118,10 @@ char *tr_transfer_clipboard_get_text(tr_transfer_t *t) {
         free(data);
         return strdup("");
     }
+    if (mime[0] && strncmp(mime, "text/", 5) != 0 && strcmp(mime, "UTF8_STRING") != 0) {
+        free(data);
+        return strdup("");
+    }
     return (char *)data;
 }
 
@@ -131,7 +135,7 @@ int tr_transfer_clipboard_set_html(tr_transfer_t *t, const char *html, size_t ht
                                    const char *fallback_text, size_t text_len) {
     (void)t;
     if (!html) return -1;
-    if (tr_clipboard_write("text/html", (const uint8_t *)html, html_len) == 0) {
+    if (tr_clipboard_write_html(html, html_len, fallback_text, text_len) == 0) {
         return 0;
     }
     if (fallback_text && text_len > 0) {

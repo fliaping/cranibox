@@ -3,6 +3,7 @@
 #endif
 
 #include "tr_capture_internal.h"
+#include "tr_capture_refresh.h"
 #include "wlr-screencopy-unstable-v1-client-protocol.h"
 
 #include <errno.h>
@@ -14,9 +15,6 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
-#define TR_SETTLE_STEPS 6
-static const int k_settle_intervals_ms[TR_SETTLE_STEPS] = {35, 50, 70, 95, 120, 150};
-
 static int64_t mono_us(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -24,7 +22,7 @@ static int64_t mono_us(void) {
 }
 
 static void emit_slot(tr_capture_t *cap, int slot_idx, bool is_dmabuf,
-                      bool was_flipped, bool is_settle, int64_t pts_us) {
+                      bool was_flipped, uint8_t settle_step, int64_t pts_us) {
     if (!cap->on_frame || slot_idx < 0 || slot_idx >= TR_BUF_SLOTS) {
         return;
     }
@@ -32,6 +30,9 @@ static void emit_slot(tr_capture_t *cap, int slot_idx, bool is_dmabuf,
     tr_frame_t f;
     memset(&f, 0, sizeof(f));
     f.source_cap = cap;
+    f.pts_us = pts_us;
+    f.is_dmabuf = is_dmabuf;
+    f.settle_step = settle_step;
 
     if (is_dmabuf) {
         dmabuf_buf_t *db = &cap->dmabufs[slot_idx];
@@ -49,12 +50,7 @@ static void emit_slot(tr_capture_t *cap, int slot_idx, bool is_dmabuf,
         f.dmabuf_plane_fds[0]     = db->fd;
         f.dmabuf_plane_offsets[0] = db->offset;
         f.dmabuf_plane_strides[0] = db->stride;
-        f.shm_data     = NULL;
-        f.shm_size     = 0;
-        f.pts_us       = pts_us;
-        f.is_dmabuf    = true;
-        f.is_settle    = is_settle;
-        f.y_invert     = was_flipped;
+        f.y_invert                = was_flipped;
     } else {
         shm_buf_t *buf = &cap->bufs[slot_idx];
         if (!buf->data || buf->size == 0) {
@@ -72,10 +68,6 @@ static void emit_slot(tr_capture_t *cap, int slot_idx, bool is_dmabuf,
         f.dmabuf_fd    = -1;
         f.shm_data     = pixels;
         f.shm_size     = buf->size;
-        f.pts_us       = pts_us;
-        f.is_dmabuf    = false;
-        f.is_settle    = is_settle;
-        f.y_invert     = false;
     }
 
     cap->on_frame(&f, cap->userdata);
@@ -94,13 +86,13 @@ static void *encode_worker_main(void *arg) {
         int     idx         = cap->mb_idx;
         bool    is_dmabuf   = cap->mb_is_dmabuf;
         bool    was_flipped = cap->mb_was_flipped;
-        bool    is_settle   = cap->mb_is_settle;
+        uint8_t settle_step = cap->mb_settle_step;
         int64_t pts_us      = cap->mb_pts_us;
         cap->mb_has_new     = false;
         cap->worker_idx     = idx;
         pthread_mutex_unlock(&cap->mb_mu);
 
-        emit_slot(cap, idx, is_dmabuf, was_flipped, is_settle, pts_us);
+        emit_slot(cap, idx, is_dmabuf, was_flipped, settle_step, pts_us);
 
         pthread_mutex_lock(&cap->mb_mu);
         cap->worker_idx = -1;
@@ -136,7 +128,7 @@ static void *capture_thread_main(void *arg) {
     cap->mb_stop        = false;
     cap->mb_has_frame   = false;
     cap->mb_has_new     = false;
-    cap->mb_is_settle   = false;
+    cap->mb_settle_step = 0;
     cap->mb_is_dmabuf   = false;
     cap->mb_was_flipped = false;
     cap->mb_idx         = -1;
@@ -157,9 +149,8 @@ static void *capture_thread_main(void *arg) {
     int64_t frame_interval_us = 1000000LL / (int64_t)fps;
     int64_t next_capture_us   = 0;
     int64_t last_ready_us     = 0;
-    int64_t last_emit_us      = 0;
-    int     settle_remaining  = 0;
-    bool    has_any_frame     = false;
+    int64_t refresh_us = 0;
+    unsigned refresh_step = 0;
 
     cap->capture_idx     = 0;
     cap->use_damage_next = false;
@@ -198,16 +189,7 @@ static void *capture_thread_main(void *arg) {
         if (cap->target_output && !cap->active_frame && next_capture_us < next_wake_us) {
             next_wake_us = next_capture_us;
         }
-        if (settle_remaining > 0 && has_any_frame) {
-            int idx = TR_SETTLE_STEPS - settle_remaining;
-            if (idx < 0) idx = 0;
-            if (idx >= TR_SETTLE_STEPS) idx = TR_SETTLE_STEPS - 1;
-            int64_t settle_due = last_emit_us + (int64_t)k_settle_intervals_ms[idx] * 1000LL;
-            if (settle_due < next_wake_us) {
-                next_wake_us = settle_due;
-            }
-        }
-
+        if (cap->mb_has_frame && refresh_us < next_wake_us) next_wake_us = refresh_us;
         int timeout_ms = 0;
         if (next_wake_us > now) {
             int64_t delta_ms = (next_wake_us - now + 999LL) / 1000LL;
@@ -262,8 +244,8 @@ static void *capture_thread_main(void *arg) {
         }
 
         if (atomic_exchange(&cap->settle_req, false)) {
-            settle_remaining = TR_SETTLE_STEPS;
-            last_emit_us     = mono_us() - (int64_t)k_settle_intervals_ms[0] * 1000LL;
+            refresh_step = 0;
+            refresh_us = 0;
         }
 
         if (cap->frame_done) {
@@ -301,7 +283,7 @@ static void *capture_thread_main(void *arg) {
             cap->mb_pts_us      = t_ready;
             cap->mb_has_frame   = true;
             cap->mb_has_new     = true;
-            cap->mb_is_settle   = false;
+            cap->mb_settle_step = 0;
             int next_idx = done_idx;
             for (int i = 0; i < TR_BUF_SLOTS; i++) {
                 if (i != cap->mb_idx && i != cap->worker_idx) {
@@ -313,7 +295,6 @@ static void *capture_thread_main(void *arg) {
             pthread_cond_signal(&cap->mb_cv);
             pthread_mutex_unlock(&cap->mb_mu);
 
-            has_any_frame        = true;
             cap->use_damage_next = (cap->screencopy_ver >= 2);
 
             bool need_pace = (cap->monitor_hz > 0 && fps < cap->monitor_hz);
@@ -328,8 +309,8 @@ static void *capture_thread_main(void *arg) {
                 next_capture_us = t_ready + frame_interval_us - 2000LL;
             }
 
-            last_emit_us     = t_ready;
-            settle_remaining = TR_SETTLE_STEPS;
+            refresh_step = 0;
+            refresh_us = t_ready + tr_refresh_delay_us(0);
         } else if (cap->frame_failed) {
             cap->frame_failed    = false;
             cap->use_damage_next = false;
@@ -344,7 +325,6 @@ static void *capture_thread_main(void *arg) {
                     pthread_cond_wait(&cap->mb_cv, &cap->mb_mu);
                 }
                 pthread_mutex_unlock(&cap->mb_mu);
-                has_any_frame = false;
                 tr_capture_release_dmabufs(cap);
                 next_capture_us = mono_us();
             } else {
@@ -358,22 +338,17 @@ static void *capture_thread_main(void *arg) {
             wl_display_flush(cap->dpy);
         }
 
-        if (settle_remaining > 0 && has_any_frame) {
-            int idx = TR_SETTLE_STEPS - settle_remaining;
-            if (idx < 0) idx = 0;
-            if (idx >= TR_SETTLE_STEPS) idx = TR_SETTLE_STEPS - 1;
-            if (t_now >= last_emit_us + (int64_t)k_settle_intervals_ms[idx] * 1000LL) {
-                pthread_mutex_lock(&cap->mb_mu);
-                if (cap->mb_has_frame && !cap->mb_has_new && cap->worker_idx < 0) {
-                    cap->mb_is_settle = true;
-                    cap->mb_pts_us    = t_now;
-                    cap->mb_has_new   = true;
-                    pthread_cond_signal(&cap->mb_cv);
-                }
-                pthread_mutex_unlock(&cap->mb_mu);
-                settle_remaining--;
-                last_emit_us = t_now;
+        if (cap->mb_has_frame && t_now >= refresh_us) {
+            pthread_mutex_lock(&cap->mb_mu);
+            if (!cap->mb_has_new && cap->worker_idx < 0) {
+                cap->mb_settle_step = (uint8_t)(refresh_step + 1);
+                if (refresh_step < TR_SETTLE_STEPS) ++refresh_step;
+                cap->mb_pts_us = t_now;
+                cap->mb_has_new = true;
+                pthread_cond_signal(&cap->mb_cv);
             }
+            pthread_mutex_unlock(&cap->mb_mu);
+            refresh_us = t_now + tr_refresh_delay_us(refresh_step);
         }
     }
 

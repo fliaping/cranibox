@@ -2,6 +2,7 @@
 #define TAILRTC_BWE_H
 
 #include <stddef.h>
+#include <stdatomic.h>
 #include <stdint.h>
 
 /* ---- Pure C11 TWCC + Trendline Delay-Based GCC BWE ---- */
@@ -11,6 +12,7 @@
 #define TAILRTC_BWE_FB_MASK  (TAILRTC_BWE_FB_WIN - 1u)
 #define TAILRTC_BWE_TREND_WINDOW 20u
 #define TAILRTC_BWE_ACK_WINDOW 64u
+#define TAILRTC_BWE_BURST_BYTES 16384u
 
 typedef enum {
     TAILRTC_BW_NORMAL = 0,
@@ -117,7 +119,9 @@ typedef struct tailrtc_bwe_s {
     size_t ack_count;
     double acked_bps;
     double fast_acked_bps;
+    int64_t burst_hold_us;
     double burst_delivery_bps;
+    _Atomic uint32_t smoothed_burst_bps;
 
     /* Relative one-way queuing delay tracker (2-bucket windowed min-OWD) */
     int has_owd;
@@ -167,6 +171,11 @@ typedef struct tailrtc_bwe_s {
     double rtt_win_prev_ms;
     int64_t rtt_win_start_us;
 } tailrtc_bwe_t;
+
+static inline uint32_t tailrtc_bwe_burst_bps(const tailrtc_bwe_t *bwe)
+{
+    return atomic_load_explicit(&bwe->smoothed_burst_bps, memory_order_relaxed);
+}
 
 void tailrtc_bwe_init(tailrtc_bwe_t *bwe, uint32_t min_bps, uint32_t max_bps);
 void tailrtc_bwe_set_limits(tailrtc_bwe_t *bwe, uint32_t min_bps, uint32_t max_bps);

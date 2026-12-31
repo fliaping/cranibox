@@ -1,5 +1,6 @@
 #include "tr_transfer_internal.h"
 #include "tailhttp/tailhttp.h"
+#include "../../../shared/transfer_path.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -24,6 +25,10 @@ static uint64_t monotonic_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000ULL);
+}
+
+static uint64_t probed_expiry_ms(uint64_t now) {
+    return now > UINT64_MAX - TR_PROBED_TTL_MS ? UINT64_MAX : now + TR_PROBED_TTL_MS;
 }
 
 static bool read_csprng_bytes(uint8_t *buf, size_t len) {
@@ -115,58 +120,24 @@ void tr_transfer_resolve_user_dir(const char *env_override, const char *subdir, 
     mkdir(out, 0700);
 }
 
-static size_t bidi_utf8_len(const unsigned char *p) {
-    if (p[0] == 0xD8 && p[1] == 0x9C) return 2;
-    if (p[0] == 0xE2 && p[1] == 0x80 &&
-        (p[2] == 0x8E || p[2] == 0x8F || (p[2] >= 0xAA && p[2] <= 0xAE))) {
-        return 3;
-    }
-    if (p[0] == 0xE2 && p[1] == 0x81 && (p[2] >= 0xA6 && p[2] <= 0xA9)) {
-        return 3;
-    }
-    return 0;
-}
-
-static void strip_bidi_utf8_inplace(char *s) {
-    char *r = s;
-    char *w = s;
-    while (*r) {
-        size_t skip = bidi_utf8_len((const unsigned char *)r);
-        if (skip > 0) {
-            r += skip;
-            continue;
-        }
-        *w++ = *r++;
-    }
-    *w = '\0';
-}
-
 static void sanitize_leaf(const char *raw, char *out, size_t cap) {
+    if (!out || cap == 0) return;
     char decoded[512];
     if (!raw || !raw[0] || !tailhttp_percent_decode(raw, decoded, sizeof(decoded))) {
         snprintf(decoded, sizeof(decoded), "%s", (raw && raw[0]) ? raw : "file");
     }
-    /* Take last component after '/' or '\\' */
     const char *base = decoded;
     for (const char *p = decoded; *p; ++p) {
         if (*p == '/' || *p == '\\') base = p + 1;
     }
-    size_t len = 0;
-    for (const char *p = base; *p && len + 1 < cap; ) {
-        size_t skip = bidi_utf8_len((const unsigned char *)p);
-        if (skip > 0) {
-            p += skip;
-            continue;
-        }
-        unsigned char c = (unsigned char)*p++;
+    size_t base_len = tr_path_strip_bidi_slice(base, strlen(base), out, cap);
+    for (size_t i = 0; i < base_len; ++i) {
+        unsigned char c = (unsigned char)out[i];
         if (c < 0x20 || c == 0x7F || c == '/' || c == '\\') {
-            out[len++] = '_';
-        } else {
-            out[len++] = (char)c;
+            out[i] = '_';
         }
     }
-    out[len] = '\0';
-    /* Trim leading/trailing spaces */
+    size_t len = base_len;
     size_t start = 0;
     while (out[start] == ' ' || out[start] == '\t') start++;
     if (start > 0) memmove(out, out + start, len - start + 1);
@@ -179,18 +150,11 @@ static void sanitize_leaf(const char *raw, char *out, size_t cap) {
 }
 
 static bool sanitize_transfer_id(const char *raw, char *out, size_t cap) {
-    if (!raw || !raw[0]) return false;
-    size_t len = 0;
-    for (const char *p = raw; *p && len + 1 < cap; ++p) {
-        unsigned char c = (unsigned char)*p;
-        if (isalnum(c) || c == '-' || c == '_') {
-            out[len++] = (char)c;
-        } else {
-            return false;
-        }
-    }
-    out[len] = '\0';
-    return len > 0 && len <= 64;
+    if (!raw || !raw[0] || !out || cap == 0) return false;
+    size_t len = strlen(raw);
+    if (!tr_path_is_valid_transfer_id(raw, len, 64u) || len + 1 > cap) return false;
+    memcpy(out, raw, len + 1);
+    return true;
 }
 
 /* Split and validate a relative path into safe subdirectory segments.
@@ -199,15 +163,16 @@ static bool ensure_safe_subdirs(const char *root_dir, const char *raw_rel_path,
                                 bool include_last_as_dir,
                                 char *out_dir, size_t out_dir_cap,
                                 char *out_leaf, size_t out_leaf_cap) {
-    snprintf(out_dir, out_dir_cap, "%s", root_dir);
+    if (!root_dir || !out_dir || out_dir_cap == 0) return false;
+    int rn = snprintf(out_dir, out_dir_cap, "%s", root_dir);
+    if (rn < 0 || (size_t)rn >= out_dir_cap) return false;
     if (out_leaf && out_leaf_cap > 0) out_leaf[0] = '\0';
     if (!raw_rel_path || !raw_rel_path[0]) return true;
 
-    char decoded[1024];
+    char decoded[PATH_MAX < 1024 ? PATH_MAX : 1024];
     if (!tailhttp_percent_decode(raw_rel_path, decoded, sizeof(decoded))) return false;
     if (has_control_chars(decoded) || decoded[0] == '/' || decoded[0] == '\\') return false;
 
-    /* Collect segments */
     char *segs[TR_TRANSFER_MAX_SEGMENTS];
     size_t seg_count = 0;
     char *p = decoded;
@@ -217,8 +182,8 @@ static bool ensure_safe_subdirs(const char *root_dir, const char *raw_rel_path,
         char *start = p;
         while (*p && *p != '/' && *p != '\\') p++;
         if (*p) *p++ = '\0';
-        strip_bidi_utf8_inplace(start);
-        if (strcmp(start, ".") == 0 || strcmp(start, "..") == 0 || start[0] == '\0') {
+        tr_path_strip_bidi_inplace(start);
+        if (!tr_path_is_valid_posix_segment(start, strlen(start))) {
             return false;
         }
         if (seg_count >= TR_TRANSFER_MAX_SEGMENTS) return false;
@@ -234,7 +199,7 @@ static bool ensure_safe_subdirs(const char *root_dir, const char *raw_rel_path,
     for (size_t i = 0; i < dir_count; ++i) {
         char next[PATH_MAX];
         int n = snprintf(next, sizeof(next), "%s/%s", out_dir, segs[i]);
-        if (n <= 0 || (size_t)n >= sizeof(next)) return false;
+        if (n <= 0 || (size_t)n >= sizeof(next) || (size_t)n >= out_dir_cap) return false;
 
         struct stat st;
         if (lstat(next, &st) == 0) {
@@ -265,9 +230,12 @@ tr_transfer_t *tr_transfer_create(void) {
 void tr_transfer_destroy(tr_transfer_t *t) {
     if (!t) return;
     pthread_mutex_lock(&t->mu);
+    void (*detach)(struct tr_transfer *) = t->clip_detach;
+    t->clip_detach = NULL;
     t->monitor_stop = true;
     pthread_cond_signal(&t->clip_cv);
     pthread_mutex_unlock(&t->mu);
+    if (detach) detach(t);
     if (t->monitor_started) pthread_join(t->clip_thread, NULL);
     pthread_cond_destroy(&t->clip_cv);
     pthread_mutex_destroy(&t->clip_mu);
@@ -283,7 +251,7 @@ bool tr_transfer_register_probed_folder(tr_transfer_t *t, const char *raw_path) 
     if (!canonicalize_real_dir(raw_path, canon, sizeof(canon))) return false;
 
     uint64_t now = monotonic_ms();
-    uint64_t expiry = now + TR_PROBED_TTL_MS;
+    uint64_t expiry = probed_expiry_ms(now);
 
     pthread_mutex_lock(&t->mu);
     /* Purge expired inactive entries and check for existing match */
@@ -302,7 +270,8 @@ bool tr_transfer_register_probed_folder(tr_transfer_t *t, const char *raw_path) 
                 pthread_mutex_unlock(&t->mu);
                 return true;
             }
-            if (e->active_count <= 0 && e->expires_at_ms < oldest_expiry) {
+            if (e->active_count <= 0 &&
+                (oldest_inactive_idx < 0 || e->expires_at_ms < oldest_expiry)) {
                 oldest_expiry = e->expires_at_ms;
                 oldest_inactive_idx = i;
             }
@@ -333,7 +302,7 @@ void tr_transfer_release_folder_lease(tr_transfer_t *t, const char *lease_key) {
         probed_folder_t *e = &t->probed[i];
         if (e->in_use && strcmp(e->key, lease_key) == 0) {
             if (e->active_count > 0) e->active_count--;
-            e->expires_at_ms = now + TR_PROBED_TTL_MS;
+            e->expires_at_ms = probed_expiry_ms(now);
             break;
         }
     }
@@ -357,7 +326,8 @@ static bool acquire_probed_folder_lease(tr_transfer_t *t, const char *raw_dest_p
         return false;
     }
     char canon[PATH_MAX];
-    if (!canonicalize_real_dir(decoded, canon, sizeof(canon))) {
+    if (!canonicalize_real_dir(decoded, canon, sizeof(canon)) ||
+        !out_canon || strlen(canon) + 1 > out_cap) {
         if (http_status) *http_status = 400;
         if (err_out) snprintf(err_out, err_cap, "Invalid destination folder.");
         return false;
@@ -370,7 +340,10 @@ static bool acquire_probed_folder_lease(tr_transfer_t *t, const char *raw_dest_p
         probed_folder_t *e = &t->probed[i];
         if (e->in_use && strcmp(e->key, canon) == 0 &&
             (e->active_count > 0 || e->expires_at_ms > now)) {
-            e->expires_at_ms = now + TR_PROBED_TTL_MS;
+            if (take_lease && e->active_count == INT_MAX) {
+                break;
+            }
+            e->expires_at_ms = probed_expiry_ms(now);
             if (take_lease) {
                 e->active_count++;
                 if (out_lease_key && lease_cap > 0) {
@@ -393,6 +366,7 @@ static bool acquire_probed_folder_lease(tr_transfer_t *t, const char *raw_dest_p
 }
 
 int tr_transfer_open_temp(const char *dir, char *out_temp_path, size_t out_cap) {
+    if (!dir || !out_temp_path || out_cap == 0) return -1;
     for (int attempt = 0; attempt < 16; ++attempt) {
         char rand_hex[25];
         if (!random_hex(rand_hex, 12)) return -1;
@@ -417,6 +391,10 @@ int tr_transfer_open_temp(const char *dir, char *out_temp_path, size_t out_cap) 
 bool tr_transfer_publish_file(const char *temp_path, const char *dir, const char *leaf,
                               char *out_path, size_t out_path_cap,
                               char *out_leaf, size_t out_leaf_cap) {
+    if (!temp_path || !dir || !leaf || !out_path || out_path_cap == 0 ||
+        !out_leaf || out_leaf_cap == 0) {
+        return false;
+    }
     const char *dot = strrchr(leaf, '.');
     char stem[256];
     char ext[64];

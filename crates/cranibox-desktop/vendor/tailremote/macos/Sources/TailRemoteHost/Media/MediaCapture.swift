@@ -182,7 +182,10 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             guard let image = self.lastPixelBuffer else { return }
             self.dropRetriesRemaining = max(self.dropRetriesRemaining, Self.maxDropRetries)
             self.transport.setPostStopSettle(false)
-            self.pushFrameLocked(image, timestampNs: Self.monotonicHostNs(), forceKeyFrame: true)
+            if self.pushFrameLocked(image, timestampNs: Self.monotonicHostNs(), forceKeyFrame: true),
+               self.transport.adaptiveHEVC {
+                self.scheduleNextSettleLocked()
+            }
         }
     }
 
@@ -234,10 +237,11 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         CMTimeConvertScale(CMClockGetTime(CMClockGetHostTimeClock()), timescale: 1_000_000_000, method: .default).value
     }
 
-    private func pushFrameLocked(_ image: CVPixelBuffer, timestampNs: Int64, forceKeyFrame: Bool) {
+    @discardableResult
+    private func pushFrameLocked(_ image: CVPixelBuffer, timestampNs: Int64, forceKeyFrame: Bool) -> Bool {
         let stampNs = max(lastSubmissionNs + 1_000_000, timestampNs)
         lastSubmissionNs = stampNs
-        transport.pushVideoFrame(image, timestampNs: stampNs, forceKeyFrame: forceKeyFrame)
+        return transport.pushVideoFrame(image, timestampNs: stampNs, forceKeyFrame: forceKeyFrame)
     }
 
     private func disarmSettleTimerLocked() {
@@ -265,15 +269,19 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         timer.setEventHandler { [weak self] in
             guard let self else { return }
             guard self.settleArmed else { return }
-            guard self.settleFramesRemaining > 0, let image = self.lastPixelBuffer else {
-                self.disarmSettleTimerLocked()
-                return
+            guard let image = self.lastPixelBuffer else { self.disarmSettleTimerLocked(); return }
+            switch self.transport.refinement() {
+            case .done: self.disarmSettleTimerLocked(); return
+            case .wait(let seconds): self.armSettleLocked(seconds); return
+            case .ready: break
+            case nil:
+                guard self.settleFramesRemaining > 0 else { self.disarmSettleTimerLocked(); return }
+                self.settleFramesRemaining -= 1
             }
-            self.settleFramesRemaining -= 1
             self.inPostStopPhase = true
             self.transport.setPostStopSettle(true)
-            self.pushFrameLocked(image, timestampNs: Self.monotonicHostNs(), forceKeyFrame: false)
-            if self.settleFramesRemaining > 0 {
+            if self.pushFrameLocked(image, timestampNs: Self.monotonicHostNs(), forceKeyFrame: false)
+                || self.settleFramesRemaining > 0 {
                 self.scheduleNextSettleLocked()
             } else {
                 self.disarmSettleTimerLocked()
@@ -284,7 +292,21 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         return timer
     }
 
+    private func armSettleLocked(_ delay: Double) {
+        settleArmed = true
+        ensureSettleTimerLocked().schedule(deadline: .now() + delay, leeway: .milliseconds(1))
+    }
+
     private func scheduleNextSettleLocked() {
+        if let advice = transport.refinement() {
+            settleFramesRemaining = 0
+            switch advice {
+            case .ready: armSettleLocked(0)
+            case .wait(let seconds): armSettleLocked(seconds)
+            case .done: disarmSettleTimerLocked()
+            }
+            return
+        }
         guard settleFramesRemaining > 0, lastPixelBuffer != nil else {
             disarmSettleTimerLocked()
             return
@@ -377,7 +399,7 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         try await prepare(displayID: displayID, fps: fps, limits: limits, maxSize: maxSize, showCursor: showCursor)
     }
 
-    private static func minimumFrameInterval(for fps: Int) -> CMTime {
+    static func minimumFrameInterval(for fps: Int) -> CMTime {
         let clamped = max(1, fps)
         return CMTime(value: 85, timescale: CMTimeScale(clamped * 100))
     }
@@ -606,15 +628,12 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         inPostStopPhase = false
         transport.setPostStopSettle(false)
         dropRetriesRemaining = Self.maxDropRetries
-        if isMotion {
-            settleFramesRemaining = Self.settleIntervalsMs.count
-            scheduleNextSettleLocked()
-        } else {
-            disarmSettleTimerLocked()
-        }
+        settleFramesRemaining = isMotion ? Self.settleIntervalsMs.count : 0
+        if !transport.adaptiveHEVC { scheduleNextSettleLocked() }
         let keyframe = forceKeyFrame || forceNextKeyframe
         forceNextKeyframe = false
         pushFrameLocked(image, timestampNs: timestampNs, forceKeyFrame: keyframe)
+        if transport.adaptiveHEVC { scheduleNextSettleLocked() }
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {

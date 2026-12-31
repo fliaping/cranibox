@@ -385,18 +385,21 @@ static bool parse_raw_string(json_parser_t *jp, char **out_s, size_t *out_len) {
                     free(buf);
                     return false;
                 }
-                if (hi >= 0xD800 && hi <= 0xDBFF) {
-                    if (jp->end - jp->p >= 6 && jp->p[0] == '\\' && jp->p[1] == 'u') {
-                        jp->p += 2;
-                        uint32_t lo = 0;
-                        if (!parse_hex4(jp, &lo) || lo < 0xDC00 || lo > 0xDFFF) {
-                            free(buf);
-                            return false;
-                        }
-                        cp = 0x10000 + (((hi - 0xD800) << 10) | (lo - 0xDC00));
-                    } else {
-                        cp = 0xFFFD;
+                if (hi >= 0xD800u && hi <= 0xDBFFu) {
+                    if (jp->end - jp->p < 6 || jp->p[0] != '\\' || jp->p[1] != 'u') {
+                        free(buf);
+                        return false;
                     }
+                    jp->p += 2;
+                    uint32_t lo = 0;
+                    if (!parse_hex4(jp, &lo) || lo < 0xDC00u || lo > 0xDFFFu) {
+                        free(buf);
+                        return false;
+                    }
+                    cp = 0x10000u + (((hi - 0xD800u) << 10) | (lo - 0xDC00u));
+                } else if (hi >= 0xDC00u && hi <= 0xDFFFu) {
+                    free(buf);
+                    return false;
                 } else {
                     cp = hi;
                 }
@@ -406,11 +409,11 @@ static bool parse_raw_string(json_parser_t *jp, char **out_s, size_t *out_len) {
                 free(buf);
                 return false;
             }
-            if (!append_utf8(&buf, &len, &cap, cp)) {
+            if (cp == 0u || !append_utf8(&buf, &len, &cap, cp)) {
                 free(buf);
                 return false;
             }
-        } else {
+        } else if (c < 0x80u) {
             if (len + 2 > cap) {
                 size_t ncap = cap * 2;
                 char *nb = (char *)realloc(buf, ncap);
@@ -423,6 +426,62 @@ static bool parse_raw_string(json_parser_t *jp, char **out_s, size_t *out_len) {
             }
             buf[len++] = (char)c;
             buf[len] = '\0';
+        } else {
+            size_t rem = (size_t)(jp->end - jp->p);
+            size_t seq = 0;
+            if (c >= 0xC2u && c <= 0xDFu) {
+                if (rem < 1 || ((unsigned char)jp->p[0] & 0xC0u) != 0x80u) {
+                    free(buf);
+                    return false;
+                }
+                seq = 1;
+            } else if (c >= 0xE0u && c <= 0xEFu) {
+                if (rem < 2) {
+                    free(buf);
+                    return false;
+                }
+                unsigned char b1 = (unsigned char)jp->p[0];
+                unsigned char b2 = (unsigned char)jp->p[1];
+                if ((b1 & 0xC0u) != 0x80u || (b2 & 0xC0u) != 0x80u ||
+                    (c == 0xE0u && b1 < 0xA0u) || (c == 0xEDu && b1 >= 0xA0u)) {
+                    free(buf);
+                    return false;
+                }
+                seq = 2;
+            } else if (c >= 0xF0u && c <= 0xF4u) {
+                if (rem < 3) {
+                    free(buf);
+                    return false;
+                }
+                unsigned char b1 = (unsigned char)jp->p[0];
+                unsigned char b2 = (unsigned char)jp->p[1];
+                unsigned char b3 = (unsigned char)jp->p[2];
+                if ((b1 & 0xC0u) != 0x80u || (b2 & 0xC0u) != 0x80u || (b3 & 0xC0u) != 0x80u ||
+                    (c == 0xF0u && b1 < 0x90u) || (c == 0xF4u && b1 >= 0x90u)) {
+                    free(buf);
+                    return false;
+                }
+                seq = 3;
+            } else {
+                free(buf);
+                return false;
+            }
+            if (len + 1 + seq + 1 > cap) {
+                size_t ncap = cap * 2;
+                while (ncap < len + 1 + seq + 1) ncap *= 2;
+                char *nb = (char *)realloc(buf, ncap);
+                if (!nb) {
+                    free(buf);
+                    return false;
+                }
+                buf = nb;
+                cap = ncap;
+            }
+            buf[len++] = (char)c;
+            memcpy(buf + len, jp->p, seq);
+            len += seq;
+            buf[len] = '\0';
+            jp->p += seq;
         }
     }
     free(buf);

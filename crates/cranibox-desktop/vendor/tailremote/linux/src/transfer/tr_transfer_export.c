@@ -96,25 +96,34 @@ static size_t files_frame(tr_transfer_t *t, const uint8_t *data, size_t len, uin
     return count ? pos : 0;
 }
 
-static bool snapshot(tr_transfer_t *t, uint8_t **data, size_t *len, char mime[128]) {
+static int snapshot(tr_transfer_t *t, uint8_t **data, size_t *len, char mime[128]) {
     strcpy(mime, "text/uri-list");
-    if (tr_clipboard_read(mime, 128, data, len) != 0) {
-        const char *args[] = {"wl-paste", "--list-types", NULL};
-        char *message = NULL;
-        size_t bytes = 0;
-        int status = -1;
-        int rc = tr_proc_capture(args, 1000, 8192, true, &message, &bytes, &status);
-        bool empty = rc == 0 && status == 1 && message &&
-                     strcmp(message, "Nothing is copied\n") == 0;
-        free(message);
-        if (!empty) return false;
+    tr_clipboard_info_t info;
+    if (tr_clipboard_read_ex(mime, 128, data, len, &info) != 0) {
+        bool empty = info.empty;
+        if (!empty && !tr_clipboard_has_event_backend()) {
+            const char *args[] = {"wl-paste", "--list-types", NULL};
+            char *message = NULL;
+            size_t bytes = 0;
+            int status = -1;
+            int rc = tr_proc_capture(args, 1000, 8192, true, &message, &bytes, &status);
+            empty = rc == 0 && status == 1 && message &&
+                    strcmp(message, "Nothing is copied\n") == 0;
+            free(message);
+        }
+        if (!empty) return -1;
         free(*data);
         *data = (uint8_t *)strdup("");
-        if (!*data) return false;
+        if (!*data) return -1;
         *len = 0;
         mime[0] = 0;
     }
-    bool changed = !t->clip_seen || strcmp(t->clip_mime, mime) || t->clip_len != *len ||
+    if (info.session_is_owner) {
+        free(*data);
+        return -1;
+    }
+    bool changed = !t->clip_seen || info.owner_gen != t->clip_owner_gen ||
+                   strcmp(t->clip_mime, mime) || t->clip_len != *len ||
                    (*len && memcmp(t->clip_data, *data, *len));
     if (changed) {
         free(t->clip_frame);
@@ -124,12 +133,13 @@ static bool snapshot(tr_transfer_t *t, uint8_t **data, size_t *len, char mime[12
         t->clip_data = *data;
         t->clip_len = *len;
         snprintf(t->clip_mime, sizeof(t->clip_mime), "%s", mime);
+        t->clip_owner_gen = info.owner_gen;
         t->clip_seen = true;
     } else {
         free(*data);
     }
     *data = t->clip_data;
-    return changed;
+    return changed ? 1 : 0;
 }
 
 static size_t image_frame(tr_transfer_t *t, const uint8_t *data, size_t len, uint8_t *frame) {
@@ -181,7 +191,7 @@ uint8_t *tr_transfer_encode_clipboard(tr_transfer_t *t, const char *mime,
     if (frame) {
         if (!strcmp(mime, "text/uri-list")) *size = files_frame(t, data, len, frame);
         if (!*size && !strcmp(mime, "image/png")) *size = image_frame(t, data, len, frame);
-        if (!*size && len && (!strncmp(mime, "text/plain", 10) || !strcmp(mime, "UTF8_STRING"))) {
+        if (!*size && (!len || !strncmp(mime, "text/plain", 10) || !strcmp(mime, "UTF8_STRING"))) {
             frame[0] = 0x12;
             frame[1] = len > 65536 ? 1 : 0;
             size_t bytes = len > 65536 ? 0 : len;
@@ -200,7 +210,12 @@ static uint8_t *poll_clipboard(tr_transfer_t *t, size_t *size, uint64_t *revisio
     uint8_t *data = NULL;
     size_t len = 0;
     char mime[128];
-    if (snapshot(t, &data, &len, mime)) t->clip_revision++;
+    int sr = snapshot(t, &data, &len, mime);
+    if (sr < 0) {
+        pthread_mutex_unlock(&t->clip_mu);
+        return NULL;
+    }
+    if (sr > 0) t->clip_revision++;
     uint8_t *frame = NULL;
     if (t->clip_seen) {
         if (!t->clip_revision) t->clip_revision = 1;
@@ -228,8 +243,23 @@ void tr_transfer_clipboard_suppress(tr_transfer_t *t) {
     uint8_t *data = NULL;
     size_t len = 0;
     char mime[128];
-    if (atomic_load(&t->clip_polling)) (void)snapshot(t, &data, &len, mime);
+    if (atomic_load(&t->clip_polling) && !tr_clipboard_has_event_backend())
+        (void)snapshot(t, &data, &len, mime);
     pthread_mutex_unlock(&t->clip_mu);
+}
+
+static void wake_monitor_cb(void *ctx) {
+    tr_transfer_t *t = (tr_transfer_t *)ctx;
+    if (!t) return;
+    pthread_mutex_lock(&t->mu);
+    t->clip_wake++;
+    pthread_cond_signal(&t->clip_cv);
+    pthread_mutex_unlock(&t->mu);
+}
+
+static void detach_monitor_watch(tr_transfer_t *t) {
+    if (!t) return;
+    tr_clipboard_clear_change_cb(wake_monitor_cb, t);
 }
 
 static void *monitor(void *arg) {
@@ -243,14 +273,16 @@ static void *monitor(void *arg) {
         void *ctx = t->clip_ctx;
         pthread_mutex_unlock(&t->mu);
         bool active = cb(ctx, NULL, 0, 0);
-        if (active && wake != probed) {
+        bool event_backend = active && tr_clipboard_has_event_backend();
+        if (active && !event_backend && wake != probed) {
             can_poll = tr_clipboard_can_poll();
             probed = wake;
         }
         pthread_mutex_lock(&t->mu);
         if (t->monitor_stop || wake != t->clip_wake) continue;
-        atomic_store(&t->clip_polling, active && can_poll);
-        if (!active || !can_poll) {
+        bool monitoring = active && (event_backend || can_poll);
+        atomic_store(&t->clip_polling, monitoring);
+        if (!monitoring) {
             while (!t->monitor_stop && wake == t->clip_wake)
                 pthread_cond_wait(&t->clip_cv, &t->mu);
             continue;
@@ -260,10 +292,24 @@ static void *monitor(void *arg) {
         size_t len = 0;
         uint64_t revision = 0;
         uint8_t *frame = poll_clipboard(t, &len, &revision);
-        if (frame) { (void)cb(ctx, frame, len, revision); free(frame); }
 
         pthread_mutex_lock(&t->mu);
-        if (t->monitor_stop || wake != t->clip_wake) continue;
+        if (t->monitor_stop || wake != t->clip_wake) {
+            free(frame);
+            continue;
+        }
+        if (frame) {
+            pthread_mutex_unlock(&t->mu);
+            (void)cb(ctx, frame, len, revision);
+            free(frame);
+            pthread_mutex_lock(&t->mu);
+            if (t->monitor_stop || wake != t->clip_wake) continue;
+        }
+        if (event_backend) {
+            while (!t->monitor_stop && wake == t->clip_wake)
+                pthread_cond_wait(&t->clip_cv, &t->mu);
+            continue;
+        }
         struct timespec deadline;
         clock_gettime(CLOCK_REALTIME, &deadline);
         deadline.tv_nsec += 500000000;
@@ -276,7 +322,9 @@ static void *monitor(void *arg) {
 
 void tr_transfer_monitor_clipboard(tr_transfer_t *t, tr_clipboard_event_cb cb, void *ctx) {
     if (!t) return;
+    tr_clipboard_set_change_cb(wake_monitor_cb, t);
     pthread_mutex_lock(&t->mu);
+    t->clip_detach = detach_monitor_watch;
     t->clip_wake++;
     atomic_store(&t->clip_polling, false);
     t->clip_cb = cb;

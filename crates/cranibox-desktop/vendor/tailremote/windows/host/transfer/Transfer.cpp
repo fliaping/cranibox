@@ -622,8 +622,8 @@ std::optional<Transfer::OpenedDownload> Transfer::openDownload(const std::string
     }
     if (!found || found->path.empty()) return std::nullopt;
 
-    SessionUserImpersonation impersonate(/*requireInService=*/fixtureDirectory_.empty());
-    if (!impersonate.ok) return std::nullopt;
+    std::optional<SessionUserImpersonation> impersonate;
+    if (fixtureDirectory_.empty() && !impersonate.emplace().ok) return std::nullopt;
 
     constexpr DWORD kShare = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
     constexpr DWORD kBaseFlags = FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN;

@@ -1,4 +1,4 @@
-#include "tailhttp_internal.h"
+#include "tailhttp_request_internal.h"
 #include "tr_json.h"
 #include "transfer_pacer.h"
 
@@ -139,6 +139,7 @@ static const char *status_text(int status) {
     case 100: return "Continue";
     case 103: return "Early Hints";
     case 200: return "OK";
+    case 202: return "Accepted";
     case 201: return "Created";
     case 204: return "No Content";
     case 302: return "Found";
@@ -149,6 +150,7 @@ static const char *status_text(int status) {
     case 404: return "Not Found";
     case 405: return "Method Not Allowed";
     case 409: return "Conflict";
+    case 410: return "Gone";
     case 411: return "Length Required";
     case 412: return "Precondition Failed";
     case 413: return "Payload Too Large";
@@ -161,7 +163,7 @@ static const char *status_text(int status) {
     }
 }
 
-static ssize_t send_all(int fd, const void *buf, size_t len) {
+static ssize_t send_all(tailhttp_conn_t *conn, const void *buf, size_t len) {
     const uint8_t *p = (const uint8_t *)buf;
     size_t left = len;
     int flags = 0;
@@ -169,7 +171,7 @@ static ssize_t send_all(int fd, const void *buf, size_t len) {
     flags = MSG_NOSIGNAL;
 #endif
     while (left > 0) {
-        ssize_t n = send(fd, p, left, flags);
+        ssize_t n = conn->ssl ? tailhttp_tls_write(conn, p, left) : send(conn->fd, p, left, flags);
         if (n < 0) {
             if (errno == EINTR) continue;
             return -1;
@@ -219,7 +221,7 @@ int tailhttp_send_bytes(tailhttp_conn_t *conn, int status, const char *content_t
             "\r\n",
             status, status_text(status),
             extra_headers ? extra_headers : "");
-        if (n <= 0 || (size_t)n >= sizeof(hdr) || send_all(conn->fd, hdr, (size_t)n) < 0) {
+        if (n <= 0 || (size_t)n >= sizeof(hdr) || send_all(conn, hdr, (size_t)n) < 0) {
             conn->send_failed = true;
             conn->keep_alive = false;
             return -1;
@@ -258,20 +260,20 @@ int tailhttp_send_bytes(tailhttp_conn_t *conn, int status, const char *content_t
     }
     if (!suppress_body && data && len > 0 && (size_t)n + len <= sizeof(hdr)) {
         memcpy(hdr + n, data, len);
-        if (send_all(conn->fd, hdr, (size_t)n + len) < 0) {
+        if (send_all(conn, hdr, (size_t)n + len) < 0) {
             conn->send_failed = true;
             conn->keep_alive = false;
             return -1;
         }
         return 0;
     }
-    if (send_all(conn->fd, hdr, (size_t)n) < 0) {
+    if (send_all(conn, hdr, (size_t)n) < 0) {
         conn->send_failed = true;
         conn->keep_alive = false;
         return -1;
     }
     if (!suppress_body && data && len > 0) {
-        if (send_all(conn->fd, data, len) < 0) {
+        if (send_all(conn, data, len) < 0) {
             conn->send_failed = true;
             conn->keep_alive = false;
             return -1;
@@ -339,7 +341,7 @@ static int send_file_fallback(tailhttp_conn_t *conn, int fd, off_t offset,
                 return -1;
             }
         }
-        if (send_all(conn->fd, buf, (size_t)r) < 0) {
+        if (send_all(conn, buf, (size_t)r) < 0) {
             conn->send_failed = true;
             conn->keep_alive = false;
             return -1;
@@ -378,7 +380,7 @@ int tailhttp_send_file(tailhttp_conn_t *conn, const char *filepath, const char *
         (unsigned long long)st.st_size,
         keep ? "keep-alive" : "close",
         extra_headers ? extra_headers : "");
-    if (n <= 0 || (size_t)n >= sizeof(hdr) || send_all(conn->fd, hdr, (size_t)n) < 0) {
+    if (n <= 0 || (size_t)n >= sizeof(hdr) || send_all(conn, hdr, (size_t)n) < 0) {
         conn->send_failed = true;
         conn->keep_alive = false;
         close(fd);
@@ -394,6 +396,11 @@ int tailhttp_send_file(tailhttp_conn_t *conn, const char *filepath, const char *
     bool pace_transfer = (st.st_size >= (256 * 1024));
 
 #ifdef __linux__
+    if (conn->ssl) {
+        int rc = send_file_fallback(conn, fd, offset, remaining, pace_transfer);
+        close(fd);
+        return rc;
+    }
     while (remaining > 0) {
         if (conn->srv && !atomic_load_explicit(&conn->srv->running, memory_order_relaxed)) {
             conn->send_failed = true;

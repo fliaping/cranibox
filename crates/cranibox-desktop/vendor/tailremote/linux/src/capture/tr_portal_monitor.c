@@ -450,6 +450,7 @@ static void *portal_monitor_thread_main(void *arg) {
             if (pr < 0) {
                 atomic_store(&ps->open, false);
                 ps->revoked = true;
+                tr_portal_clipboard_notify_closed(ps);
                 if (ps->pw_fd >= 0) {
                     close(ps->pw_fd);
                     ps->pw_fd = -1;

@@ -42,6 +42,7 @@ struct SessionDiag {
     int fps = 0;
     int framesEncoded = 0;
     bool hdr = false;
+    bool dataSaver = false;
     uint64_t connectedAtMs = 0;
 };
 
@@ -54,16 +55,18 @@ public:
 
     bool updateStream(std::optional<int> fps, std::optional<int> maxBitrate,
                       std::optional<bool> showCursor = std::nullopt, std::string* err = nullptr,
-                      std::optional<PixelSize> maxSize = std::nullopt);
+                      std::optional<PixelSize> maxSize = std::nullopt,
+                      std::optional<bool> dataSaver = std::nullopt);
     bool switchDisplay(Display display, std::optional<int> fps, std::optional<int> maxBitrate,
                        std::optional<bool> showCursor = std::nullopt,
-                       std::optional<std::string> expectedDisplayId = std::nullopt);
+                       std::optional<std::string> expectedDisplayId = std::nullopt,
+                       std::optional<bool> dataSaver = std::nullopt);
     std::string currentDisplayId() const;
     bool answer(const std::string& offer, const std::vector<std::string>& hostIps, bool audio,
                 std::string& sdpOut, std::string& errOut,
                 const std::string& codec = "", const std::string& preferredCodec = "",
-                bool direct = false, int hevcLevel = 0, int maxWidth = 0, int maxHeight = 0,
-                bool hdr = false);
+                bool allowLan = false, int hevcLevel = 0, int maxWidth = 0, int maxHeight = 0,
+                bool hdr = false, bool dataSaver = false);
     std::shared_ptr<StreamStats> stats = std::make_shared<StreamStats>();
     SessionDiag diagnostics() const;
     bool expired() const;
@@ -82,7 +85,8 @@ private:
     static void onDataChannelMessageCb(void* ud, const uint8_t* data, size_t len);
 
     void closeSession();
-    void configureStream(int fps, int maxBitrate);
+    void configureStream(int fps, int maxBitrate, bool dataSaver, std::optional<PixelSize> pixels = std::nullopt);
+    void updateLimitLocked(PixelSize pixels);
     void startVideoLocked(VideoCodec codec, H264Profile h264Profile, CaptureFitPolicy fitPolicy, bool hdr = false);
     void syncAudioLocked(bool wantAudio);
 
@@ -97,6 +101,8 @@ private:
     Loopback loopback_;
 
     int fps_, maxBitrate_, startBitrate_;
+    bool dataSaver_ = false;
+    PixelSize encodedSize_{};
     std::atomic_bool offered_{false};
     bool rateConfigured_ = false;
     std::string remoteIceUfrag_;

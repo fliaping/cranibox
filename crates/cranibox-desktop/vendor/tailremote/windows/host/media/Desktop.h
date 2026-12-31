@@ -72,7 +72,8 @@ public:
     bool isHdrOutput() const { return hdrOutput_; }
 
 private:
-    Desktop() = default;
+    friend struct DesktopTestAccess;
+    Desktop();
     static bool findOutputOnAnyHardwareAdapter(IDXGIFactory1* factory, const wchar_t* deviceName, LUID skipLuid,
                                               ComPtr<IDXGIAdapter1>& adapterOut, ComPtr<IDXGIOutput1>& outputOut);
     static float querySdrWhiteScale(const std::wstring& gdiDeviceName);
@@ -80,10 +81,14 @@ private:
                                    IDXGIOutput1* fallbackOutput, bool currentHdr);
     static bool isSecureDesktopActive();
     bool init(const Display& display, std::string* err, int targetWidth, int targetHeight, bool hdrOutput);
-    bool openBridge(bool showCursor);
+    bool openBridge(bool showCursor, bool requireBorderless = true);
     ULONGLONG firstWgcFrameBy_{};
+    ULONGLONG firstBridgeFrameBy_{};
     ULONGLONG nextBridgeRetryAt_{};
     bool bridgeUnsupported_ = false;
+    bool bridgeBorderlessUnsupported_ = false;
+    bool triedBorderedBridge_ = false;
+    bool triedBorderedWgc_ = false;
     bool openDefaultCapture(bool showCursor);
     HRESULT duplicateOutput(const char** opOut = nullptr);
     bool ensureCompositedSurface(UINT width, UINT height);
@@ -97,13 +102,18 @@ private:
     void releaseSoftwareGdi();
     CaptureResult captureSoftwareGdi(unsigned timeout, bool showCursor, std::string* err);
     bool initNv12Shader();
+    bool createOutputViews();
     bool initVideoProcessorFallback(UINT srcWidth, UINT srcHeight, std::string* err);
+    bool canRotateDxgi() const;
     ID3D11ShaderResourceView* resolveSourceSrv(ID3D11Texture2D* texture, const D3D11_TEXTURE2D_DESC& srcDesc,
-                                               std::string* err);
-    bool convert(ID3D11Texture2D* texture, std::string* err);
-    bool convertWithShader(ID3D11Texture2D* texture, std::string* err);
-    ID3D11Texture2D* tonemapToBgra(ID3D11Texture2D* texture, const D3D11_TEXTURE2D_DESC& srcDesc);
-    ID3D11Texture2D* compositeCursor(ID3D11Texture2D* texture);
+                                               std::string* err,
+                                               ComPtr<ID3D11ShaderResourceView>* transientOut = nullptr);
+    bool convert(ID3D11Texture2D* texture, std::string* err,
+                 DXGI_MODE_ROTATION rotation = DXGI_MODE_ROTATION_IDENTITY);
+    bool convertWithShader(ID3D11Texture2D* texture, DXGI_MODE_ROTATION rotation, std::string* err);
+    ID3D11Texture2D* tonemapToBgra(ID3D11Texture2D* texture, const D3D11_TEXTURE2D_DESC& srcDesc,
+                                   DXGI_MODE_ROTATION rotation = DXGI_MODE_ROTATION_IDENTITY);
+    ID3D11Texture2D* compositeCursor(ID3D11Texture2D* texture, DXGI_MODE_ROTATION& rotation);
     uint64_t captureTimeNs_ = 0;
     HMONITOR monitor_{};
     RECT bounds_{};
@@ -163,7 +173,11 @@ private:
     ComPtr<ID3D11VideoProcessorEnumerator> formats_;
     ComPtr<ID3D11VideoProcessor> processor_;
     ComPtr<ID3D11VideoProcessorOutputView> output_;
+    DXGI_MODE_ROTATION outputRotation_ = DXGI_MODE_ROTATION_IDENTITY;
+    DXGI_MODE_ROTATION duplicationRotation_ = DXGI_MODE_ROTATION_IDENTITY;
+    DXGI_MODE_ROTATION capturedRotation_ = DXGI_MODE_ROTATION_IDENTITY;
     ComPtr<ID3D11Texture2D> lastFrame_;
+    ComPtr<ID3D11ShaderResourceView> lastFrameSrv_;
     ComPtr<ID3D11Texture2D> capturedFrame_;
     ComPtr<ID3D11Texture2D> composited_;
     ComPtr<IDXGISurface1> compositedSurface_;

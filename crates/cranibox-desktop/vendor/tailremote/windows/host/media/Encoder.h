@@ -23,6 +23,8 @@ struct IMFDXGIDeviceManager;
 struct ICodecAPI;
 
 namespace tv {
+
+bool tailVisionEnabled();
 enum class VideoCodec { H264, H265 };
 
 struct EncodedPacket {
@@ -73,9 +75,11 @@ private:
         DWORD outBufferCap = 0;
         DWORD outStreamId = 0;
         DWORD outBufferSize = 0;
+        bool hevc = false;
+        bool hdr = false;
         bool providesSamples = false;
 
-        std::timed_mutex mftMutex;
+        std::mutex mftMutex;
         std::mutex stateMutex;
         std::condition_variable stateCv;
         std::mutex callbackMutex;
@@ -87,14 +91,14 @@ private:
         int consecutiveStreamChanges = 0;
         bool drainComplete = false;
         bool hasAsyncError = false;
-        bool timedOut = false;
+        bool streaming = false;
         bool mftShutDown = false;
         std::string asyncErrorMsg;
         PtsEntry ptsRing[64]{};
         size_t ptsWrite = 0;
 
         ~AsyncState();
-        void shutdownMftLocked(bool sentEndOfStream);
+        void shutdownMftLocked();
     };
 
     static bool requireHr(HRESULT hr, const char* op, std::string* err);
@@ -166,14 +170,14 @@ private:
     bool software_ = false;
     bool hdr_ = false;
     bool vbrRateControl_ = false;
-    bool nvencVbr_ = false;
 };
 
 std::vector<std::string> encoders(UINT vendor, VideoCodec codec = VideoCodec::H264);
 std::unique_ptr<Encoder> selectEncoder(ID3D11Texture2D* sample, UINT vendor, VideoCodec codec, int fps, int bitrate,
                                       std::string& implementation, const std::vector<std::string>& failed,
                                       std::string* err = nullptr,
-                                      H264Profile h264Profile = H264Profile::Baseline, bool hdr = false);
+                                      H264Profile h264Profile = H264Profile::Baseline, bool hdr = false,
+                                      bool keepLocal = false);
 std::unique_ptr<Encoder> selectSoftwareEncoder(int width, int height, VideoCodec codec, int fps, int bitrate,
                                                std::string& implementation, const std::vector<std::string>& failed,
                                                std::string* err = nullptr,

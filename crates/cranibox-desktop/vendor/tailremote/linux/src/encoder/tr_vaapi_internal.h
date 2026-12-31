@@ -134,6 +134,9 @@ typedef struct tr_vaapi_ctx {
     uint32_t     fps;
     uint32_t     bitrate_bps;
     bool         bitrate_dirty;
+    bool         short_vbv;
+    uint32_t     settle_fps;
+    bool         cadence_dirty;
     uint8_t      h264_profile_idc;
     uint8_t      level_idc;
     tr_vaapi_hevc_geom_t hevc_geom;

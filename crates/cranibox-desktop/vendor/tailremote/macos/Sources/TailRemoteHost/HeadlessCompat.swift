@@ -17,7 +17,7 @@ struct ReverseControlActive: Error {}
 // stripped out because Cranibox handles P2P networking, auth, and updates.
 
 final class DirectNetworkAdvertiser: @unchecked Sendable {
-    func sync(remoteURL: String?, directPort: UInt16?) {}
+    func sync(remoteURL: String?, directPort: UInt16?, deviceId: String? = nil, hostKey: String? = nil) {}
 }
 
 enum TailscaleProxyPeer {
@@ -30,6 +30,7 @@ struct TSAccess {
     static let localPort: UInt16 = 0
     static let remotePort: Int = 7443
     static func isInstalled() -> Bool { false }
+    static func preservesRemoteOriginOnError(_ error: Error) -> Bool { false }
 
     enum AccessError: LocalizedError {
         case reconnecting
@@ -123,4 +124,9 @@ enum PeerDiscovery {
     static func checkControlDirection(_ viewer: TSAccess.Node, switchDirection: Bool, completion: @escaping @Sendable (Error?) -> Void) {
         completion(nil)
     }
+}
+
+extension PairPrompt {
+    // [CraniBox] Embedded mode disables standalone TailRemote Direct Network pairing prompts.
+    static let system = PairPrompt(available: { false }, show: { _ in .unavailable })
 }

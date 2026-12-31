@@ -1,6 +1,4 @@
-#include "tailrtc_internal.h"
-
-#include <string.h>
+#include "wire/slab.h"
 
 void tailrtc_slab_init(tailrtc_slab_t *slab)
 {

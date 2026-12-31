@@ -149,6 +149,7 @@ body.view-mode {
   pointer-events: none;
   display: block;
 }
+#screen.hdr-gpu { opacity: 0.998; }
 #screen.kb-pan {
   transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -221,12 +222,25 @@ body.view-mode {
   border-color: rgba(248, 113, 113, 0.32);
   color: #f87171;
 }
-.connectionBadge .alertIcon {
+.connectionBadge .alertIcon,
+.connectionBadge .playIcon {
   display: none;
   width: 22px;
   height: 22px;
 }
+.connectionBadge .playIcon {
+  color: #60a5fa;
+}
 #connection.failed .connectionBadge .alertIcon {
+  display: block;
+}
+#connection.resume-needed {
+  cursor: pointer;
+}
+#connection.resume-needed .spinner {
+  display: none;
+}
+#connection.resume-needed .connectionBadge .playIcon {
   display: block;
 }
 .spinner {
@@ -351,7 +365,7 @@ body.view-mode {
 .connectionActions:not(:has(> :not([hidden]))) {
   display: none;
 }
-#connection :is(#reconnect, #switchDirection, #dataSaverButton, #fallbackH264Button) {
+#connection :is(#resumeVideo, #reconnect, #switchDirection, #dataSaverButton, #fallbackH264Button) {
   background: #2563eb;
   border-color: #3b82f6;
   color: #ffffff;
@@ -361,7 +375,7 @@ body.view-mode {
   border-radius: 999px;
   transition: opacity 0.15s ease, transform 0.08s ease;
 }
-#connection :is(#reconnect, #switchDirection, #dataSaverButton, #fallbackH264Button):hover {
+#connection :is(#resumeVideo, #reconnect, #switchDirection, #dataSaverButton, #fallbackH264Button):hover {
   background: #1d4ed8;
   border-color: #60a5fa;
 }
@@ -386,6 +400,10 @@ body.view-mode {
   background: rgba(34, 197, 94, 0.18);
   border-color: rgba(34, 197, 94, 0.42);
   color: #86efac;
+}
+#toolbar, #revealBar {
+  touch-action: none;
+  translate: var(--bar-x, 0px);
 }
 #toolbar {
   position: absolute;
@@ -1382,6 +1400,8 @@ dialog {
   z-index: 3;
   top: calc(max(12px, env(safe-area-inset-top)) + 52px);
   left: 50%;
+  --panel-limit: max(0px, 50vw - 50% - 12px);
+  translate: clamp(calc(-1 * var(--panel-limit)), var(--bar-x, 0px), var(--panel-limit));
   transform: translateX(-50%);
   margin: 0;
   color: var(--ink);

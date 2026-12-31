@@ -13,7 +13,7 @@ inline constexpr size_t kLocalKeyBytes = 32;
 inline constexpr size_t kLocalKeyHexLen = kLocalKeyBytes * 2;
 
 bool isValidDeviceId(std::string_view id);
-std::string loadOrCreateDeviceId();
+std::string loadOrCreateDeviceId(const std::wstring& pathOverride = {});
 
 // Thread-safe read of %LOCALAPPDATA%\TailRemote\settings.json (returns {} on missing/corrupt).
 JsonDoc read();
@@ -24,6 +24,8 @@ bool restoreServiceUserAccess();
 // Holds a process-wide mutex across read -> mutate -> atomic temp-file replace.
 bool update(const std::function<void(MutJsonVal)>& mutate, std::string* err = nullptr);
 
+bool readPrivateFile(const std::wstring& path, std::string& data);
+bool writePrivateFile(const std::wstring& path, std::string_view data);
 std::string generateLocalKey();
 bool isValidLocalKey(std::string_view key);
 std::wstring defaultLocalKeyPath();

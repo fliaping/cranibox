@@ -11,7 +11,7 @@ struct DirectConfig {
     static constexpr uint16_t kDefaultPort = 7444;
     bool enabled = false;
     uint16_t port = kDefaultPort;
-    std::string token;
+    std::string token, deviceId, hostKey;
 };
 
 struct DirectInterface {
@@ -43,7 +43,7 @@ std::string resolveDirectHostIP(const std::string& hostHeader,
                                 const std::vector<DirectInterface>& linkLocal);
 std::string directBaseURL(const std::string& ip, uint16_t port);
 std::string directShareURL(const std::string& ip, uint16_t port, const std::string& token);
-std::string directQRURL(const std::string& ip, uint16_t port, const std::string& token);
+std::string directQRURL(const std::string& ip, const DirectConfig& cfg);
 void writeDirectStatus(MutJsonVal out, const DirectConfig& cfg, const std::string& error, bool includeToken);
 MutJsonDoc directStatusDoc(const DirectConfig& cfg, const std::string& error, bool includeToken);
 

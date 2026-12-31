@@ -137,7 +137,7 @@ std::vector<std::pair<std::string, std::string>> buildDirectMdnsTxtProperties(
     uint16_t port,
     const std::string& scheme,
     const std::string& url,
-    const std::string& deviceId) {
+    const std::string& deviceId, const std::string& hostKey) {
     std::string name = trimAscii(displayName);
     if (name.empty()) name = "Windows";
     std::string trimmedId = trimAscii(deviceId);
@@ -146,7 +146,8 @@ std::vector<std::pair<std::string, std::string>> buildDirectMdnsTxtProperties(
     std::string proto = trimAscii(scheme);
 
     std::vector<std::pair<std::string, std::string>> props;
-    props.reserve(7);
+    props.reserve(8);
+    if (!hostKey.empty()) props.emplace_back("k", hostKey);
     props.emplace_back("name", std::move(name));
     props.emplace_back("os", "Windows");
     if (!trimmedId.empty()) props.emplace_back("id", std::move(trimmedId));
@@ -181,7 +182,7 @@ struct DirectMdnsAdvertiser::Impl {
     uint16_t activePort = 0;
     std::string activeScheme;
     std::string activeUrl;
-    std::string activeDeviceId;
+    std::string activeDeviceId, activeKey;
 
     bool ensureLoadedLocked() {
         if (fnRegister && fnRegisterCancel && fnDeRegister && fnFreeInstance) return true;
@@ -259,7 +260,7 @@ bool DirectMdnsAdvertiser::start(const std::string& displayName,
                                  uint16_t port,
                                  const std::string& scheme,
                                  const std::string& url,
-                                 const std::string& deviceId) {
+                                 const std::string& deviceId, const std::string& hostKey) {
     if (port == 0) return false;
     std::string trimmedName = trimAscii(displayName);
     std::string trimmedUrl = trimAscii(url);
@@ -274,7 +275,7 @@ bool DirectMdnsAdvertiser::start(const std::string& displayName,
         impl_->activePort == port &&
         impl_->activeScheme == trimmedScheme &&
         impl_->activeUrl == trimmedUrl &&
-        impl_->activeDeviceId == trimmedId) {
+        impl_->activeDeviceId == trimmedId && impl_->activeKey == hostKey) {
         return true;
     }
     impl_->deregisterLocked();
@@ -284,7 +285,7 @@ bool DirectMdnsAdvertiser::start(const std::string& displayName,
     reg->instanceName = buildDirectMdnsInstanceName(displayName);
     reg->hostName = localHostFqdn();
 
-    auto props = buildDirectMdnsTxtProperties(displayName, trimmedIP, port, trimmedScheme, trimmedUrl, trimmedId);
+    auto props = buildDirectMdnsTxtProperties(displayName, trimmedIP, port, trimmedScheme, trimmedUrl, trimmedId, hostKey);
     reg->keyStorage.reserve(props.size());
     reg->valStorage.reserve(props.size());
     reg->keyPtrs.reserve(props.size());
@@ -348,6 +349,7 @@ bool DirectMdnsAdvertiser::start(const std::string& displayName,
             impl_->activeScheme = std::move(trimmedScheme);
             impl_->activeUrl = std::move(trimmedUrl);
             impl_->activeDeviceId = std::move(trimmedId);
+            impl_->activeKey = hostKey;
             return true;
         }
         if (impl_->fnRegisterCancel) {
@@ -376,6 +378,7 @@ bool DirectMdnsAdvertiser::start(const std::string& displayName,
         impl_->activeScheme = std::move(trimmedScheme);
         impl_->activeUrl = std::move(trimmedUrl);
         impl_->activeDeviceId = std::move(trimmedId);
+        impl_->activeKey = hostKey;
         return true;
     }
     return false;

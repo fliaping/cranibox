@@ -85,14 +85,17 @@ void tr_cursor_theme_settings(tr_cursor_theme_t *s) {
 static const struct { const char *names; uint8_t shape; } aliases[] = {
     {"default,left_ptr,arrow,top_left_arrow", 0}, {"none", 1},
     {"text,xterm,ibeam", 2}, {"pointer,hand2,hand1,pointing_hand", 3},
-    {"ew-resize,sb_h_double_arrow,h_double_arrow,size_hor,col-resize", 4},
-    {"ns-resize,sb_v_double_arrow,v_double_arrow,size_ver,row-resize", 5},
+    {"ew-resize,sb_h_double_arrow,h_double_arrow,size_hor", 4},
+    {"ns-resize,sb_v_double_arrow,v_double_arrow,size_ver", 5},
     {"nwse-resize,bd_double_arrow,size_fdiag,top_left_corner,bottom_right_corner", 6},
     {"nesw-resize,fd_double_arrow,size_bdiag,top_right_corner,bottom_left_corner", 7},
     {"move,fleur,size_all,all-scroll", 8}, {"wait,watch", 9},
     {"progress,left_ptr_watch,half-busy", 10}, {"crosshair,cross,tcross", 11},
     {"not-allowed,forbidden,crossed_circle,no-drop", 12},
-    {"grab,openhand,open_hand", 13}, {"grabbing,closedhand,closed_hand", 14}
+    {"grab,openhand,open_hand", 13}, {"grabbing,closedhand,closed_hand", 14},
+    {"zoom-in", 15}, {"zoom-out", 16}, {"context-menu", 17},
+    {"copy,dnd-copy", 18}, {"alias,dnd-link", 19},
+    {"col-resize,split_h", 20}, {"row-resize,split_v", 21}
 };
 
 static void load_theme(tr_cursor_hash_t *table, const char *paths, const char *theme,

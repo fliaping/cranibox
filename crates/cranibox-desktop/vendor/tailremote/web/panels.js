@@ -1,6 +1,7 @@
+import { installBarDrag } from './mobile-ui.js';
 import { api, resolveUrl } from './api.js';
-import { createVirtualDisplay, virtualDisplayBlocker, displayModeControls, getDisplayModeVersion, resolveOfferMaxSize, windowsDisplayModes } from './display-mode.js';
-import { onLanguageChange, t } from './i18n.js';
+import { createVirtualDisplay, virtualDisplayBlocker, displayModeControls, getDisplayModeVersion, resolveOfferMaxSize, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
+import { localizeError, onLanguageChange, t } from './i18n.js';
 import { el, formatNetworkPath, renderStreamPanel, segmentedField } from './panel-stream.js';
 
 export { formatNetworkPath };
@@ -46,6 +47,7 @@ export function installPanels({
   getCurrent,
   save,
   streamMode,
+  enqueueStreamUpdate,
   selectDisplay,
   beginSelection,
   getSelectionGeneration,
@@ -57,6 +59,7 @@ export function installPanels({
   load,
   refreshBadges,
   refreshHud,
+  onDataSaverDisabled,
   subscribeRtcStats,
   getLatestRtcStats,
   scheduleHide,
@@ -64,10 +67,10 @@ export function installPanels({
   showToast,
   restoreStageFocus,
 }) {
+  installBarDrag(toolbar, clearHideTimer, scheduleHide, restoreStageFocus);
   const content = $('panelContent');
   let activeTrigger = null;
   let disposeStream = null;
-  let streamUpdates = Promise.resolve();
   let disposeModes = () => {};
   let syncDataSaverUi = null;
   let syncOpenDisplayPanel = null;
@@ -435,9 +438,20 @@ export function installPanels({
 
   function updateLiveStream(payload, onSuccess) {
     const session = getCurrent();
-    streamUpdates = streamUpdates.then(async () => {
-      if (getCurrent() !== session) return;
-      await applyLiveStream(payload, onSuccess);
+    if (session) session.pendingFps = payload.fps;
+    enqueueStreamUpdate(session, async () => {
+      try {
+        while (session?.switching) {
+          await session.switching;
+          if (getCurrent() !== session) return;
+        }
+        await applyLiveStream(payload, (cur) => {
+          if (cur.pendingFps === payload.fps) cur.pendingFps = null;
+          onSuccess?.(cur);
+        });
+      } finally {
+        if (session && session.pendingFps === payload.fps) session.pendingFps = null;
+      }
     });
   }
 
@@ -472,15 +486,14 @@ export function installPanels({
     if (hdrChanged()) return connect();
     const nextMaxSize = resolveOfferMaxSize(touchViewer, getDisplay(), currentPrefs.dataSaver);
     updateLiveStream({
-      fps: mode.fps,
-      updateBitrate: true,
-      maxBitrateMbps: mode.maxBitrateMbps,
+      ...mode,
       updateMaxSize: true,
       maxWidth: nextMaxSize?.maxWidth ?? 0,
       maxHeight: nextMaxSize?.maxHeight ?? 0,
     }, (session) => {
       session.offerMaxSize = nextMaxSize;
       session.fps = mode.fps;
+      if (!enabled && !getPrefs()?.dataSaver) onDataSaverDisabled?.();
     });
   }
 
@@ -510,6 +523,16 @@ export function installPanels({
   return { closePanel, openDisplayPanel, setDataSaver, syncDisplay: d => syncOpenDisplayPanel?.(d) };
 }
 
+function viewerName() {
+  const ua = navigator.userAgent;
+  const browser = /Edg/.test(ua) ? 'Edge' : /Firefox|FxiOS/.test(ua) ? 'Firefox' :
+    /Chrome|CriOS/.test(ua) ? 'Chrome' : /Safari/.test(ua) ? 'Safari' : 'Web Viewer';
+  const os = /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' :
+    /Macintosh/.test(ua) ? 'macOS' : /Windows/.test(ua) ? 'Windows' :
+    /CrOS/.test(ua) ? 'ChromeOS' : /Linux/.test(ua) ? 'Linux' : '';
+  return os ? browser + ' on ' + os : browser;
+}
+
 export function initConnectionAuth({ showConnection, getHost, load }) {
   const authForm = $('authForm');
   const connection = $('connection');
@@ -534,20 +557,21 @@ export function initConnectionAuth({ showConnection, getHost, load }) {
   const authCells = [...authForm.querySelectorAll('.authCode input')];
   let authPending = false;
   let authComposing = false;
-  let legacyToken = '';
+  let gate;
   const authReady = () => authForm.classList.toggle('pending', authPending);
-  const canSubmitAuth = () => !authPending && (Boolean(legacyToken) || authCells.every(cell => cell.value));
+  const canSubmitAuth = () => !authPending && authCells.every(cell => cell.value);
   const editAuth = () => {
-    legacyToken = '';
     authForm.classList.remove('invalid');
     $('authError').hidden = true;
     for (const cell of authCells) cell.removeAttribute('aria-invalid');
   };
   const fillAuth = (text, index) => {
     editAuth();
-    const raw = text.trim();
-    if (/^[a-f0-9]{7,}$/i.test(raw)) legacyToken = raw;
-    const code = raw.replace(/[\s-]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const code = text.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (code.length > 6) {
+      resetCode(true);
+      return;
+    }
     if (code.length >= 6) index = 0;
     const chars = code.slice(0, 6 - index);
     for (let i = 0; i < chars.length; i++) authCells[index + i].value = chars[i];
@@ -582,36 +606,104 @@ export function initConnectionAuth({ showConnection, getHost, load }) {
       }
     };
   });
-  const showAuth = (invalid = false) => {
-    showConnection(t('conn.authPlaceholder'));
+  const resetCode = invalid => {
     authForm.reset();
-    legacyToken = '';
-    authForm.hidden = false;
-    $('authError').textContent = '';
-    $('authError').hidden = true;
-    authForm.classList.toggle('invalid', Boolean(invalid));
-    for (const cell of authCells) cell.setAttribute('aria-invalid', String(Boolean(invalid)));
-    authReady();
-    setTimeout(() => authCells[0].focus(), 0);
+    authForm.classList.remove('invalid');
+    if (invalid) {
+      void authForm.offsetWidth;
+      authForm.classList.add('invalid');
+    }
+    for (const cell of authCells) cell.setAttribute('aria-invalid', String(invalid));
+    authCells[0].focus();
+  };
+  const showDenied = () => {
+    $('authError').textContent = t('conn.denied');
+    $('authError').hidden = false;
   };
   onLanguageChange(() => {
+    if (!$('authError').hidden) showDenied();
     if (!authForm.hidden) $('connectionTitle').textContent = t('conn.authPlaceholder');
     if (!$('unlockForm').hidden) $('connectionTitle').textContent = t('unlock.title');
   });
-  authForm.onsubmit = async (event) => {
+  const hideAuth = () => {
+    gate?.abort();
+    authForm.hidden = true;
+    $('authError').hidden = true;
+  };
+  const connect = signal => {
+    if (signal.aborted) return;
+    authForm.reset();
+    showConnection(t('conn.connecting'));
+    load();
+  };
+  const startApproval = async signal => {
+    const controller = new AbortController();
+    let timer, expiry;
+    const stop = () => {
+      clearTimeout(timer);
+      clearTimeout(expiry);
+      controller.abort();
+    };
+    signal.onabort = stop;
+    const post = (path, body) => fetch(path, {
+      method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const finish = status => {
+      stop();
+      if (status === 403) showDenied();
+    };
+    try {
+      const info = await api('/api/auth-info', 'GET', undefined, { signal });
+      if (signal.aborted || !info.methods.includes('approval')) return;
+      const response = await post('/api/pair-request', { name: viewerName(), platform: 'web' });
+      if (signal.aborted) return;
+      if (response.status !== 202) return finish(response.status);
+      const { request, expiresIn } = await response.json();
+      if (signal.aborted) return;
+      expiry = setTimeout(stop, expiresIn * 1000);
+      const poll = async () => {
+        try {
+          const result = await post('/api/pair-result', { request });
+          if (controller.signal.aborted) return;
+          if (result.status === 200) return connect(signal);
+          if (result.status === 202) timer = setTimeout(poll, 1200);
+          else if (result.status === 429) {
+            const delay = Number(result.headers.get('Retry-After')) * 1000;
+            timer = setTimeout(poll, Math.max(2400, delay || 0));
+          } else finish(result.status);
+        } catch {
+          if (!signal.aborted) stop();
+        }
+      };
+      timer = setTimeout(poll, 1200);
+    } catch {
+      if (!signal.aborted) stop();
+    }
+  };
+  const showAuth = (visit = false) => {
+    if (!authForm.hidden && !gate?.signal.aborted) return;
+    showConnection(t('conn.authPlaceholder'));
+    gate = new AbortController();
+    authForm.hidden = false;
+    resetCode(false);
+    if (visit) startApproval(gate.signal);
+  };
+  window.addEventListener('pagehide', () => gate?.abort());
+  authForm.onsubmit = async event => {
     event.preventDefault();
-    if (authPending || (!legacyToken && !authCells.every(cell => cell.value))) return;
-    const token = legacyToken || authCells.map(cell => cell.value).join('');
+    if (!canSubmitAuth()) return;
+    const { signal } = gate;
+    const code = authCells.map(cell => cell.value).join('');
     authPending = true;
     authReady();
     try {
-      await api('/api/auth', 'POST', { token });
-      authForm.reset();
-      legacyToken = '';
-      showConnection(t('conn.connecting'));
-      await load();
-    } catch {
-      showAuth(true);
+      await api('/api/auth', 'POST', { method: 'code', code }, { signal });
+      connect(signal);
+    } catch (error) {
+      if (signal.aborted) return;
+      resetCode(true);
+      if (error.status === 403) showDenied();
     } finally {
       authPending = false;
       authReady();
@@ -648,7 +740,7 @@ export function initConnectionAuth({ showConnection, getHost, load }) {
       showConnection(t('conn.connecting'));
       await load();
     } catch (error) {
-      if (error.authRequired) showAuth(true);
+      if (error.authRequired || error.status === 401 && !error.code) showAuth(true);
       else {
         unlockForm.classList.remove('invalid');
         void unlockForm.offsetWidth;
@@ -663,5 +755,5 @@ export function initConnectionAuth({ showConnection, getHost, load }) {
       $('unlockSubmit').disabled = false;
     }
   };
-  return { showAuth, showLocked };
+  return { showAuth, hideAuth, showLocked };
 }

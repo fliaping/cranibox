@@ -234,69 +234,89 @@ static int emit_stap_a(tailrtc_rtp_sender_t *sender,
 }
 
 /* ---- RFC 7798 HEVC (H.265) AP (Type=48) ---- */
-static int emit_hevc_ap(tailrtc_rtp_sender_t *sender,
-                        const uint8_t *vps,
-                        size_t vps_len,
-                        const uint8_t *sps,
-                        size_t sps_len,
-                        const uint8_t *pps,
-                        size_t pps_len,
-                        uint32_t rtp_ts,
-                        tailrtc_rtp_acquire_buf_t acquire_buf,
-                        tailrtc_rtp_commit_buf_t commit_buf,
-                        void *ctx)
+typedef struct {
+    const uint8_t *data;
+    size_t len;
+} hevc_nal_t;
+
+typedef struct {
+    hevc_nal_t nal[4];
+    unsigned count;
+    size_t ap_len;
+} hevc_prefix_t;
+
+static int hevc_prefix(const tailrtc_video_frame_t *frame, size_t max_pay, hevc_prefix_t *prefix)
 {
-    size_t max_pay = tailrtc_rtp_effective_max_payload(sender);
-    size_t payload_len = 2u + (2u + vps_len) + (2u + sps_len) + (2u + pps_len);
-    if (payload_len > max_pay || vps_len < 2u || sps_len < 2u || pps_len < 2u) {
-        int n1 = emit_single_nal(sender, vps, vps_len, rtp_ts, 0, acquire_buf, commit_buf, ctx);
-        if (n1 < 0) return -1;
-        int n2 = emit_single_nal(sender, sps, sps_len, rtp_ts, 0, acquire_buf, commit_buf, ctx);
-        if (n2 < 0) return -1;
-        int n3 = emit_single_nal(sender, pps, pps_len, rtp_ts, 0, acquire_buf, commit_buf, ctx);
-        if (n3 < 0) return -1;
-        return n1 + n2 + n3;
+    if (frame->vps && frame->vps_len && frame->sps && frame->sps_len && frame->pps && frame->pps_len) {
+        prefix->nal[prefix->count++] = (hevc_nal_t){frame->vps, frame->vps_len};
+        prefix->nal[prefix->count++] = (hevc_nal_t){frame->sps, frame->sps_len};
+        prefix->nal[prefix->count++] = (hevc_nal_t){frame->pps, frame->pps_len};
+    }
+    if (frame->prefix_sei && frame->prefix_sei_len) {
+        if (frame->prefix_sei_len > max_pay) return -1;
+        prefix->nal[prefix->count++] = (hevc_nal_t){frame->prefix_sei, frame->prefix_sei_len};
+    }
+    if (prefix->count < 2) return (int)prefix->count;
+
+    size_t size = 2u;
+    for (unsigned i = 0; i < prefix->count; ++i) {
+        size_t len = prefix->nal[i].len;
+        if (len < 2u || len > max_pay || size + 2u + len > max_pay) return (int)prefix->count;
+        size += 2u + len;
+    }
+    prefix->ap_len = size;
+    return 1;
+}
+
+uint32_t tailrtc_h265_prefix_packet_count(const tailrtc_video_frame_t *frame, size_t max_pay)
+{
+    hevc_prefix_t prefix = {0};
+    int packets = hevc_prefix(frame, max_pay, &prefix);
+    return packets < 0 ? UINT32_MAX : (uint32_t)packets;
+}
+
+static int emit_hevc_prefix(tailrtc_rtp_sender_t *sender,
+                            const tailrtc_video_frame_t *frame,
+                            tailrtc_rtp_acquire_buf_t acquire_buf,
+                            tailrtc_rtp_commit_buf_t commit_buf,
+                            void *ctx)
+{
+    hevc_prefix_t prefix = {0};
+    int packets = hevc_prefix(frame, tailrtc_rtp_effective_max_payload(sender), &prefix);
+    if (packets <= 0) return packets;
+    uint32_t rtp_ts = frame->rtp_timestamp_90khz;
+    if (!prefix.ap_len) {
+        for (unsigned i = 0; i < prefix.count; ++i) {
+            const hevc_nal_t *nal = &prefix.nal[i];
+            if (emit_single_nal(sender, nal->data, nal->len, rtp_ts, 0, acquire_buf, commit_buf, ctx) < 0) return -1;
+        }
+        return packets;
     }
 
     size_t hdr_len = tailrtc_rtp_sender_header_len(sender);
     size_t cap = 0;
     uint8_t *buf = acquire_buf(ctx, &cap);
-    if (!buf || cap < hdr_len + payload_len) {
-        return -1;
-    }
+    if (!buf || cap < hdr_len + prefix.ap_len) return -1;
     write_rtp_header(sender, buf, 0, sender->seq++, rtp_ts);
 
-    uint8_t f_bit = (uint8_t)((vps[0] | sps[0] | pps[0]) & 0x80u);
-    uint8_t t0 = (uint8_t)(vps[1] & 0x07u);
-    uint8_t t1 = (uint8_t)(sps[1] & 0x07u);
-    uint8_t t2 = (uint8_t)(pps[1] & 0x07u);
-    uint8_t min_tid = t0 < t1 ? t0 : t1;
-    if (t2 < min_tid) min_tid = t2;
-    if (min_tid == 0u) min_tid = 1u;
-
-    uint8_t *p = buf + hdr_len;
-    *p++ = (uint8_t)(f_bit | (48u << 1)); /* Type=48 (AP), LayerId=0 */
-    *p++ = min_tid;
-
-    tailrtc_wr_be16(p, (uint16_t)vps_len);
-    p += 2;
-    memcpy(p, vps, vps_len);
-    p += vps_len;
-
-    tailrtc_wr_be16(p, (uint16_t)sps_len);
-    p += 2;
-    memcpy(p, sps, sps_len);
-    p += sps_len;
-
-    tailrtc_wr_be16(p, (uint16_t)pps_len);
-    p += 2;
-    memcpy(p, pps, pps_len);
-
-    if (commit_buf(ctx, hdr_len + payload_len) != 0) {
-        return -1;
+    uint8_t *ap = buf + hdr_len;
+    uint8_t *p = ap + 2;
+    uint8_t f_bit = 0, min_tid = 7;
+    for (unsigned i = 0; i < prefix.count; ++i) {
+        const hevc_nal_t *nal = &prefix.nal[i];
+        f_bit |= nal->data[0] & 0x80u;
+        uint8_t tid = nal->data[1] & 7u;
+        if (tid < min_tid) min_tid = tid;
+        tailrtc_wr_be16(p, (uint16_t)nal->len);
+        memcpy(p + 2, nal->data, nal->len);
+        p += 2 + nal->len;
     }
+    ap[0] = (uint8_t)(f_bit | (48u << 1));
+    ap[1] = min_tid ? min_tid : 1u;
+
+    if (commit_buf(ctx, hdr_len + prefix.ap_len) != 0) return -1;
     sender->packets_sent++;
-    sender->octets_sent += (uint32_t)payload_len;
+    sender->octets_sent += (uint32_t)prefix.ap_len;
     sender->last_rtp_ts = rtp_ts;
     return 1;
 }
@@ -511,26 +531,16 @@ int tailrtc_h264_packetize_frame(tailrtc_rtp_sender_t *sender,
 }
 
 int tailrtc_h265_packetize_frame(tailrtc_rtp_sender_t *sender,
-                                 const uint8_t *frame,
-                                 size_t frame_len,
-                                 int is_avcc,
-                                 uint32_t rtp_ts,
-                                 int is_keyframe,
-                                 const uint8_t *vps,
-                                 size_t vps_len,
-                                 const uint8_t *sps,
-                                 size_t sps_len,
-                                 const uint8_t *pps,
-                                 size_t pps_len,
+                                 const tailrtc_video_frame_t *frame,
                                  tailrtc_rtp_acquire_buf_t acquire_buf,
                                  tailrtc_rtp_commit_buf_t commit_buf,
                                  void *ctx)
 {
-    if (!sender || !frame || frame_len == 0 || !acquire_buf || !commit_buf) {
+    if (!sender || !frame || !frame->data || !frame->len || !acquire_buf || !commit_buf) {
         return -1;
     }
 
-    tailrtc_nal_cursor_t cursor = { frame, frame_len, 0, is_avcc ? 1 : 0 };
+    tailrtc_nal_cursor_t cursor = { frame->data, frame->len, 0, frame->is_avcc ? 1 : 0 };
     const uint8_t *cur_ptr = NULL;
     size_t cur_len = 0;
     if (!tailrtc_nal_next(&cursor, &cur_ptr, &cur_len)) {
@@ -538,14 +548,12 @@ int tailrtc_h265_packetize_frame(tailrtc_rtp_sender_t *sender,
     }
 
     int total_pkts = 0;
-    if (is_keyframe && vps && vps_len > 0 && sps && sps_len > 0 && pps && pps_len > 0) {
-        int n = emit_hevc_ap(sender, vps, vps_len, sps, sps_len, pps, pps_len, rtp_ts,
-                             acquire_buf, commit_buf, ctx);
-        if (n < 0) return -1;
-        total_pkts += n;
+    if (frame->is_keyframe) {
+        total_pkts = emit_hevc_prefix(sender, frame, acquire_buf, commit_buf, ctx);
+        if (total_pkts < 0) return -1;
     }
 
-    int n = packetize_nal_stream(sender, &cursor, cur_ptr, cur_len, rtp_ts, 1,
+    int n = packetize_nal_stream(sender, &cursor, cur_ptr, cur_len, frame->rtp_timestamp_90khz, 1,
                                  acquire_buf, commit_buf, ctx);
     return (n < 0) ? -1 : (total_pkts + n);
 }
@@ -625,6 +633,7 @@ int tailrtc_rtcp_build_sr(const tailrtc_rtp_sender_t *sender,
 void tailrtc_rtcp_parse_compound(const uint8_t *pkt,
                                  size_t len,
                                  uint32_t local_ssrc,
+                                 uint32_t audio_ssrc,
                                  uint64_t now_us_unix,
                                  tailrtc_rtcp_fir_state_t *fir_state,
                                  tailrtc_rtcp_events_t *out_events)
@@ -654,6 +663,9 @@ void tailrtc_rtcp_parse_compound(const uint8_t *pkt,
             size_t rb_off = off + 8u;
             for (uint8_t i = 0; i < fmt_rc && rb_off + 24u <= off + pkt_bytes; i++, rb_off += 24u) {
                 uint32_t rb_ssrc = tailrtc_rd_be32(pkt + rb_off);
+                if ((rb_ssrc == local_ssrc || rb_ssrc == audio_ssrc) && pkt[rb_off + 4u]) {
+                    out_events->rr_loss = 1;
+                }
                 if (rb_ssrc == local_ssrc) {
                     uint32_t lsr = tailrtc_rd_be32(pkt + rb_off + 16u);
                     uint32_t dlsr = tailrtc_rd_be32(pkt + rb_off + 20u);

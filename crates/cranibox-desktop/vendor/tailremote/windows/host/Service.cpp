@@ -446,7 +446,7 @@ int installService() {
     const std::wstring exePath = fs::join(exeDir, L"TailRemote.exe");
     if (!fs::isTrustedServiceExecutable(exePath)) {
         std::fprintf(stderr, "Refusing to install service from an unprotected path.\n");
-        return static_cast<int>(packSetupError(SetupStage::ServiceConfig, ERROR_ACCESS_DENIED));
+        return static_cast<int>(packSetupError(SetupStage::InvalidInstallDir, ERROR_ACCESS_DENIED));
     }
     if (!settings::preserveServiceUser())
         return static_cast<int>(packSetupError(SetupStage::ServiceConfig, ERROR_ACCESS_DENIED));

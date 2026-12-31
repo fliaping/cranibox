@@ -261,11 +261,13 @@ static void on_portal_session_closed_cb(void *userdata) {
     }
 }
 
-static void emit_buffer(tr_capture_pw_t *pw, struct pw_buffer *b, bool captured) {
+void tr_pw_emit_frame(tr_capture_pw_t *pw, bool captured, uint8_t step) {
+    struct pw_buffer *b = pw->last_buffer;
     pw->last_emit_us = mono_us();
     struct spa_data *d = &b->buffer->datas[0];
     tr_frame_t frame;
     memset(&frame, 0, sizeof(frame));
+    frame.settle_step = step;
     frame.hdr        = pw->hdr;
     frame.width      = pw->width;
     frame.height     = pw->height;
@@ -317,65 +319,13 @@ static void emit_buffer(tr_capture_pw_t *pw, struct pw_buffer *b, bool captured)
 
 }
 
-static void on_pw_settle_event(void *userdata, uint64_t count) {
-    (void)count;
-    tr_capture_pw_t *pw = userdata;
-    if (!atomic_load(&pw->stopping) && pw->last_buffer && tr_portal_session_is_open(pw->portal)) {
-        emit_buffer(pw, pw->last_buffer, false);
-    }
-}
-
-// KWin only sends damage on a stationary desktop. Keep RTP moving with a small
-// delta frame instead of waiting for the browser to repeatedly request an IDR.
-// The timer runs on the same PipeWire loop that owns and retires last_buffer.
-static void on_idle_video(void *userdata, uint64_t count) {
-    tr_capture_pw_t *pw = userdata;
-    if (pw->stream && pw_stream_get_state(pw->stream, NULL) == PW_STREAM_STATE_STREAMING &&
-        mono_us() - pw->last_emit_us >= 100000) {
-        on_pw_settle_event(pw, count);
-    }
-}
-
-static void on_stream_process(void *userdata) {
-    tr_capture_pw_t *pw = (tr_capture_pw_t *)userdata;
-    if (!pw || !pw->stream || atomic_load(&pw->stopping) ||
-        !tr_portal_session_is_open(pw->portal)) {
-        return;
-    }
-    if (!atomic_load_explicit(&pw->has_loop_tid, memory_order_relaxed)) {
-        pw->loop_tid = pthread_self();
-        atomic_store_explicit(&pw->has_loop_tid, true, memory_order_release);
-    }
-
-    bool captured = false;
-    struct pw_buffer *b;
-    while ((b = pw_stream_dequeue_buffer(pw->stream))) {
-        if (!pw->has_format || !pw->on_frame || !b->buffer || b->buffer->n_datas < 1) {
-            pw_stream_queue_buffer(pw->stream, b);
-            continue;
-        }
-        tr_pw_update_cursor_meta(&pw->cursor, b->buffer,
-                                 &pw->cursor_x, &pw->cursor_y, &pw->has_cursor_pos);
-        struct spa_data *d = &b->buffer->datas[0];
-        if (d->chunk && d->chunk->size > 0 &&
-            !(d->chunk->flags & SPA_CHUNK_FLAG_CORRUPTED)) {
-            if (pw->last_buffer) pw_stream_queue_buffer(pw->stream, pw->last_buffer);
-            pw->last_buffer = b;
-            captured = true;
-        } else {
-            pw_stream_queue_buffer(pw->stream, b);
-        }
-    }
-    if (pw->last_buffer) emit_buffer(pw, pw->last_buffer, captured);
-}
-
 static const struct pw_stream_events k_pw_stream_events = {
     PW_VERSION_STREAM_EVENTS,
     .state_changed = on_stream_state_changed,
     .param_changed = on_stream_param_changed,
     .add_buffer    = on_stream_add_buffer,
     .remove_buffer = on_stream_remove_buffer,
-    .process       = on_stream_process,
+    .process       = tr_pw_on_process,
 };
 
 tr_capture_pw_t *tr_capture_pw_create_ex(tr_portal_session_t *portal, uint32_t node_id,
@@ -481,17 +431,7 @@ tr_capture_pw_t *tr_capture_pw_create_ex(tr_portal_session_t *portal, uint32_t n
     if (pw_stream_connect(pw->stream, PW_DIRECTION_INPUT, node_id, flags, params, n_params) < 0) {
         goto fail_locked;
     }
-    pw->settle_event = pw_loop_add_event(pw_thread_loop_get_loop(pw->loop),
-                                          on_pw_settle_event, pw);
-    if (!pw->settle_event) goto fail_locked;
-    if (tr_capture_kwin_virtual()) {
-        struct pw_loop *loop = pw_thread_loop_get_loop(pw->loop);
-        // Eight frames/s while idle keeps the active-to-idle gap short enough
-        // for the browser's presentation clock, without forcing full-rate capture.
-        struct timespec period = { .tv_nsec = 125000000 };
-        pw->idle_timer = pw_loop_add_timer(loop, on_idle_video, pw);
-        if (pw->idle_timer) pw_loop_update_timer(loop, pw->idle_timer, &period, &period, false);
-    }
+    if (!tr_pw_refresh_start(pw)) goto fail_locked;
     if (pw_thread_loop_start(pw->loop) < 0) {
         pw_stream_disconnect(pw->stream);
         goto fail_locked;
@@ -506,11 +446,7 @@ tr_capture_pw_t *tr_capture_pw_create_ex(tr_portal_session_t *portal, uint32_t n
     return pw;
 
 fail_locked:
-    if (pw->idle_timer) pw_loop_destroy_source(pw_thread_loop_get_loop(pw->loop), pw->idle_timer);
-    if (pw->settle_event) {
-        pw_loop_destroy_source(pw_thread_loop_get_loop(pw->loop), pw->settle_event);
-        pw->settle_event = NULL;
-    }
+    tr_pw_refresh_stop(pw, pw_thread_loop_get_loop(pw->loop));
     if (pw->revoke_event) {
         pw_loop_destroy_source(pw_thread_loop_get_loop(pw->loop), pw->revoke_event);
         pw->revoke_event = NULL;
@@ -720,17 +656,10 @@ void tr_capture_pw_destroy(tr_capture_pw_t *pw) {
     }
     pthread_mutex_lock(&pw->ctrl_mu);
     struct pw_thread_loop *loop = pw->loop;
-    pw->loop = NULL;
     if (loop) {
         pw_thread_loop_lock(loop);
-        if (pw->idle_timer) {
-            pw_loop_destroy_source(pw_thread_loop_get_loop(loop), pw->idle_timer);
-            pw->idle_timer = NULL;
-        }
-        if (pw->settle_event) {
-            pw_loop_destroy_source(pw_thread_loop_get_loop(loop), pw->settle_event);
-            pw->settle_event = NULL;
-        }
+        pw->loop = NULL;
+        tr_pw_refresh_stop(pw, pw_thread_loop_get_loop(loop));
         if (pw->last_buffer) {
             pw_stream_queue_buffer(pw->stream, pw->last_buffer);
             pw->last_buffer = NULL;

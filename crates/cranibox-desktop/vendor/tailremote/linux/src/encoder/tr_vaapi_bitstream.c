@@ -2,56 +2,92 @@
 
 #include <string.h>
 
+#define TR_VAAPI_MAX_CODED_DIM 16384U
+
 typedef struct {
     uint8_t buf[256];
     size_t  bit_pos;
+    bool    overflow;
 } tr_bs_t;
 
 static void bs_init(tr_bs_t *bs) {
     memset(bs->buf, 0, sizeof(bs->buf));
-    bs->bit_pos = 0;
+    bs->bit_pos  = 0;
+    bs->overflow = false;
 }
 
-static void bs_put_bits(tr_bs_t *bs, uint32_t val, int nbits) {
+static void bs_put_bits(tr_bs_t *bs, uint64_t val, int nbits) {
+    size_t cap_bits = sizeof(bs->buf) * 8U;
+    if (nbits < 0 || nbits > 64 || bs->bit_pos > cap_bits) {
+        bs->overflow = true;
+        return;
+    }
+    if (val == 0ULL) {
+        if ((size_t)nbits > cap_bits - bs->bit_pos) {
+            bs->bit_pos  = cap_bits;
+            bs->overflow = true;
+        } else {
+            bs->bit_pos += (size_t)nbits;
+        }
+        return;
+    }
     for (int i = nbits - 1; i >= 0; i--) {
         size_t byte_idx = bs->bit_pos >> 3;
         if (byte_idx >= sizeof(bs->buf)) {
+            bs->overflow = true;
             return;
         }
-        if ((val >> i) & 1U) {
+        if ((val >> (unsigned)i) & 1ULL) {
             bs->buf[byte_idx] |= (uint8_t)(1U << (7U - (bs->bit_pos & 7U)));
         }
         bs->bit_pos++;
     }
 }
 
-static void bs_put_ue(tr_bs_t *bs, uint32_t val) {
-    uint32_t v = val + 1U;
+static void bs_put_ue64(tr_bs_t *bs, uint64_t val) {
+    if (val == UINT64_MAX) {
+        bs->overflow = true;
+        return;
+    }
+    uint64_t v = val + 1ULL;
     int bits = 0;
-    for (uint32_t t = v; t > 1U; t >>= 1) {
+    for (uint64_t t = v; t > 1ULL; t >>= 1) {
         bits++;
     }
-    bs_put_bits(bs, 0, bits);
+    bs_put_bits(bs, 0ULL, bits);
     bs_put_bits(bs, v, bits + 1);
 }
 
+static void bs_put_ue(tr_bs_t *bs, uint32_t val) {
+    bs_put_ue64(bs, (uint64_t)val);
+}
+
 static void bs_put_se(tr_bs_t *bs, int32_t val) {
-    uint32_t mapped = (val <= 0) ? (uint32_t)(-2 * val) : (uint32_t)(2 * val - 1);
-    bs_put_ue(bs, mapped);
+    if (val <= 0) {
+        uint64_t abs_v = (uint64_t)(-(int64_t)val);
+        bs_put_ue64(bs, abs_v << 1);
+    } else {
+        bs_put_ue64(bs, ((uint64_t)(uint32_t)val << 1) - 1ULL);
+    }
 }
 
 static void bs_rbsp_trailing(tr_bs_t *bs) {
-    bs_put_bits(bs, 1, 1);
-    while (bs->bit_pos & 7U) {
-        bs_put_bits(bs, 0, 1);
+    bs_put_bits(bs, 1ULL, 1);
+    while (!bs->overflow && (bs->bit_pos & 7U) != 0U) {
+        bs_put_bits(bs, 0ULL, 1);
     }
 }
 
 /* Convert RBSP bytes to Annex-B NAL with 00 00 03 emulation prevention */
 static size_t bs_to_annexb(const tr_bs_t *bs, const uint8_t *nal_hdr, size_t nal_hdr_len,
                            uint8_t *out, size_t out_cap) {
+    if (!bs || bs->overflow || !out || (nal_hdr_len > 0U && !nal_hdr) ||
+        bs->bit_pos > sizeof(bs->buf) * 8U) {
+        return 0;
+    }
     size_t rbsp_len = (bs->bit_pos + 7U) >> 3;
-    if (out_cap < 4U + nal_hdr_len + rbsp_len * 2U) {
+    if (out_cap < 4U || nal_hdr_len > out_cap - 4U ||
+        rbsp_len * 2U > (out_cap - 4U) - nal_hdr_len) {
         return 0;
     }
     size_t pos = 0;
@@ -78,15 +114,23 @@ static size_t bs_to_annexb(const tr_bs_t *bs, const uint8_t *nal_hdr, size_t nal
 
 static size_t pack_slice_annexb(const tr_bs_t *bs, const uint8_t *nal_hdr, size_t hdr_len,
                                 uint8_t *out, size_t out_cap, uint32_t *out_bits) {
-    size_t nbytes = (bs->bit_pos + 7U) / 8U;
-    if (4U + hdr_len + nbytes > out_cap) {
+    if (!bs || bs->overflow || !out || (hdr_len > 0U && !nal_hdr) ||
+        bs->bit_pos > sizeof(bs->buf) * 8U ||
+        hdr_len > (size_t)((UINT32_MAX / 8U) - 4U - sizeof(bs->buf) * 2U)) {
+        return 0;
+    }
+    size_t nbytes = (bs->bit_pos + 7U) >> 3;
+    if (out_cap < 4U || hdr_len > out_cap - 4U ||
+        nbytes > (out_cap - 4U) - hdr_len) {
         return 0;
     }
     out[0] = 0x00;
     out[1] = 0x00;
     out[2] = 0x00;
     out[3] = 0x01;
-    memcpy(out + 4U, nal_hdr, hdr_len);
+    for (size_t i = 0; i < hdr_len; i++) {
+        out[4U + i] = nal_hdr[i];
+    }
 
     size_t pos = 4U + hdr_len;
     uint32_t epb_count = 0;
@@ -94,26 +138,32 @@ static size_t pack_slice_annexb(const tr_bs_t *bs, const uint8_t *nal_hdr, size_
     for (size_t i = 0; i < nbytes; i++) {
         uint8_t b = bs->buf[i];
         if (zeros == 2 && b <= 0x03U) {
-            if (pos + 1U >= out_cap) {
+            if (out_cap - pos < 2U) {
                 return 0;
             }
             out[pos++] = 0x03U;
             epb_count++;
             zeros = 0;
-        }
-        if (pos >= out_cap) {
+        } else if (pos >= out_cap) {
             return 0;
         }
         out[pos++] = b;
         zeros = (b == 0x00U) ? (zeros + 1) : 0;
     }
     if (out_bits) {
-        *out_bits = (uint32_t)((4U + hdr_len) * 8U + bs->bit_pos + epb_count * 8U);
+        *out_bits = (uint32_t)((4U + hdr_len) * 8U + bs->bit_pos + (size_t)epb_count * 8U);
     }
     return pos;
 }
 
 size_t tr_vaapi_pack_h264_sps(const tr_vaapi_ctx_t *enc, uint8_t *out, size_t out_cap) {
+    if (!enc || !out || enc->enc_w == 0U || enc->enc_h == 0U ||
+        enc->aligned_w < 16U || enc->aligned_h < 16U ||
+        enc->aligned_w > TR_VAAPI_MAX_CODED_DIM || enc->aligned_h > TR_VAAPI_MAX_CODED_DIM ||
+        enc->aligned_w < enc->enc_w || enc->aligned_h < enc->enc_h ||
+        enc->fps == 0U || enc->fps > (UINT32_MAX / 2U)) {
+        return 0;
+    }
     tr_bs_t bs;
     bs_init(&bs);
 
@@ -196,6 +246,9 @@ size_t tr_vaapi_pack_h264_sps(const tr_vaapi_ctx_t *enc, uint8_t *out, size_t ou
 }
 
 size_t tr_vaapi_pack_h264_pps(const tr_vaapi_ctx_t *enc, uint8_t *out, size_t out_cap) {
+    if (!enc || !out) {
+        return 0;
+    }
     tr_bs_t bs;
     bs_init(&bs);
 
@@ -231,6 +284,9 @@ size_t tr_vaapi_pack_h264_pps(const tr_vaapi_ctx_t *enc, uint8_t *out, size_t ou
 
 size_t tr_vaapi_pack_h264_slice_hdr(const tr_vaapi_ctx_t *enc, bool is_idr,
                                     uint8_t *out, size_t out_cap, uint32_t *out_bits) {
+    if (!enc || !out) {
+        return 0;
+    }
     tr_bs_t bs;
     bs_init(&bs);
 
@@ -241,7 +297,7 @@ size_t tr_vaapi_pack_h264_slice_hdr(const tr_vaapi_ctx_t *enc, bool is_idr,
     if (is_idr) {
         bs_put_ue(&bs, enc->idr_pic_id);
     }
-    bs_put_bits(&bs, (uint32_t)(enc->poc & 0xFF), 8);
+    bs_put_bits(&bs, ((uint32_t)enc->poc) & 0xFFU, 8);
     if (!is_idr) {
         bs_put_bits(&bs, 0, 1);
         bs_put_bits(&bs, 0, 1);
@@ -279,6 +335,9 @@ static void bs_put_hevc_ptl(tr_bs_t *bs, uint8_t level_idc, bool hdr) {
 }
 
 size_t tr_vaapi_pack_hevc_vps(const tr_vaapi_ctx_t *enc, uint8_t *out, size_t out_cap) {
+    if (!enc || !out) {
+        return 0;
+    }
     tr_bs_t bs;
     bs_init(&bs);
 
@@ -305,6 +364,18 @@ size_t tr_vaapi_pack_hevc_vps(const tr_vaapi_ctx_t *enc, uint8_t *out, size_t ou
 }
 
 size_t tr_vaapi_pack_hevc_sps(const tr_vaapi_ctx_t *enc, uint8_t *out, size_t out_cap) {
+    if (!enc || !out || enc->enc_w == 0U || enc->enc_h == 0U ||
+        enc->aligned_w > TR_VAAPI_MAX_CODED_DIM || enc->aligned_h > TR_VAAPI_MAX_CODED_DIM ||
+        enc->aligned_w < enc->enc_w || enc->aligned_h < enc->enc_h ||
+        enc->fps == 0U ||
+        enc->hevc_geom.log2_min_luma_cb_size_minus3 > 7U ||
+        enc->hevc_geom.log2_diff_max_min_luma_cb_size > 7U ||
+        enc->hevc_geom.log2_min_luma_tb_size_minus2 > 7U ||
+        enc->hevc_geom.log2_diff_max_min_luma_tb_size > 7U ||
+        enc->hevc_geom.max_transform_hierarchy_depth_inter > 7U ||
+        enc->hevc_geom.max_transform_hierarchy_depth_intra > 7U) {
+        return 0;
+    }
     tr_bs_t bs;
     bs_init(&bs);
 
@@ -388,6 +459,9 @@ size_t tr_vaapi_pack_hevc_sps(const tr_vaapi_ctx_t *enc, uint8_t *out, size_t ou
 }
 
 size_t tr_vaapi_pack_hevc_pps(const tr_vaapi_ctx_t *enc, uint8_t *out, size_t out_cap) {
+    if (!enc || !out || enc->hevc_geom.diff_cu_qp_delta_depth > 7U) {
+        return 0;
+    }
     tr_bs_t bs;
     bs_init(&bs);
 
@@ -428,6 +502,9 @@ size_t tr_vaapi_pack_hevc_pps(const tr_vaapi_ctx_t *enc, uint8_t *out, size_t ou
 
 size_t tr_vaapi_pack_hevc_slice_hdr(const tr_vaapi_ctx_t *enc, bool is_idr,
                                     uint8_t *out, size_t out_cap, uint32_t *out_bits) {
+    if (!enc || !out) {
+        return 0;
+    }
     tr_bs_t bs;
     bs_init(&bs);
 
@@ -439,7 +516,7 @@ size_t tr_vaapi_pack_hevc_slice_hdr(const tr_vaapi_ctx_t *enc, bool is_idr,
     bs_put_ue(&bs, 0);
     bs_put_ue(&bs, is_idr ? 2U : (use_gpb ? 0U : 1U));
     if (!is_idr) {
-        bs_put_bits(&bs, (uint32_t)(enc->poc & 0xFF), 8);
+        bs_put_bits(&bs, ((uint32_t)enc->poc) & 0xFFU, 8);
         bs_put_bits(&bs, 1, 1);
         bs_put_bits(&bs, 0, 1);
         if (use_gpb) {

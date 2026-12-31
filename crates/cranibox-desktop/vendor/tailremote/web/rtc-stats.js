@@ -1,3 +1,17 @@
+export function findSelectedCandidatePair(stats) {
+  if (!stats) return null;
+  let selectedPairId = null;
+  let fallbackPair = null;
+  for (const r of stats.values()) {
+    if (r.type === 'transport' && r.selectedCandidatePairId) {
+      selectedPairId = r.selectedCandidatePairId;
+    } else if (r.type === 'candidate-pair' && (r.selected || (!fallbackPair && r.nominated && r.state === 'succeeded'))) {
+      fallbackPair = r;
+    }
+  }
+  return (selectedPairId && stats.get?.(selectedPairId)) || fallbackPair;
+}
+
 export function summarizeRtcStats(stats) {
   if (!stats) return null;
   let rxBytes = 0;

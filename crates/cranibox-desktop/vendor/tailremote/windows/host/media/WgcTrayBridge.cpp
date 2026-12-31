@@ -17,22 +17,9 @@
 namespace tv {
 namespace {
 constexpr DWORD attached = 2; // Client opened both named objects.
-constexpr DWORD focusProtocol = 0x31464357;
-constexpr DWORD protocol = 0x33434757; // WGC3
-enum class Status : DWORD { Starting, Ready, Unsupported, Recreate, Failed };
-struct StartRequest {
-    DWORD version = protocol;
-    LUID adapter{};
-    UINT width{}, height{};
-    DWORD cursor{};
-    DWORD hdr{};
-    wchar_t display[CCHDEVICENAME]{};
-};
-struct Reply {
-    Status status = Status::Unsupported;
-    GUID resources{};
-};
-static_assert(sizeof(StartRequest) == 92 && sizeof(Reply) == 20);
+using Status = WgcBridgeStatus;
+using StartRequest = WgcBridgeStartRequest;
+using Reply = WgcBridgeReply;
 
 class ScopedHandle {
     HANDLE h_ = nullptr;
@@ -181,8 +168,8 @@ bool findTarget(const StartRequest& request, Target& out) {
 }
 
 bool serveCapture(HANDLE pipe, const StartRequest& request, Security& security, const std::atomic_bool& quitting,
-                  bool& unsupportedOut) {
-    unsupportedOut = false;
+                  WgcUnsupportedReason& unsupportedOut) {
+    unsupportedOut = WgcUnsupportedReason::None;
     Target target;
     if (!findTarget(request, target)) return false;
     ComPtr<ID3D11Device> device;
@@ -225,8 +212,9 @@ bool serveCapture(HANDLE pipe, const StartRequest& request, Security& security, 
     if (GetLastError() == ERROR_ALREADY_EXISTS) return true;
     CaptureClock clock;
     if (!clock.create(name, &security.attributes)) return false;
-    auto capture = GraphicsCapture::create(target.monitor, device.Get(), nullptr, request.cursor != 0, true,
-                                           nullptr, &unsupportedOut, hdr);
+    const bool requireBorderless = request.requireBorderless != 0;
+    auto capture = GraphicsCapture::create(target.monitor, device.Get(), nullptr, request.cursor != 0,
+                                           requireBorderless, nullptr, &unsupportedOut, hdr, true);
     if (!capture) return false;
     if (!send(pipe, reply)) return true;
     ScopedTimerResolution timerResolution(1);
@@ -303,20 +291,17 @@ void servePipe(HANDLE pipe, Security& security, const std::atomic_bool& quitting
         auto status = receive(pipe, request);
         if (status == IO::Closed) return;
         if (status == IO::Empty) { Sleep(2); continue; }
-        if (request.version == focusProtocol) {
+        if (request.version == kWgcBridgeFocusProtocol) {
             RECT bounds{};
             memcpy(&bounds, request.display, sizeof(bounds));
             send(pipe, readTextFocus(bounds));
             return;
         }
-        if (request.version != protocol || !request.width || !request.height ||
-            request.width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
-            request.height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
-            request.display[CCHDEVICENAME - 1] != 0 || request.cursor > 1 || request.hdr > 1) return;
+        if (!isValidWgcBridgeStartRequest(request)) return;
         if (!send(pipe, Reply{Status::Starting})) return;
-        bool unsupported = false;
+        WgcUnsupportedReason unsupported = WgcUnsupportedReason::None;
         if (!serveCapture(pipe, request, security, quitting, unsupported)) {
-            send(pipe, Reply{unsupported ? Status::Unsupported : Status::Failed});
+            send(pipe, Reply{mapWgcUnsupportedToBridgeStatus(unsupported)});
         }
         return;
     }
@@ -329,7 +314,7 @@ bool readTrayTextFocus(RECT bounds, std::array<uint8_t, 6>& frame) {
     DWORD mode = PIPE_READMODE_MESSAGE | PIPE_NOWAIT;
     if (!SetNamedPipeHandleState(pipe.get(), &mode, nullptr, nullptr)) return false;
     StartRequest request{};
-    request.version = focusProtocol;
+    request.version = kWgcBridgeFocusProtocol;
     memcpy(request.display, &bounds, sizeof(bounds));
     if (!send(pipe.get(), request)) return false;
     auto deadline = GetTickCount64() + 500;
@@ -441,7 +426,7 @@ uint32_t WgcBridgeClient::probeServerPid() {
 
 std::unique_ptr<WgcBridgeClient> WgcBridgeClient::connect(ID3D11Device* device, LUID adapter,
     const std::wstring& displayName, UINT width, UINT height, bool showCursor, bool hdr,
-    BridgeConnectStatus* statusOut) {
+    BridgeConnectStatus* statusOut, bool requireBorderless) {
     if (statusOut) *statusOut = BridgeConnectStatus::Transient;
     auto state = std::make_unique<State>();
     state->pipe = openVerifiedTrayPipe();
@@ -452,8 +437,9 @@ std::unique_ptr<WgcBridgeClient> WgcBridgeClient::connect(ID3D11Device* device, 
     start.adapter = adapter;
     start.width = width;
     start.height = height;
-    start.cursor = showCursor;
+    start.cursor = showCursor ? 1u : 0u;
     start.hdr = hdr ? 1u : 0u;
+    start.requireBorderless = requireBorderless ? 1u : 0u;
     if (displayName.size() >= std::size(start.display)) return {};
     std::copy(displayName.begin(), displayName.end(), start.display);
     if (!send(state->pipe.get(), start)) return {};
@@ -471,11 +457,10 @@ std::unique_ptr<WgcBridgeClient> WgcBridgeClient::connect(ID3D11Device* device, 
         if (status == IO::Closed || GetTickCount64() >= deadline) return {};
         Sleep(1);
     }
-    if (reply.status == Status::Unsupported) {
-        if (statusOut) *statusOut = BridgeConnectStatus::Unsupported;
+    if (reply.status != Status::Ready) {
+        if (statusOut) *statusOut = mapWgcBridgeReplyStatus(reply.status);
         return {};
     }
-    if (reply.status != Status::Ready) return {};
     std::wstring name;
     if (!resourceName(reply.resources, name)) return {};
     ComPtr<ID3D11Device1> device1;

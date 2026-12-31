@@ -151,7 +151,7 @@ struct tr_capture {
     bool            mb_stop;
     bool            mb_has_frame;
     bool            mb_has_new;
-    bool            mb_is_settle;
+    uint8_t         mb_settle_step;
     bool            mb_is_dmabuf;
     bool            mb_was_flipped;
     int             mb_idx;

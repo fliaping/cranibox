@@ -555,7 +555,7 @@ inline bool isTrustedSecurityObject(const std::wstring& path,
     return true;
 }
 
-inline bool isTrustedServiceDirectory(const std::wstring& dir) {
+inline bool checkServicePath(const std::wstring& dir, bool requireLeaf) {
     if (dir.empty() || !isAbsolute(dir)) return false;
     const std::wstring norm = stripTrailingSeparators(normalize(dir));
     const std::wstring root = rootPath(norm);
@@ -571,17 +571,39 @@ inline bool isTrustedServiceDirectory(const std::wstring& dir) {
     constexpr ACCESS_MASK kAncestorWriteMask =
         GENERIC_ALL | GENERIC_WRITE | DELETE | WRITE_DAC | WRITE_OWNER | FILE_DELETE_CHILD;
 
-    if (!isTrustedSecurityObject(norm, true, kLeafWriteMask, false)) return false;
+    if (!requireLeaf && _wcsicmp(norm.c_str(), root.c_str()) == 0) return false;
 
     std::wstring cur = norm;
     for (;;) {
-        const std::wstring parent = parentPath(cur);
-        if (parent.empty() || _wcsicmp(parent.c_str(), cur.c_str()) == 0) break;
-        if (!isTrustedSecurityObject(parent, true, kAncestorWriteMask, true)) return false;
-        if (_wcsicmp(parent.c_str(), root.c_str()) == 0) break;
-        cur = parent;
+        const bool atRoot = _wcsicmp(cur.c_str(), root.c_str()) == 0;
+        if (!requireLeaf && !atRoot) {
+            const DWORD attr = GetFileAttributesW(cur.c_str());
+            if (attr == INVALID_FILE_ATTRIBUTES) {
+                const DWORD error = GetLastError();
+                if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) return false;
+                cur = parentPath(cur);
+                continue;
+            }
+            if (!(attr & FILE_ATTRIBUTE_DIRECTORY) || (attr & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+        }
+        if (isTrustedSecurityObject(cur, true, kLeafWriteMask, false)) break;
+        if (requireLeaf || cur != norm) return false;
+        cur = parentPath(cur);
+    }
+
+    while (_wcsicmp(cur.c_str(), root.c_str()) != 0) {
+        cur = parentPath(cur);
+        if (!isTrustedSecurityObject(cur, true, kAncestorWriteMask, true)) return false;
     }
     return true;
+}
+
+inline bool isTrustedServiceParentPath(const std::wstring& dir) {
+    return checkServicePath(dir, false);
+}
+
+inline bool isTrustedServiceDirectory(const std::wstring& dir) {
+    return checkServicePath(dir, true);
 }
 
 inline bool isTrustedServiceExecutable(const std::wstring& exePath) {

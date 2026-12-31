@@ -352,6 +352,10 @@ static void registry_handle_global_remove(void *data, struct wl_registry *reg, u
             cap->output_count--;
         }
         if (was_target) {
+            pthread_mutex_lock(&cap->mb_mu);
+            cap->mb_has_frame = false;
+            cap->mb_has_new = false;
+            pthread_mutex_unlock(&cap->mb_mu);
             cap->target_output = NULL;
             cap->monitor_hz = 0;
             if (cap->active_frame) {

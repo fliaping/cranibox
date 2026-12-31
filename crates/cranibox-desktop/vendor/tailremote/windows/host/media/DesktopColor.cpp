@@ -1,4 +1,5 @@
 #include "Desktop.h"
+#include "CapturePolicy.h"
 #include <d3d11_1.h>
 #include <d3dcompiler.h>
 
@@ -9,18 +10,35 @@ struct ColorParams {
     float sdrWhiteScale;
     float dstWidth;
     float dstHeight;
+    UINT rotation;
+    UINT pad[3];
 };
-static_assert(sizeof(ColorParams) == 16);
+static_assert(sizeof(ColorParams) == 32);
 
 const char kRgbToNv12Hlsl[] = R"(Texture2D srcTex:register(t0);
 SamplerState srcSampler:register(s0);
-cbuffer ColorParams:register(b0){uint mode;float sdrWhiteScale;float dstWidth;float dstHeight;};
+cbuffer ColorParams:register(b0){uint mode;float sdrWhiteScale;float dstWidth;float dstHeight;uint rotation;uint pad0;uint pad1;uint pad2;};
 struct VSOut{float4 pos:SV_Position;};
 VSOut vsMain(uint id:SV_VertexID){
 VSOut o;
 float2 uv=float2((id<<1)&2,id&2);
 o.pos=float4(uv*float2(2.0,-2.0)+float2(-1.0,1.0),0.0,1.0);
 return o;
+}
+uint2 orientedDim(uint texW,uint texH){
+return (rotation&1u)!=0u?uint2(texH,texW):uint2(texW,texH);
+}
+int2 mapSrcCoord(int2 p,uint texW,uint texH){
+if(rotation==1u)return int2(p.y,int(texH)-1-p.x);
+if(rotation==2u)return int2(int(texW)-1-p.x,int(texH)-1-p.y);
+if(rotation==3u)return int2(int(texW)-1-p.y,p.x);
+return p;
+}
+float2 mapSrcUv(float2 uv){
+if(rotation==1u)return float2(uv.y,1.0-uv.x);
+if(rotation==2u)return float2(1.0-uv.x,1.0-uv.y);
+if(rotation==3u)return float2(1.0-uv.y,uv.x);
+return uv;
 }
 float3 linearToSrgb(float3 c){
 c=saturate(c);
@@ -55,38 +73,40 @@ return linearToSrgb(rgb);
 float psY(VSOut i):SV_Target{
 uint texW,texH;
 srcTex.GetDimensions(texW,texH);
+uint2 ori=orientedDim(texW,texH);
 float3 rgb;
-if(texW==uint(dstWidth)&&texH==uint(dstHeight)){rgb=toSrgb(srcTex.Load(int3(int2(i.pos.xy),0)).rgb);}
-else{float2 uv=i.pos.xy/float2(dstWidth,dstHeight);rgb=toSrgb(srcTex.SampleLevel(srcSampler,uv,0).rgb);}
+if(ori.x==uint(dstWidth)&&ori.y==uint(dstHeight)){rgb=toSrgb(srcTex.Load(int3(mapSrcCoord(int2(i.pos.xy),texW,texH),0)).rgb);}
+else{float2 uv=mapSrcUv(i.pos.xy/float2(dstWidth,dstHeight));rgb=toSrgb(srcTex.SampleLevel(srcSampler,uv,0).rgb);}
 return saturate((16.0+219.0*dot(rgb,float3(0.2126,0.7152,0.0722)))/255.0);
 }
 float2 psUV(VSOut i):SV_Target{
 uint texW,texH;
 srcTex.GetDimensions(texW,texH);
+uint2 ori=orientedDim(texW,texH);
 float3 rgb;
-if(texW!=uint(dstWidth)||texH!=uint(dstHeight)){
+if(ori.x!=uint(dstWidth)||ori.y!=uint(dstHeight)){
 float2 invDst=1.0/float2(dstWidth,dstHeight);
 float2 base=float2(2.0,2.0)*floor(i.pos.xy);
-float3 rgbL=toSrgb(srcTex.SampleLevel(srcSampler,(base+float2(0.0,1.0))*invDst,0).rgb);
-float3 rgbR=toSrgb(srcTex.SampleLevel(srcSampler,(base+float2(1.0,1.0))*invDst,0).rgb);
+float3 rgbL=toSrgb(srcTex.SampleLevel(srcSampler,mapSrcUv((base+float2(0.0,1.0))*invDst),0).rgb);
+float3 rgbR=toSrgb(srcTex.SampleLevel(srcSampler,mapSrcUv((base+float2(1.0,1.0))*invDst),0).rgb);
 rgb=0.5*(rgbL+rgbR);
 }else if(mode==0u){
-float2 inv=1.0/float2(texW,texH);
+float2 inv=1.0/float2(ori.x,ori.y);
 float2 base=float2(2.0,2.0)*floor(i.pos.xy);
-float3 rgbL=srcTex.SampleLevel(srcSampler,(base+float2(0.0,1.0))*inv,0).rgb;
-float3 rgbR=srcTex.SampleLevel(srcSampler,(base+float2(1.0,1.0))*inv,0).rgb;
+float3 rgbL=srcTex.SampleLevel(srcSampler,mapSrcUv((base+float2(0.0,1.0))*inv),0).rgb;
+float3 rgbR=srcTex.SampleLevel(srcSampler,mapSrcUv((base+float2(1.0,1.0))*inv),0).rgb;
 rgb=0.5*(rgbL+rgbR);
 }else{
 int2 p=2*int2(i.pos.xy);
-int maxX=int(texW)-1;
-int maxY=int(texH)-1;
+int maxX=int(ori.x)-1;
+int maxY=int(ori.y)-1;
 int x0=max(p.x-1,0);
 int x1=min(p.x,maxX);
 int x2=min(p.x+1,maxX);
 int y0=min(p.y,maxY);
 int y1=min(p.y+1,maxY);
-float3 r0=0.25*toSrgb(srcTex.Load(int3(x0,y0,0)).rgb)+0.50*toSrgb(srcTex.Load(int3(x1,y0,0)).rgb)+0.25*toSrgb(srcTex.Load(int3(x2,y0,0)).rgb);
-float3 r1=0.25*toSrgb(srcTex.Load(int3(x0,y1,0)).rgb)+0.50*toSrgb(srcTex.Load(int3(x1,y1,0)).rgb)+0.25*toSrgb(srcTex.Load(int3(x2,y1,0)).rgb);
+float3 r0=0.25*toSrgb(srcTex.Load(int3(mapSrcCoord(int2(x0,y0),texW,texH),0)).rgb)+0.50*toSrgb(srcTex.Load(int3(mapSrcCoord(int2(x1,y0),texW,texH),0)).rgb)+0.25*toSrgb(srcTex.Load(int3(mapSrcCoord(int2(x2,y0),texW,texH),0)).rgb);
+float3 r1=0.25*toSrgb(srcTex.Load(int3(mapSrcCoord(int2(x0,y1),texW,texH),0)).rgb)+0.50*toSrgb(srcTex.Load(int3(mapSrcCoord(int2(x1,y1),texW,texH),0)).rgb)+0.25*toSrgb(srcTex.Load(int3(mapSrcCoord(int2(x2,y1),texW,texH),0)).rgb);
 rgb=0.5*(r0+r1);
 }
 float cb=(128.0+224.0*dot(rgb,float3(-0.114572,-0.385428,0.5)))/255.0;
@@ -94,7 +114,9 @@ float cr=(128.0+224.0*dot(rgb,float3(0.5,-0.454153,-0.045847)))/255.0;
 return saturate(float2(cb,cr));
 }
 float4 psTonemap(VSOut i):SV_Target{
-float3 rgb=toSrgb(srcTex.Load(int3(int2(i.pos.xy),0)).rgb);
+uint texW,texH;
+srcTex.GetDimensions(texW,texH);
+float3 rgb=toSrgb(srcTex.Load(int3(mapSrcCoord(int2(i.pos.xy),texW,texH),0)).rgb);
 return float4(rgb,1.0);
 }
 float3 srgbToLinear(float3 c){
@@ -126,33 +148,35 @@ return linearToPq(nits2020);
 float psYP010(VSOut i):SV_Target{
 uint texW,texH;
 srcTex.GetDimensions(texW,texH);
+uint2 ori=orientedDim(texW,texH);
 float3 pq;
-if(texW==uint(dstWidth)&&texH==uint(dstHeight)){pq=toPq2020(srcTex.Load(int3(int2(i.pos.xy),0)).rgb);}
-else{float2 uv=i.pos.xy/float2(dstWidth,dstHeight);pq=toPq2020(srcTex.SampleLevel(srcSampler,uv,0).rgb);}
+if(ori.x==uint(dstWidth)&&ori.y==uint(dstHeight)){pq=toPq2020(srcTex.Load(int3(mapSrcCoord(int2(i.pos.xy),texW,texH),0)).rgb);}
+else{float2 uv=mapSrcUv(i.pos.xy/float2(dstWidth,dstHeight));pq=toPq2020(srcTex.SampleLevel(srcSampler,uv,0).rgb);}
 float y10=round(clamp(64.0+876.0*dot(pq,float3(0.2627,0.6780,0.0593)),64.0,940.0));
 return (y10*64.0)/65535.0;
 }
 float2 psUVP010(VSOut i):SV_Target{
 uint texW,texH;
 srcTex.GetDimensions(texW,texH);
+uint2 ori=orientedDim(texW,texH);
 float3 pq;
-if(texW!=uint(dstWidth)||texH!=uint(dstHeight)){
+if(ori.x!=uint(dstWidth)||ori.y!=uint(dstHeight)){
 float2 invDst=1.0/float2(dstWidth,dstHeight);
 float2 base=float2(2.0,2.0)*floor(i.pos.xy);
-float3 pqL=toPq2020(srcTex.SampleLevel(srcSampler,(base+float2(0.0,1.0))*invDst,0).rgb);
-float3 pqR=toPq2020(srcTex.SampleLevel(srcSampler,(base+float2(1.0,1.0))*invDst,0).rgb);
+float3 pqL=toPq2020(srcTex.SampleLevel(srcSampler,mapSrcUv((base+float2(0.0,1.0))*invDst),0).rgb);
+float3 pqR=toPq2020(srcTex.SampleLevel(srcSampler,mapSrcUv((base+float2(1.0,1.0))*invDst),0).rgb);
 pq=0.5*(pqL+pqR);
 }else{
 int2 p=2*int2(i.pos.xy);
-int maxX=int(texW)-1;
-int maxY=int(texH)-1;
+int maxX=int(ori.x)-1;
+int maxY=int(ori.y)-1;
 int x0=max(p.x-1,0);
 int x1=min(p.x,maxX);
 int x2=min(p.x+1,maxX);
 int y0=min(p.y,maxY);
 int y1=min(p.y+1,maxY);
-float3 r0=0.25*toPq2020(srcTex.Load(int3(x0,y0,0)).rgb)+0.50*toPq2020(srcTex.Load(int3(x1,y0,0)).rgb)+0.25*toPq2020(srcTex.Load(int3(x2,y0,0)).rgb);
-float3 r1=0.25*toPq2020(srcTex.Load(int3(x0,y1,0)).rgb)+0.50*toPq2020(srcTex.Load(int3(x1,y1,0)).rgb)+0.25*toPq2020(srcTex.Load(int3(x2,y1,0)).rgb);
+float3 r0=0.25*toPq2020(srcTex.Load(int3(mapSrcCoord(int2(x0,y0),texW,texH),0)).rgb)+0.50*toPq2020(srcTex.Load(int3(mapSrcCoord(int2(x1,y0),texW,texH),0)).rgb)+0.25*toPq2020(srcTex.Load(int3(mapSrcCoord(int2(x2,y0),texW,texH),0)).rgb);
+float3 r1=0.25*toPq2020(srcTex.Load(int3(mapSrcCoord(int2(x0,y1),texW,texH),0)).rgb)+0.50*toPq2020(srcTex.Load(int3(mapSrcCoord(int2(x1,y1),texW,texH),0)).rgb)+0.25*toPq2020(srcTex.Load(int3(mapSrcCoord(int2(x2,y1),texW,texH),0)).rgb);
 pq=0.5*(r0+r1);
 }
 float cb10=round(clamp(512.0+896.0*dot(pq,float3(-0.139630,-0.360370,0.5)),64.0,960.0));
@@ -183,6 +207,17 @@ bool compileHlsl(const char* entry, const char* target, ComPtr<ID3DBlob>& blob) 
     return SUCCEEDED(hr) && blob;
 }
 } // namespace
+
+bool Desktop::createOutputViews() {
+    D3D11_RENDER_TARGET_VIEW_DESC view{};
+    view.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+    view.Format = hdrOutput_ ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R8_UNORM;
+    if (FAILED(device_->CreateRenderTargetView(surface_.Get(), &view, &yRtv_))) return false;
+    view.Format = hdrOutput_ ? DXGI_FORMAT_R16G16_UNORM : DXGI_FORMAT_R8G8_UNORM;
+    if (FAILED(device_->CreateRenderTargetView(surface_.Get(), &view, &uvRtv_))) return false;
+    colorConvertMode_ = hdrOutput_ ? "hlsl_bt2020_pq" : "hlsl_bt709";
+    return true;
+}
 
 bool Desktop::initNv12Shader() {
     auto resetNv12Only = [&]() {
@@ -228,18 +263,7 @@ bool Desktop::initNv12Shader() {
         return false;
     }
 
-    D3D11_RENDER_TARGET_VIEW_DESC yDesc{};
-    yDesc.Format = hdrOutput_ ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R8_UNORM;
-    yDesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
-    if (FAILED(device_->CreateRenderTargetView(surface_.Get(), &yDesc, &yRtv_))) {
-        resetNv12Only();
-        return false;
-    }
-
-    D3D11_RENDER_TARGET_VIEW_DESC uvDesc{};
-    uvDesc.Format = hdrOutput_ ? DXGI_FORMAT_R16G16_UNORM : DXGI_FORMAT_R8G8_UNORM;
-    uvDesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
-    if (FAILED(device_->CreateRenderTargetView(surface_.Get(), &uvDesc, &uvRtv_))) {
+    if (!createOutputViews()) {
         resetNv12Only();
         return false;
     }
@@ -264,8 +288,11 @@ bool Desktop::initNv12Shader() {
         resetNv12Only();
         return false;
     }
-    colorConvertMode_ = hdrOutput_ ? "hlsl_bt2020_pq" : "hlsl_bt709";
     return true;
+}
+
+bool Desktop::canRotateDxgi() const {
+    return fullscreenVs_ && tonemapPs_ && colorParamsCb_;
 }
 
 bool Desktop::initVideoProcessorFallback(UINT srcWidth, UINT srcHeight, std::string* err) {
@@ -310,26 +337,34 @@ bool Desktop::initVideoProcessorFallback(UINT srcWidth, UINT srcHeight, std::str
     return true;
 }
 
-ID3D11Texture2D* Desktop::tonemapToBgra(ID3D11Texture2D* texture, const D3D11_TEXTURE2D_DESC& srcDesc) {
-    if (!ensureCompositedSurface(srcDesc.Width, srcDesc.Height)) return nullptr;
-    if (texture == composited_.Get()) return composited_.Get();
-    if (srcDesc.Format == DXGI_FORMAT_B8G8R8A8_UNORM) {
+ID3D11Texture2D* Desktop::tonemapToBgra(ID3D11Texture2D* texture, const D3D11_TEXTURE2D_DESC& srcDesc,
+                                        DXGI_MODE_ROTATION rotation) {
+    const uint32_t quarterTurns = dxgiRotationQuarterTurns(static_cast<uint32_t>(rotation));
+    if (texture == composited_.Get()) return quarterTurns == 0u ? composited_.Get() : nullptr;
+    const FrameDims dst = dxgiOrientedDims(static_cast<int>(srcDesc.Width), static_cast<int>(srcDesc.Height),
+                                           static_cast<uint32_t>(rotation));
+    if (dst.width <= 0 || dst.height <= 0) return nullptr;
+    if (!ensureCompositedSurface(static_cast<UINT>(dst.width), static_cast<UINT>(dst.height))) return nullptr;
+    if (quarterTurns == 0u && srcDesc.Format == DXGI_FORMAT_B8G8R8A8_UNORM) {
         context_->CopyResource(composited_.Get(), texture);
         return composited_.Get();
     }
     if (!fullscreenVs_ || !tonemapPs_ || !colorParamsCb_ || !compositedRtv_) {
         return nullptr;
     }
-    ID3D11ShaderResourceView* srv = resolveSourceSrv(texture, srcDesc, nullptr);
+    ComPtr<ID3D11ShaderResourceView> transientSrv;
+    const bool owned = texture == lastFrame_.Get() || texture == capturedFrame_.Get();
+    ID3D11ShaderResourceView* srv = resolveSourceSrv(texture, srcDesc, nullptr, owned ? nullptr : &transientSrv);
     if (!srv) return nullptr;
     const DXGI_FORMAT viewFormat = resolveSrvFormat(srcDesc.Format);
     const ColorParams params{resolveColorMode(viewFormat, hdr_), sdrWhiteScale_,
-                             static_cast<float>(srcDesc.Width), static_cast<float>(srcDesc.Height)};
+                             static_cast<float>(dst.width), static_cast<float>(dst.height),
+                             quarterTurns, {0u, 0u, 0u}};
     context_->UpdateSubresource(colorParamsCb_.Get(), 0, nullptr, &params, 0, 0);
 
     ID3D11Buffer* cb = colorParamsCb_.Get();
     ID3D11RenderTargetView* rtv = compositedRtv_.Get();
-    D3D11_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(srcDesc.Width), static_cast<float>(srcDesc.Height), 0.0f, 1.0f};
+    D3D11_VIEWPORT vp{0.0f, 0.0f, static_cast<float>(dst.width), static_cast<float>(dst.height), 0.0f, 1.0f};
     context_->IASetInputLayout(nullptr);
     context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     context_->RSSetState(rasterizer_.Get());
@@ -351,12 +386,14 @@ ID3D11Texture2D* Desktop::tonemapToBgra(ID3D11Texture2D* texture, const D3D11_TE
 }
 
 ID3D11ShaderResourceView* Desktop::resolveSourceSrv(ID3D11Texture2D* texture,
-    const D3D11_TEXTURE2D_DESC& srcDesc, std::string* err) {
+    const D3D11_TEXTURE2D_DESC& srcDesc, std::string* err,
+    ComPtr<ID3D11ShaderResourceView>* transientOut) {
     if (texture == composited_.Get() && compositedSrv_) {
         return compositedSrv_.Get();
     }
     const DXGI_FORMAT viewFormat = resolveSrvFormat(srcDesc.Format);
-    if (texture == cachedSrcTex_.Get() && viewFormat == cachedSrcFormat_ && cachedSrcSrv_) {
+    if (texture == lastFrame_.Get() && lastFrameSrv_) return lastFrameSrv_.Get();
+    if (!transientOut && texture == cachedSrcTex_.Get() && viewFormat == cachedSrcFormat_ && cachedSrcSrv_) {
         return cachedSrcSrv_.Get();
     }
     if ((srcDesc.BindFlags & D3D11_BIND_SHADER_RESOURCE) != 0) {
@@ -370,6 +407,14 @@ ID3D11ShaderResourceView* Desktop::resolveSourceSrv(ID3D11Texture2D* texture,
         }
         ComPtr<ID3D11ShaderResourceView> srv;
         if (SUCCEEDED(device_->CreateShaderResourceView(texture, descPtr, &srv))) {
+            if (texture == lastFrame_.Get()) {
+                lastFrameSrv_ = std::move(srv);
+                return lastFrameSrv_.Get();
+            }
+            if (transientOut) {
+                *transientOut = std::move(srv);
+                return transientOut->Get();
+            }
             cachedSrcTex_ = texture;
             cachedSrcFormat_ = viewFormat;
             cachedSrcSrv_ = std::move(srv);
@@ -403,7 +448,7 @@ ID3D11ShaderResourceView* Desktop::resolveSourceSrv(ID3D11Texture2D* texture,
     return srvScratchView_.Get();
 }
 
-bool Desktop::convertWithShader(ID3D11Texture2D* texture, std::string* err) {
+bool Desktop::convertWithShader(ID3D11Texture2D* texture, DXGI_MODE_ROTATION rotation, std::string* err) {
     D3D11_TEXTURE2D_DESC srcDesc{};
     texture->GetDesc(&srcDesc);
 
@@ -412,7 +457,8 @@ bool Desktop::convertWithShader(ID3D11Texture2D* texture, std::string* err) {
 
     const DXGI_FORMAT viewFormat = resolveSrvFormat(srcDesc.Format);
     const ColorParams params{resolveColorMode(viewFormat, hdr_), sdrWhiteScale_,
-                             static_cast<float>(width_), static_cast<float>(height_)};
+                             static_cast<float>(width_), static_cast<float>(height_),
+                             dxgiRotationQuarterTurns(static_cast<uint32_t>(rotation)), {0u, 0u, 0u}};
     context_->UpdateSubresource(colorParamsCb_.Get(), 0, nullptr, &params, 0, 0);
 
     ID3D11Buffer* cb = colorParamsCb_.Get();
@@ -450,7 +496,7 @@ bool Desktop::convertWithShader(ID3D11Texture2D* texture, std::string* err) {
     return true;
 }
 
-bool Desktop::convert(ID3D11Texture2D* texture, std::string* err) {
+bool Desktop::convert(ID3D11Texture2D* texture, std::string* err, DXGI_MODE_ROTATION rotation) {
     if (texture != capturedFrame_.Get()) {
         D3D11_TEXTURE2D_DESC desc{};
         texture->GetDesc(&desc);
@@ -463,21 +509,29 @@ bool Desktop::convert(ID3D11Texture2D* texture, std::string* err) {
             ComPtr<ID3D11Texture2D> captured;
             if (!setHrError(device_->CreateTexture2D(&desc, nullptr, &captured), "Create captured desktop texture", err))
                 return false;
+            if (cachedSrcTex_.Get() == capturedFrame_.Get()) {
+                cachedSrcSrv_.Reset();
+                cachedSrcTex_.Reset();
+                cachedSrcFormat_ = DXGI_FORMAT_UNKNOWN;
+            }
             capturedFrame_ = std::move(captured);
         }
         context_->CopyResource(capturedFrame_.Get(), texture);
+        capturedRotation_ = rotation;
         texture = capturedFrame_.Get();
     }
     if (yRtv_ && uvRtv_ && fullscreenVs_ && yPs_ && uvPs_ && colorParamsCb_) {
-        return convertWithShader(texture, err);
+        return convertWithShader(texture, rotation, err);
     }
     D3D11_TEXTURE2D_DESC srcDesc{};
     texture->GetDesc(&srcDesc);
     const DXGI_FORMAT viewFormat = resolveSrvFormat(srcDesc.Format);
-    if (resolveColorMode(viewFormat, hdr_) != 0 || srcDesc.Format != DXGI_FORMAT_B8G8R8A8_UNORM) {
-        ID3D11Texture2D* mapped = tonemapToBgra(texture, srcDesc);
+    const bool needsTonemap = resolveColorMode(viewFormat, hdr_) != 0 || srcDesc.Format != DXGI_FORMAT_B8G8R8A8_UNORM;
+    const bool needsRotate = dxgiRotationQuarterTurns(static_cast<uint32_t>(rotation)) != 0u;
+    if (needsTonemap || needsRotate) {
+        ID3D11Texture2D* mapped = tonemapToBgra(texture, srcDesc, rotation);
         if (!mapped) {
-            if (err) *err = "Tone-map HDR desktop texture failed";
+            if (err) *err = needsRotate ? "Rotate desktop texture failed" : "Tone-map HDR desktop texture failed";
             return false;
         }
         texture = mapped;

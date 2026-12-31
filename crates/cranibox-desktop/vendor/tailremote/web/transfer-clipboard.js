@@ -568,6 +568,11 @@ export function installClipboard({
     const sig = textSig(text);
     if (consumeExpectedEcho(sig, cur)) return;
     clearPendingEchoes();
+    if (!text) {
+      remoteOwnsClipboard = false;
+      lastLocalSig = null;
+      return;
+    }
     remoteOwnsClipboard = true;
     leftSinceRemoteOwnership = Boolean(document.hidden || (typeof document.hasFocus === 'function' && !document.hasFocus()));
     pendingClipboardWrite = { text, version, sessKey: cur };

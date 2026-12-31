@@ -2,6 +2,7 @@
 #define TAILHTTP_H
 
 #include <stdbool.h>
+#include <openssl/types.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -27,6 +28,8 @@ typedef struct {
     size_t header_count;
     int64_t content_length;
     bool chunked;
+    bool is_tls;
+    char auth_id[33];
     char *body;
     size_t body_len;
 } tailhttp_req_t;
@@ -35,7 +38,7 @@ typedef struct tailhttp_conn tailhttp_conn_t;
 typedef struct tailhttp_server tailhttp_server_t;
 
 typedef bool (*tailhttp_body_chunk_cb)(const uint8_t *data, size_t len, void *userdata);
-typedef void (*tailhttp_handler_cb)(tailhttp_conn_t *conn, const tailhttp_req_t *req, void *userdata);
+typedef void (*tailhttp_handler_cb)(tailhttp_conn_t *conn, tailhttp_req_t *req, void *userdata);
 typedef bool (*tailhttp_is_streaming_cb)(const tailhttp_req_t *req, void *userdata);
 
 typedef struct {
@@ -44,6 +47,7 @@ typedef struct {
     tailhttp_handler_cb on_request;
     tailhttp_is_streaming_cb is_streaming;
     void *userdata;
+    SSL_CTX *tls;
 } tailhttp_config_t;
 
 tailhttp_server_t *tailhttp_create(const tailhttp_config_t *cfg);

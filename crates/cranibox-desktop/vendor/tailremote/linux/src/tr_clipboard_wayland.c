@@ -5,6 +5,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -27,6 +28,59 @@ enum {
 
 static const char wlr_manager[] = "zwlr_data_control_manager_v1";
 static const char ext_manager[] = "ext_data_control_manager_v1";
+
+static pthread_mutex_t g_backend_mu = PTHREAD_MUTEX_INITIALIZER;
+static const tr_clipboard_backend_t *g_backend_ops = NULL;
+static void *g_backend_ctx = NULL;
+
+static pthread_mutex_t g_change_mu = PTHREAD_MUTEX_INITIALIZER;
+static void (*g_change_cb)(void *ctx) = NULL;
+static void *g_change_ctx = NULL;
+
+void tr_clipboard_set_backend(const tr_clipboard_backend_t *ops, void *ctx) {
+    pthread_mutex_lock(&g_backend_mu);
+    g_backend_ops = ops;
+    g_backend_ctx = ctx;
+    pthread_mutex_unlock(&g_backend_mu);
+}
+
+static void get_backend(const tr_clipboard_backend_t **ops_out, void **ctx_out) {
+    pthread_mutex_lock(&g_backend_mu);
+    *ops_out = g_backend_ops;
+    *ctx_out = g_backend_ctx;
+    pthread_mutex_unlock(&g_backend_mu);
+}
+
+bool tr_clipboard_has_event_backend(void) {
+    const tr_clipboard_backend_t *ops = NULL;
+    void *ctx = NULL;
+    get_backend(&ops, &ctx);
+    return ops && ops->is_active && ops->is_active(ctx);
+}
+
+void tr_clipboard_set_change_cb(void (*cb)(void *ctx), void *ctx) {
+    pthread_mutex_lock(&g_change_mu);
+    g_change_cb = cb;
+    g_change_ctx = ctx;
+    pthread_mutex_unlock(&g_change_mu);
+}
+
+void tr_clipboard_clear_change_cb(void (*cb)(void *ctx), void *ctx) {
+    pthread_mutex_lock(&g_change_mu);
+    if (g_change_cb == cb && g_change_ctx == ctx) {
+        g_change_cb = NULL;
+        g_change_ctx = NULL;
+    }
+    pthread_mutex_unlock(&g_change_mu);
+}
+
+void tr_clipboard_notify_changed(void) {
+    pthread_mutex_lock(&g_change_mu);
+    if (g_change_cb) {
+        g_change_cb(g_change_ctx);
+    }
+    pthread_mutex_unlock(&g_change_mu);
+}
 
 struct clipboard_globals {
     bool wlr, ext;
@@ -173,12 +227,21 @@ static bool mime_list_contains(const char *list, const char *target) {
     return false;
 }
 
-int tr_clipboard_read(char *mime_out, size_t mime_cap, uint8_t **data_out, size_t *len_out) {
+int tr_clipboard_read_ex(char *mime_out, size_t mime_cap, uint8_t **data_out,
+                         size_t *len_out, tr_clipboard_info_t *info) {
+    if (info) *info = (tr_clipboard_info_t){0};
     if (!data_out || !len_out) {
         return -1;
     }
     *data_out = NULL;
     *len_out = 0;
+
+    const tr_clipboard_backend_t *ops = NULL;
+    void *ctx = NULL;
+    get_backend(&ops, &ctx);
+    if (ops && ops->is_active && ops->read && ops->is_active(ctx)) {
+        return ops->read(ctx, mime_out, mime_cap, data_out, len_out, info);
+    }
 
     /* Probe advertised MIME types first */
     const char *list_argv[] = { "wl-paste", "--list-types", NULL };
@@ -248,12 +311,25 @@ int tr_clipboard_read(char *mime_out, size_t mime_cap, uint8_t **data_out, size_
     return rc;
 }
 
+int tr_clipboard_read(char *mime_out, size_t mime_cap, uint8_t **data_out, size_t *len_out) {
+    return tr_clipboard_read_ex(mime_out, mime_cap, data_out, len_out, NULL);
+}
+
 int tr_clipboard_write(const char *mime, const uint8_t *data, size_t len) {
     if (!data && len > 0) {
         return -1;
     }
     if (len > TR_CLIP_MAX_BYTES) {
         return -1;
+    }
+
+    const tr_clipboard_backend_t *ops = NULL;
+    void *ctx = NULL;
+    get_backend(&ops, &ctx);
+    if (ops && ops->is_active && ops->write && ops->is_active(ctx)) {
+        if (ops->write(ctx, mime, data, len) == 0) {
+            return 0;
+        }
     }
 
     char mime_buf[128];
@@ -367,4 +443,20 @@ int tr_clipboard_write(const char *mime, const uint8_t *data, size_t len) {
     int64_t rem = deadline - monotonic_ms();
     reap_child_with_timeout(pid, rem > 100 ? (int)rem : 100, &exit_code);
     return (exit_code == 0) ? 0 : -1;
+}
+
+int tr_clipboard_write_html(const char *html, size_t html_len,
+                            const char *fallback_text, size_t text_len) {
+    if (!html || html_len > TR_CLIP_MAX_BYTES || text_len > TR_CLIP_MAX_BYTES) {
+        return -1;
+    }
+    const tr_clipboard_backend_t *ops = NULL;
+    void *ctx = NULL;
+    get_backend(&ops, &ctx);
+    if (ops && ops->is_active && ops->write_html && ops->is_active(ctx)) {
+        if (ops->write_html(ctx, html, html_len, fallback_text, text_len) == 0) {
+            return 0;
+        }
+    }
+    return tr_clipboard_write("text/html", (const uint8_t *)html, html_len);
 }

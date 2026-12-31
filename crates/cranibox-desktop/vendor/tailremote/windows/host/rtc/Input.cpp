@@ -8,7 +8,6 @@
 
 namespace tv {
 namespace {
-constexpr uint8_t kControlLeftScan = 0x1Du;
 constexpr uint8_t kPauseSlot = 0xFEu;
 constexpr uint8_t kHangulSlot = 0x7Fu;
 constexpr uint8_t kHanjaSlot = 0xFFu;
@@ -86,7 +85,7 @@ uint8_t scanCode(std::string_view code) {
     }
     return 0;
 }
-constexpr unsigned kMouseButtonCount = 5;
+constexpr unsigned kMouseButtonCount = TR_WIRE_MOUSE_BUTTON_COUNT;
 constexpr DWORD downFlags[kMouseButtonCount] = {
     MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XDOWN,
 };
@@ -94,30 +93,21 @@ constexpr DWORD upFlags[kMouseButtonCount] = {
     MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_XUP, MOUSEEVENTF_XUP,
 };
 constexpr DWORD buttonData[kMouseButtonCount] = {0, 0, 0, XBUTTON1, XBUTTON2};
-uint16_t readLE16(const uint8_t* p) {
-    return static_cast<uint16_t>(p[0]) | static_cast<uint16_t>(static_cast<uint16_t>(p[1]) << 8);
-}
-uint32_t readLE32(const uint8_t* p) {
-    return static_cast<uint32_t>(p[0])
-        | (static_cast<uint32_t>(p[1]) << 8)
-        | (static_cast<uint32_t>(p[2]) << 16)
-        | (static_cast<uint32_t>(p[3]) << 24);
-}
-float readLEFloat(const uint8_t* p) {
-    const uint32_t bits = readLE32(p);
-    float value = 0.0f;
-    std::memcpy(&value, &bits, sizeof(value));
-    return value;
-}
+
 LONG normCoord(double norm, LONG lo, LONG hi, int origin, int extent) {
-    const double clamped = std::isfinite(norm) ? std::clamp(norm, 0.0, 1.0) : 0.0;
-    const double pixel = static_cast<double>(lo) + clamped * static_cast<double>(std::max<LONG>(0, hi - lo - 1));
+    const double clamped = tr_wire_clamp_norm(norm);
+    const double span = (hi > lo) ? static_cast<double>(hi - lo - 1) : 0.0;
+    const double pixel = static_cast<double>(lo) + clamped * std::max(0.0, span);
     const double vOrigin = static_cast<double>(GetSystemMetrics(origin));
     const double vExtent = static_cast<double>(std::max(1, GetSystemMetrics(extent)));
-    const double mapped = std::clamp(((pixel - vOrigin) + 0.5) * 65536.0 / vExtent, 0.0, 65535.0);
+    const double rawMapped = ((pixel - vOrigin) + 0.5) * 65536.0 / vExtent;
+    const double mapped = tr_wire_f64_finite(rawMapped) ? std::clamp(rawMapped, 0.0, 65535.0) : 0.0;
     return static_cast<LONG>(std::lround(mapped));
 }
+
 LONG stepAxis(double& acc, double delta) {
+    if (!tr_wire_f64_finite(delta)) return 0;
+    if (!tr_wire_f64_finite(acc)) acc = 0.0;
     constexpr double kEps = 1e-5;
     const double clamped = std::clamp(delta, -2000.0, 2000.0);
     if ((acc > 0.0 && clamped < 0.0) || (acc < 0.0 && clamped > 0.0)) {
@@ -132,6 +122,22 @@ LONG stepAxis(double& acc, double delta) {
     return whole;
 }
 }
+
+const tr_input_state_ops_t Input::kStateOps = {
+    &Input::onStateKey,
+    &Input::onStateMouseButton,
+    nullptr,
+};
+
+void Input::onStateKey(void* ctx, uint8_t key, bool down) {
+    static_cast<Input*>(ctx)->sendKey(key, !down);
+}
+
+void Input::onStateMouseButton(void* ctx, uint8_t button, bool down) {
+    if (button >= kMouseButtonCount) return;
+    static_cast<Input*>(ctx)->mouse(down ? downFlags[button] : upFlags[button], 0, 0, buttonData[button]);
+}
+
 void Input::sendInputs(UINT count, INPUT* events) {
     if (sink_) {
         sink_(sinkCtx_, count, events);
@@ -144,22 +150,14 @@ void Input::sendInputs(UINT count, INPUT* events) {
         SendInput(count, events, sizeof(INPUT));
     }
 }
+
 void Input::mouse(DWORD flags, LONG x, LONG y, DWORD data) {
     INPUT e{};
     e.type = INPUT_MOUSE;
     e.mi = {x, y, data, flags, 0, 0};
     sendInputs(1, &e);
 }
-void Input::mouseButton(uint8_t button, bool down) {
-    const uint8_t mask = static_cast<uint8_t>(1u << button);
-    if (down && !(buttons_ & mask)) {
-        buttons_ |= mask;
-        mouse(downFlags[button], 0, 0, buttonData[button]);
-    } else if (!down && (buttons_ & mask)) {
-        buttons_ &= static_cast<uint8_t>(~mask);
-        mouse(upFlags[button], 0, 0, buttonData[button]);
-    }
-}
+
 void Input::sendKey(uint8_t encoded, bool up) {
     INPUT e{};
     e.type = INPUT_KEYBOARD;
@@ -174,67 +172,44 @@ void Input::sendKey(uint8_t encoded, bool up) {
     }
     sendInputs(1, &e);
 }
-bool Input::isKeyHeld(uint8_t encoded) const {
-    return (keys_[encoded >> 6u] & (1ULL << (encoded & 63u))) != 0;
-}
-void Input::releaseMagnifyCtrl() {
-    if (magnifySynthCtrl_) {
-        magnifySynthCtrl_ = false;
-        if (!isKeyHeld(kControlLeftScan)) {
-            sendKey(kControlLeftScan, true);
-        }
-    }
-}
+
 void Input::handleKey(std::string_view code, bool down) {
     const uint8_t encoded = scanCode(code);
     if (!encoded) return;
-    const uint64_t bit = 1ULL << (encoded & 63u);
-    uint64_t& word = keys_[encoded >> 6u];
-    if (down) {
-        if (encoded == kControlLeftScan && magnifySynthCtrl_) {
-            magnifySynthCtrl_ = false;
-        }
-        sendKey(encoded, false);
-        word |= bit;
-    } else if (word & bit) {
-        word &= ~bit;
-        sendKey(encoded, true);
-    }
+    tr_input_state_key(&state_, encoded, down, &kStateOps, this);
 }
+
 void Input::handleWheel(double dxRaw, double dyRaw) {
-    if (!std::isfinite(dxRaw) || !std::isfinite(dyRaw)) return;
+    if (!tr_wire_f64_finite(dxRaw) || !tr_wire_f64_finite(dyRaw)) return;
     const LONG dy = stepAxis(wheelY_, -dyRaw);
     const LONG dx = stepAxis(wheelX_, dxRaw);
     if (dy) mouse(MOUSEEVENTF_WHEEL, 0, 0, static_cast<DWORD>(dy));
     if (dx) mouse(MOUSEEVENTF_HWHEEL, 0, 0, static_cast<DWORD>(dx));
 }
+
 void Input::handleMagnify(uint8_t phase, bool hasPos, double x, double y, double amount) {
-    if (phase == 2) {
-        releaseMagnifyCtrl();
-        magnifyActive_ = false;
+    if (phase == TR_WIRE_MAGNIFY_END) {
+        tr_input_state_magnify(&state_, phase, &kStateOps, this);
         magnifyAccum_ = 0.0;
         return;
     }
-    if (phase != 0 && phase != 1) return;
-    if (hasPos && std::isfinite(x) && std::isfinite(y)) {
+    if (phase != TR_WIRE_MAGNIFY_BEGIN && phase != TR_WIRE_MAGNIFY_CHANGE) return;
+    if (hasPos && tr_wire_f64_finite(x) && tr_wire_f64_finite(y)) {
         mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
             normCoord(x, bounds_.left, bounds_.right, SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN),
             normCoord(y, bounds_.top, bounds_.bottom, SM_YVIRTUALSCREEN, SM_CYVIRTUALSCREEN));
     }
-    if (phase == 0) {
+    if (phase == TR_WIRE_MAGNIFY_BEGIN) {
         magnifyAccum_ = 0.0;
     }
-    magnifyActive_ = true;
-    if (!magnifySynthCtrl_ && !isKeyHeld(kControlLeftScan)) {
-        sendKey(kControlLeftScan, false);
-        magnifySynthCtrl_ = true;
-    }
-    if (std::isfinite(amount) && amount != 0.0) {
+    tr_input_state_magnify(&state_, phase, &kStateOps, this);
+    if (tr_wire_f64_finite(amount) && amount != 0.0) {
         const double scaled = std::clamp(amount, -4.0, 4.0) * kMagnifyWheelScale;
         const LONG delta = stepAxis(magnifyAccum_, scaled);
         if (delta) mouse(MOUSEEVENTF_WHEEL, 0, 0, static_cast<DWORD>(delta));
     }
 }
+
 void Input::setBounds(RECT bounds) {
     std::lock_guard lock(mutex_);
     if (!EqualRect(&bounds_, &bounds)) {
@@ -242,88 +217,72 @@ void Input::setBounds(RECT bounds) {
         bounds_ = bounds;
     }
 }
+
 void Input::receiveBinary(const uint8_t* data, size_t len) {
     if (!data || len == 0) return;
-    const uint8_t tag = data[0];
+    if (data[0] == TR_WIRE_OP_PEN) {
+        std::lock_guard lock(mutex_);
+        if (closed_) return;
+        if (!sink_ && syncDesktop()) {
+            stylus_.notifyDesktopChanged();
+        }
+        stylus_.handle(data, len, bounds_);
+        return;
+    }
+    tr_wire_input_t frame;
+    if (!tr_wire_parse_input(data, len, &frame)) return;
     std::lock_guard lock(mutex_);
     if (closed_) return;
     if (!sink_ && syncDesktop()) {
         stylus_.notifyDesktopChanged();
     }
-    switch (tag) {
-    case 0x01: { // mousemove: type(u8=1), mods(u8), x(u16), y(u16), seq(u32)
-        if (len != 10) return;
-        const uint16_t xRaw = readLE16(data + 2);
-        const uint16_t yRaw = readLE16(data + 4);
-        const uint32_t seq = readLE32(data + 6);
-        if (seq != 0) {
-            if (hasPointerSeq_ && static_cast<int32_t>(seq - lastPointerSeq_) <= 0) return;
-            lastPointerSeq_ = seq;
-            hasPointerSeq_ = true;
-        }
+    switch (frame.op) {
+    case TR_WIRE_OP_MOUSE_MOVE: {
+        const auto& m = frame.u.mouse_move;
+        if (!tr_input_state_mouse_move(&state_, m.seq, &kStateOps, this)) return;
         if (!stylus_.leaveHoverProximity()) return;
         mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
-            normCoord(static_cast<double>(xRaw) / 65535.0, bounds_.left, bounds_.right, SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN),
-            normCoord(static_cast<double>(yRaw) / 65535.0, bounds_.top, bounds_.bottom, SM_YVIRTUALSCREEN, SM_CYVIRTUALSCREEN));
+            normCoord(tr_wire_u16_to_norm(m.x), bounds_.left, bounds_.right, SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN),
+            normCoord(tr_wire_u16_to_norm(m.y), bounds_.top, bounds_.bottom, SM_YVIRTUALSCREEN, SM_CYVIRTUALSCREEN));
         break;
     }
-    case 0x02:   // mousedown: type(u8=2), mods(u8), button(u8), x(u16), y(u16), seq(u32)
-    case 0x03: { // mouseup:   type(u8=3), mods(u8), button(u8), x(u16), y(u16), seq(u32)
-        if (len != 11) return;
-        const uint8_t button = data[2];
-        if (button >= kMouseButtonCount) return;
-        const uint16_t xRaw = readLE16(data + 3);
-        const uint16_t yRaw = readLE16(data + 5);
-        const uint32_t seq = readLE32(data + 7);
-        if (seq != 0) {
-            if (!hasPointerSeq_ || static_cast<int32_t>(seq - lastPointerSeq_) > 0) {
-                lastPointerSeq_ = seq;
-                hasPointerSeq_ = true;
-            }
-        }
+    case TR_WIRE_OP_MOUSE_DOWN:
+    case TR_WIRE_OP_MOUSE_UP: {
+        const auto& b = frame.u.mouse_button;
+        if (!tr_input_state_begin_mouse_button(&state_, b.button, b.seq, &kStateOps, this)) return;
         stylus_.leaveProximity();
         mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
-            normCoord(static_cast<double>(xRaw) / 65535.0, bounds_.left, bounds_.right, SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN),
-            normCoord(static_cast<double>(yRaw) / 65535.0, bounds_.top, bounds_.bottom, SM_YVIRTUALSCREEN, SM_CYVIRTUALSCREEN));
-        mouseButton(button, tag == 0x02);
+            normCoord(tr_wire_u16_to_norm(b.x), bounds_.left, bounds_.right, SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN),
+            normCoord(tr_wire_u16_to_norm(b.y), bounds_.top, bounds_.bottom, SM_YVIRTUALSCREEN, SM_CYVIRTUALSCREEN));
+        tr_input_state_commit_mouse_button(&state_, b.button, b.down, &kStateOps, this);
         break;
     }
-    case 0x04: { // wheel: type(u8=4), mods(u8), flags(u8: bit0=pixel, bit1=hasCoords), x(u16), y(u16), dx(f32), dy(f32)
-        if (len != 15) return;
-        const uint8_t flags = data[2];
-        const uint16_t xRaw = readLE16(data + 3);
-        const uint16_t yRaw = readLE16(data + 5);
-        const float dxRaw = readLEFloat(data + 7);
-        const float dyRaw = readLEFloat(data + 11);
-        if (!std::isfinite(dxRaw) || !std::isfinite(dyRaw)) return;
+    case TR_WIRE_OP_WHEEL: {
+        const auto& w = frame.u.wheel;
         stylus_.leaveProximity();
-        if (flags & 0x02u) {
+        if (w.has_coords) {
             mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
-                normCoord(static_cast<double>(xRaw) / 65535.0, bounds_.left, bounds_.right, SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN),
-                normCoord(static_cast<double>(yRaw) / 65535.0, bounds_.top, bounds_.bottom, SM_YVIRTUALSCREEN, SM_CYVIRTUALSCREEN));
+                normCoord(tr_wire_u16_to_norm(w.x), bounds_.left, bounds_.right, SM_XVIRTUALSCREEN, SM_CXVIRTUALSCREEN),
+                normCoord(tr_wire_u16_to_norm(w.y), bounds_.top, bounds_.bottom, SM_YVIRTUALSCREEN, SM_CYVIRTUALSCREEN));
         }
-        const double scale = (flags & 0x01u) ? static_cast<double>(WHEEL_DELTA) / 100.0 : 1.0;
-        handleWheel(static_cast<double>(dxRaw) * scale, static_cast<double>(dyRaw) * scale);
+        const double scale = w.is_pixel ? static_cast<double>(WHEEL_DELTA) / 100.0 : 1.0;
+        handleWheel(static_cast<double>(w.dx) * scale, static_cast<double>(w.dy) * scale);
         break;
     }
-    case 0x05:   // keydown: type(u8=5), mods(u8), repeat(u8), codeLen(u8), utf8(code)
-    case 0x06: { // keyup:   type(u8=6), mods(u8), repeat(u8), codeLen(u8), utf8(code)
-        if (len < 4) return;
-        const uint8_t codeLen = data[3];
-        if (codeLen == 0 || len != static_cast<size_t>(4u + codeLen)) return;
-        std::string_view code(reinterpret_cast<const char*>(data + 4), codeLen);
-        handleKey(code, tag == 0x05);
+    case TR_WIRE_OP_KEY_DOWN:
+    case TR_WIRE_OP_KEY_UP: {
+        const auto& k = frame.u.key;
+        std::string_view code(reinterpret_cast<const char*>(k.code), k.code_len);
+        handleKey(code, k.down);
         break;
     }
-    case 0x07: { // text: type(u8=7), byteLen(u16le), utf8(text)
-        if (len < 3) return;
-        const uint16_t byteLen = readLE16(data + 1);
-        if (byteLen == 0 || len < static_cast<size_t>(3u + byteLen)) return;
-        const char* textPtr = reinterpret_cast<const char*>(data + 3);
-        const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, textPtr, static_cast<int>(byteLen), nullptr, 0);
+    case TR_WIRE_OP_TEXT: {
+        const auto& t = frame.u.text;
+        const char* textPtr = reinterpret_cast<const char*>(t.utf8);
+        const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, textPtr, static_cast<int>(t.byte_len), nullptr, 0);
         if (size <= 0) return;
         std::wstring chars(static_cast<size_t>(size), L'\0');
-        if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, textPtr, static_cast<int>(byteLen), chars.data(), size) <= 0) return;
+        if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, textPtr, static_cast<int>(t.byte_len), chars.data(), size) <= 0) return;
         for (wchar_t c : chars) {
             INPUT pair[2]{};
             for (auto& event : pair) {
@@ -336,46 +295,25 @@ void Input::receiveBinary(const uint8_t* data, size_t len) {
         }
         break;
     }
-    case 0x08: { // magnify: type(u8=8), phase(u8), flags(u8: bit0=hasPos), x(u16le), y(u16le), amount(f32le)
-        if (len != 11) return;
-        const uint8_t phase = data[1];
-        if (phase > 2) return;
-        const bool hasPos = (data[2] & 0x01u) != 0;
-        const uint16_t xRaw = readLE16(data + 3);
-        const uint16_t yRaw = readLE16(data + 5);
-        const float amount = readLEFloat(data + 7);
-        if (!std::isfinite(amount)) return;
+    case TR_WIRE_OP_MAGNIFY: {
+        const auto& m = frame.u.magnify;
         stylus_.leaveProximity();
-        handleMagnify(phase, hasPos,
-            static_cast<double>(xRaw) / 65535.0,
-            static_cast<double>(yRaw) / 65535.0,
-            static_cast<double>(amount));
+        handleMagnify(m.phase, m.has_pos,
+            tr_wire_u16_to_norm(m.x),
+            tr_wire_u16_to_norm(m.y),
+            static_cast<double>(m.amount));
         break;
     }
-    case 0x09:
-        stylus_.handle(data, len, bounds_);
-        break;
     default:
         break;
     }
 }
+
 void Input::releaseLocked() {
     stylus_.release();
-    for (unsigned w = 0; w < 4; ++w) {
-        uint64_t bits = keys_[w];
-        keys_[w] = 0;
-        for (unsigned b = 0; bits; ++b, bits >>= 1u) {
-            if (bits & 1ULL) sendKey(static_cast<uint8_t>(w * 64u + b), true);
-        }
-    }
-    releaseMagnifyCtrl();
-    for (unsigned btn = 0; btn < kMouseButtonCount; ++btn) {
-        if (buttons_ & (1u << btn)) mouse(upFlags[btn], 0, 0, buttonData[btn]);
-    }
-    buttons_ = 0;
+    tr_input_state_release_all(&state_, &kStateOps, this);
     wheelX_ = 0.0;
     wheelY_ = 0.0;
-    magnifyActive_ = false;
     magnifyAccum_ = 0.0;
 }
 void Input::release() {

@@ -1,4 +1,5 @@
 import AppKit
+import CTailRTC
 import Darwin
 import Foundation
 import Security
@@ -25,7 +26,7 @@ enum PrivilegedDaemonService {
     }
 }
 
-/// Client that forwards binary input frames to the root LaunchDaemon.
+/// Client that forwards length-prefixed binary input frames to the root LaunchDaemon.
 final class PrivilegedInputClient: @unchecked Sendable {
     static let shared = PrivilegedInputClient()
     private let socketPath: String
@@ -36,28 +37,71 @@ final class PrivilegedInputClient: @unchecked Sendable {
         self.socketPath = socketPath
     }
 
-    private static func encodeNDJSONEnvelope(_ envelope: [String: Any]) -> String? {
-        guard JSONSerialization.isValidJSONObject(envelope),
-              let encoded = try? JSONSerialization.data(withJSONObject: envelope, options: []),
-              !encoded.contains(0x0A),
-              !encoded.contains(0x0D),
-              let json = String(data: encoded, encoding: .utf8) else {
-            return nil
-        }
-        return json + "\n"
-    }
-
-    static func buildForwardLine(
+    static func buildForwardFrame(
         sessionID: String,
         display: CGDirectDisplayID,
         data: Data
-    ) -> String? {
+    ) -> Data? {
         guard BinaryInputFrame.decode(data) != nil else { return nil }
-        return encodeNDJSONEnvelope([
-            "session": sessionID,
-            "display": display,
-            "payloadB64": data.base64EncodedString(),
-        ])
+        let sessionBytes = Array(sessionID.utf8)
+        let maxFrameLen = UInt32(TR_PRIV_IPC_MAX_FRAME_LEN)
+        let wireLen = tr_priv_ipc_forward_wire_len(sessionBytes.count, data.count, maxFrameLen)
+        guard wireLen > 0 else { return nil }
+        var out = Data(count: wireLen)
+        var written = 0
+        let ok = out.withUnsafeMutableBytes { outRaw -> Bool in
+            guard let outBase = outRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
+                return false
+            }
+            return sessionBytes.withUnsafeBufferPointer { sessPtr in
+                data.withUnsafeBytes { payRaw in
+                    guard let sessBase = sessPtr.baseAddress,
+                          let payBase = payRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
+                        return false
+                    }
+                    return tr_priv_ipc_encode_forward(
+                        sessBase,
+                        sessPtr.count,
+                        UInt32(display),
+                        payBase,
+                        payRaw.count,
+                        maxFrameLen,
+                        outBase,
+                        wireLen,
+                        &written
+                    )
+                }
+            }
+        }
+        guard ok, written == wireLen else { return nil }
+        return out
+    }
+
+    static func buildReleaseFrame(sessionID: String) -> Data? {
+        let sessionBytes = Array(sessionID.utf8)
+        let maxFrameLen = UInt32(TR_PRIV_IPC_MAX_FRAME_LEN)
+        let wireLen = tr_priv_ipc_release_wire_len(sessionBytes.count, maxFrameLen)
+        guard wireLen > 0 else { return nil }
+        var out = Data(count: wireLen)
+        var written = 0
+        let ok = out.withUnsafeMutableBytes { outRaw -> Bool in
+            guard let outBase = outRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
+                return false
+            }
+            return sessionBytes.withUnsafeBufferPointer { sessPtr in
+                guard let sessBase = sessPtr.baseAddress else { return false }
+                return tr_priv_ipc_encode_release(
+                    sessBase,
+                    sessPtr.count,
+                    maxFrameLen,
+                    outBase,
+                    wireLen,
+                    &written
+                )
+            }
+        }
+        guard ok, written == wireLen else { return nil }
+        return out
     }
 
     func forward(
@@ -66,24 +110,24 @@ final class PrivilegedInputClient: @unchecked Sendable {
         data: Data,
         willSend: (() -> Void)? = nil
     ) -> Bool {
-        guard let line = Self.buildForwardLine(sessionID: sessionID, display: display, data: data) else {
+        guard let frame = Self.buildForwardFrame(sessionID: sessionID, display: display, data: data) else {
             return false
         }
-        return sendLine(line, willSend: willSend)
+        return sendFrame(frame, willSend: willSend)
     }
 
     func release(sessionID: String) {
-        guard let line = Self.encodeNDJSONEnvelope(["session": sessionID, "action": "release"]) else { return }
-        _ = sendLine(line, connectIfNeeded: false)
+        guard let frame = Self.buildReleaseFrame(sessionID: sessionID) else { return }
+        _ = sendFrame(frame, connectIfNeeded: false)
     }
 
-    private func sendBytesLocked(_ line: String) -> Bool {
-        guard fd >= 0, let bytes = line.data(using: .utf8) else { return false }
-        return bytes.withUnsafeBytes { raw -> Bool in
+    private func sendBytesLocked(_ frame: Data) -> Bool {
+        guard fd >= 0, !frame.isEmpty else { return false }
+        return frame.withUnsafeBytes { raw -> Bool in
             guard let base = raw.baseAddress else { return false }
             var offset = 0
-            while offset < bytes.count {
-                let sent = Darwin.send(fd, base.advanced(by: offset), bytes.count - offset, MSG_NOSIGNAL_COMPAT)
+            while offset < frame.count {
+                let sent = Darwin.send(fd, base.advanced(by: offset), frame.count - offset, MSG_NOSIGNAL_COMPAT)
                 if sent > 0 {
                     offset += sent
                 } else if sent < 0 && errno == EINTR {
@@ -107,8 +151,8 @@ final class PrivilegedInputClient: @unchecked Sendable {
         return false
     }
 
-    private func sendLine(
-        _ line: String,
+    private func sendFrame(
+        _ frame: Data,
         connectIfNeeded: Bool = true,
         willSend: (() -> Void)? = nil
     ) -> Bool {
@@ -120,10 +164,10 @@ final class PrivilegedInputClient: @unchecked Sendable {
                 guard connectIfNeeded, connectLocked() else { return false }
             }
             willSend?()
-            if sendBytesLocked(line) { return true }
+            if sendBytesLocked(frame) { return true }
             closeConnectionLocked()
             guard connectIfNeeded, connectLocked() else { return false }
-            guard sendBytesLocked(line) else {
+            guard sendBytesLocked(frame) else {
                 closeConnectionLocked()
                 return false
             }
@@ -246,22 +290,52 @@ enum PrivilegedInputDaemon {
 
     final class ActiveClientRegistry: @unchecked Sendable {
         private let lock = NSLock()
-        private var clients: [Int32: uid_t] = [:]
-        private var stopped = false
+        private var raw = tr_priv_ipc_registry_t()
 
-        func register(fd: Int32, peerUID: uid_t) {
+        init() {
+            tr_priv_ipc_registry_init(&raw)
+        }
+
+        func register(
+            fd: Int32,
+            peerUID: uid_t,
+            isAuthorized: (uid_t) -> Bool = { _ in true }
+        ) -> tr_priv_ipc_client_token_t? {
             lock.withLock {
-                if stopped {
-                    _ = Darwin.shutdown(fd, SHUT_RDWR)
-                    return
+                var tok = tr_priv_ipc_client_token_t()
+                if tr_priv_ipc_registry_register(&raw, fd, peerUID, isAuthorized(peerUID), &tok) {
+                    return tok
                 }
-                clients[fd] = peerUID
+                if fd >= 0 {
+                    _ = Darwin.shutdown(fd, SHUT_RDWR)
+                }
+                return nil
             }
         }
 
-        func unregister(fd: Int32) {
+        func isActive(_ token: tr_priv_ipc_client_token_t) -> Bool {
             lock.withLock {
-                _ = clients.removeValue(forKey: fd)
+                tr_priv_ipc_registry_is_active(&raw, token)
+            }
+        }
+
+        func authorizeFrame(
+            _ token: tr_priv_ipc_client_token_t,
+            peerUID: uid_t,
+            opcode: UInt8,
+            isAuthorized: (uid_t) -> Bool
+        ) -> Bool {
+            lock.withLock {
+                tr_priv_ipc_registry_check_and_mark(&raw, token, isAuthorized(peerUID), opcode)
+            }
+        }
+
+        @discardableResult
+        func finish(_ token: tr_priv_ipc_client_token_t) -> Bool {
+            lock.withLock {
+                var mustReleaseAll = false
+                _ = tr_priv_ipc_registry_finish(&raw, token, &mustReleaseAll)
+                return mustReleaseAll
             }
         }
 
@@ -269,12 +343,17 @@ enum PrivilegedInputDaemon {
         func revokeUnauthorized(isAuthorized: (uid_t) -> Bool) -> [Int32] {
             lock.withLock {
                 var revoked: [Int32] = []
-                for (fd, uid) in clients where !isAuthorized(uid) {
-                    _ = Darwin.shutdown(fd, SHUT_RDWR)
-                    revoked.append(fd)
-                }
-                for fd in revoked {
-                    clients.removeValue(forKey: fd)
+                let cap = UInt32(TR_PRIV_IPC_MAX_CLIENTS)
+                for i in 0 ..< cap {
+                    var uid: UInt32 = 0
+                    if tr_priv_ipc_registry_slot_active_uid(&raw, i, &uid),
+                       !isAuthorized(uid_t(uid)) {
+                        var fd: Int32 = -1
+                        if tr_priv_ipc_registry_revoke_slot(&raw, i, &fd), fd >= 0 {
+                            _ = Darwin.shutdown(fd, SHUT_RDWR)
+                            revoked.append(fd)
+                        }
+                    }
                 }
                 return revoked
             }
@@ -283,12 +362,17 @@ enum PrivilegedInputDaemon {
         @discardableResult
         func stopAndRevokeAll() -> [Int32] {
             lock.withLock {
-                stopped = true
-                let revoked = Array(clients.keys)
-                for fd in revoked {
-                    _ = Darwin.shutdown(fd, SHUT_RDWR)
+                let cap = Int(TR_PRIV_IPC_MAX_CLIENTS)
+                var fds = [Int32](repeating: -1, count: cap)
+                let count = fds.withUnsafeMutableBufferPointer { buf in
+                    tr_priv_ipc_registry_stop_all(&raw, buf.baseAddress, buf.count)
                 }
-                clients.removeAll()
+                var revoked: [Int32] = []
+                revoked.reserveCapacity(count)
+                for i in 0 ..< min(count, cap) where fds[i] >= 0 {
+                    _ = Darwin.shutdown(fds[i], SHUT_RDWR)
+                    revoked.append(fds[i])
+                }
                 return revoked
             }
         }
@@ -468,13 +552,7 @@ enum PrivilegedInputDaemon {
     }()
 
     static func isAuthorizedPeerUID(_ peerUID: uid_t, consoleUID: uid_t, hasConsoleUser: Bool) -> Bool {
-        if peerUID == 0 {
-            return true
-        }
-        guard hasConsoleUser else {
-            return false
-        }
-        return peerUID == consoleUID
+        tr_priv_ipc_uid_authorized(peerUID, consoleUID, hasConsoleUser)
     }
 
     private static func isPeerCurrentlyAuthorized(_ peerUID: uid_t, store: SCDynamicStore? = nil) -> Bool {
@@ -577,49 +655,86 @@ enum PrivilegedInputDaemon {
         onDispatch: (String, CGDirectDisplayID, Data) -> Void,
         onReleaseAll: () -> Void
     ) {
-        registry?.register(fd: fd, peerUID: peerUID)
+        let activeRegistry = registry ?? ActiveClientRegistry()
+        guard let token = activeRegistry.register(fd: fd, peerUID: peerUID, isAuthorized: isAuthorized) else {
+            onReleaseAll()
+            Darwin.close(fd)
+            return
+        }
         defer {
-            registry?.unregister(fd: fd)
+            _ = activeRegistry.finish(token)
             Darwin.close(fd)
         }
-        var buffer = Data()
-        let maxBufferBytes = 128 * 1024
-        var chunk = [UInt8](repeating: 0, count: 4096)
-        var active = isAuthorized(peerUID)
 
-        while active {
+        let maxFrameLen = Int(TR_PRIV_IPC_MAX_FRAME_LEN)
+        var rx = tr_priv_ipc_rx_t()
+        tr_priv_ipc_rx_init(&rx)
+        var bodyBuf = [UInt8](repeating: 0, count: maxFrameLen)
+        var chunk = [UInt8](repeating: 0, count: 4096)
+        var active = true
+
+        while active && activeRegistry.isActive(token) {
             let n = Darwin.read(fd, &chunk, chunk.count)
-            if n <= 0 { break }
-            if buffer.count + n > maxBufferBytes {
-                NSLog("TailRemote daemon: client exceeded max line buffer (%d bytes)", maxBufferBytes)
+            if n < 0 {
+                if errno == EINTR { continue }
                 break
             }
-            buffer.append(chunk, count: n)
-            while let newline = buffer.firstIndex(of: 0x0A) {
-                let line = buffer.prefix(upTo: newline)
-                buffer.removeSubrange(...newline)
-                guard isAuthorized(peerUID) else {
+            if n == 0 {
+                break
+            }
+            var offset = 0
+            while offset < n {
+                var consumed = 0
+                var msg = tr_priv_ipc_msg_t()
+                let status = chunk.withUnsafeBufferPointer { chunkPtr in
+                    bodyBuf.withUnsafeMutableBufferPointer { bodyPtr in
+                        tr_priv_ipc_rx_next(
+                            &rx,
+                            bodyPtr.baseAddress,
+                            UInt32(maxFrameLen),
+                            chunkPtr.baseAddress!.advanced(by: offset),
+                            n - offset,
+                            &consumed,
+                            &msg
+                        )
+                    }
+                }
+                offset += consumed
+                if status == TR_PRIV_IPC_RX_NEED_MORE {
+                    break
+                }
+                guard status == TR_PRIV_IPC_RX_FRAME,
+                      activeRegistry.authorizeFrame(
+                          token,
+                          peerUID: peerUID,
+                          opcode: msg.opcode,
+                          isAuthorized: isAuthorized
+                      ) else {
                     active = false
                     break
                 }
-                guard !line.isEmpty,
-                      let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else {
-                    continue
+                let sessStart = Int(msg.session_off)
+                let sessEnd = sessStart + Int(msg.session_len)
+                guard let sessionKey = String(bytes: bodyBuf[sessStart ..< sessEnd], encoding: .utf8),
+                      !sessionKey.isEmpty else {
+                    active = false
+                    break
                 }
-                if (obj["action"] as? String) == "release",
-                   let sessionKey = obj["session"] as? String, !sessionKey.isEmpty {
+                if msg.opcode == UInt8(TR_PRIV_IPC_OP_RELEASE) {
                     onRelease(sessionKey)
-                    continue
+                } else if msg.opcode == UInt8(TR_PRIV_IPC_OP_FORWARD) {
+                    let payStart = Int(msg.payload_off)
+                    let payEnd = payStart + Int(msg.payload_len)
+                    let payloadData = Data(bodyBuf[payStart ..< payEnd])
+                    guard BinaryInputFrame.decode(payloadData) != nil else {
+                        active = false
+                        break
+                    }
+                    onDispatch(sessionKey, CGDirectDisplayID(msg.display_id), payloadData)
+                } else {
+                    active = false
+                    break
                 }
-                guard let rawDisplay = obj["display"] as? NSNumber,
-                      let b64 = obj["payloadB64"] as? String,
-                      let payloadData = Data(base64Encoded: b64),
-                      BinaryInputFrame.decode(payloadData) != nil else {
-                    continue
-                }
-                let displayID = CGDirectDisplayID(rawDisplay.uint32Value)
-                let sessionKey = (obj["session"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "display-\(displayID)"
-                onDispatch(sessionKey, displayID, payloadData)
             }
         }
         onReleaseAll()

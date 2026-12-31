@@ -710,14 +710,13 @@ int tr_sw_set_bitrate(void *ctx, uint32_t bitrate_bps) {
 
     uint32_t prev = enc->bitrate_bps;
     uint32_t clamped = clamp_bitrate_bps(bitrate_bps);
-    enc->bitrate_bps = clamped;
-    if (enc->kind == TR_SW_KIND_X264 && enc->x264) {
-        return x264_set_bitrate(enc, clamped);
-    }
-    if (enc->kind == TR_SW_KIND_OPENH264 && enc->wels) {
-        return wels_set_bitrate(enc, prev, clamped);
-    }
-    return -1;
+    int rc = -1;
+    if (enc->kind == TR_SW_KIND_X264 && enc->x264)
+        rc = x264_set_bitrate(enc, clamped);
+    else if (enc->kind == TR_SW_KIND_OPENH264 && enc->wels)
+        rc = wels_set_bitrate(enc, prev, clamped);
+    if (rc == 0) enc->bitrate_bps = clamped;
+    return rc;
 }
 
 const char *tr_sw_backend_name(const void *ctx) {

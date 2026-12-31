@@ -2,8 +2,17 @@ import { api } from './api.js';
 import { copyTextToClipboard } from './clipboard-data.js';
 import { getLanguage, t } from './i18n.js';
 import { formatNetworkPath, initConnectionAuth } from './panels.js';
+import { findSelectedCandidatePair } from './rtc-stats.js';
 
 export const $ = (id) => document.getElementById(id);
+
+export function syncHdrComposition(session, stats) {
+  if (!/\bAndroid\b/i.test(navigator.userAgent || '')) return;
+  if (stats && stats.framesEncoded > 0) session.streamHdr = stats.hdr === true;
+  const state = session?.pc.connectionState;
+  const hdr = session?.streamHdr ?? session?.preferHdr;
+  $('screen').classList.toggle('hdr-gpu', Boolean(hdr) && state !== 'disconnected' && state !== 'failed');
+}
 
 const redactToken = (s) => String(s ?? '').replace(/\btoken=[^\s&'"`,;)\]]+/gi, 'token=<redacted>');
 
@@ -155,6 +164,8 @@ export function setTouchCursorShape(shape) {
     return;
   }
   touchCursor.style.display = '';
+  if (shape === 'col-resize') shape = 'ew-resize';
+  if (shape === 'row-resize') shape = 'ns-resize';
   const key = TOUCH_CURSORS[shape] ? shape : 'default';
   if (key === activeTouchCursorShape) return;
   activeTouchCursorShape = key;
@@ -205,6 +216,7 @@ export function initOverlay({
   let aiCopyResetTimer = null;
   let slowConnectTimer;
   let slowConnectPoll;
+  let onPlaybackResume = null;
   let connectionShowSeq = 0;
   let hostCauseProbeInFlight = null;
   let hostCauseProbeAt = 0;
@@ -333,6 +345,7 @@ export function initOverlay({
               if (generation !== hudGeneration || getCurrent() !== curSession) return;
               if (rec.framesEncoded === 0) hudPathFetchedAt = 0;
               curSession.hdr = rec.hdr === true;
+              syncHdrComposition(curSession, rec);
               hudPath = rec.networkPath || '';
               setRevealRelayState(hudPath);
             })
@@ -353,11 +366,11 @@ export function initOverlay({
         latestStats = { session: curSession, report, at: performance.now() };
         recordRtcStats?.(report, curSession.pc);
         notifyStats(curSession, report, null);
-        let videoIn, codec, pair;
+        let videoIn, codec;
         for (const s of report.values()) {
           if (s.type === 'inbound-rtp' && s.kind === 'video') videoIn = s;
-          if (s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded') pair = s;
         }
+        const pair = findSelectedCandidatePair(report);
         if (videoIn?.codecId) codec = report.get(videoIn.codecId);
         if (!videoIn) return;
         const now = videoIn.timestamp;
@@ -418,8 +431,10 @@ export function initOverlay({
             ? formatNetworkPath(hudPath)
             : null;
         const name = codec?.mimeType?.split('/')[1]?.toUpperCase();
+        const host = getHost();
         const parts = [
           /^(H\.?265|HEVC)$/.test(name) ? (curSession.hdr ? 'H.265 HDR' : 'H.265') : name,
+          host && !host.supportsQualityMode ? 'TailVision off' : null,
           fps !== null ? fps + ' fps' : null,
           rtt !== null ? rtt + ' ms' : null,
           relayLabel,
@@ -473,8 +488,17 @@ export function initOverlay({
     return `Troubleshoot this issue using https://tailremote.com/SKILL.md:\nPlatform: ${platform}\nVersion: ${version}\nContext: ${ctx}\nError: ${err}\nStatus: ${status}`;
   }
 
+  const clearPlaybackResume = () => {
+    const hadResume = Boolean(onPlaybackResume) || $('connection').classList.contains('resume-needed');
+    onPlaybackResume = null;
+    $('connection').classList.remove('resume-needed');
+    $('resumeVideo').hidden = true;
+    return hadResume;
+  };
+
   const showConnection = (title, failed = false, aiDiag = null) => {
     const seq = ++connectionShowSeq;
+    clearPlaybackResume();
     $('connectionSub').hidden = true;
     clearConnectOverlay();
     $('connection').hidden = false;
@@ -482,8 +506,7 @@ export function initOverlay({
     $('connectionTitle').textContent = title;
     $('unlockForm').reset();
     $('unlockForm').hidden = true;
-    $('authForm').hidden = true;
-    $('authError').hidden = true;
+    hideAuth();
     $('switchDirection').hidden = true;
     $('keepDirection').hidden = true;
     $('addVirtualButton').hidden = true;
@@ -526,6 +549,30 @@ export function initOverlay({
     reveal();
   };
 
+  const showPlaybackResume = (onResume) => {
+    if (hostUpdating) return;
+    clearSlowConnect();
+    clearConnectOverlay();
+    if ($('connection').classList.contains('resume-needed') && !$('connection').hidden) {
+      onPlaybackResume = onResume;
+      return;
+    }
+    showConnection(t('conn.resumeTitle'), false);
+    onPlaybackResume = onResume;
+    $('connection').classList.add('resume-needed');
+    $('connectionSub').textContent = t('conn.resumeSub');
+    $('connectionSub').hidden = false;
+    $('resumeVideo').hidden = false;
+  };
+
+  const triggerPlaybackResume = () => {
+    const resume = onPlaybackResume;
+    if (!resume) return;
+    const host = getHost();
+    showConnection(host?.name ? t('conn.connectingTo', { name: host.name }) : t('conn.connecting'), false);
+    resume();
+  };
+
   const clearSlowConnect = () => {
     clearTimeout(slowConnectTimer);
     clearInterval(slowConnectPoll);
@@ -537,8 +584,15 @@ export function initOverlay({
 
   const startSlowConnectDiag = (curSession) => {
     clearSlowConnect();
+    const isStale = () => (
+      hostUpdating ||
+      getCurrent() !== curSession ||
+      $('connection').hidden ||
+      $('connection').classList.contains('failed') ||
+      Boolean(onPlaybackResume)
+    );
     const updateDiag = async () => {
-      if (getCurrent() !== curSession || $('connection').hidden || $('connection').classList.contains('failed')) {
+      if (isStale()) {
         clearSlowConnect();
         return;
       }
@@ -547,13 +601,17 @@ export function initOverlay({
       const pkts = diag?.packetsReceived || 0;
       const decoded = diag?.framesDecoded || 0;
       const codecMime = diag?.codec || '';
-      if (getCurrent() !== curSession || $('connection').hidden || $('connection').classList.contains('failed')) return;
+      if (isStale()) return;
+      if ((ice === 'connected' || ice === 'completed') && decoded > 0 && $('screen')?.paused && !curSession.isPlayInFlight?.()) {
+        curSession.resumeVideo?.();
+        if (isStale()) return;
+      }
       const sub = $('connectionSub');
       if (ice !== 'connected' && ice !== 'completed') {
         sub.textContent = t('conn.diagIce');
       } else if (pkts === 0) {
         const cause = await probeHostCaptureCause();
-        if (getCurrent() !== curSession || $('connection').hidden || $('connection').classList.contains('failed')) return;
+        if (isStale()) return;
         if (cause) {
           sub.textContent = cause.message;
           sub.hidden = false;
@@ -595,7 +653,12 @@ export function initOverlay({
     }, 4000);
   };
 
-  const { showAuth, showLocked } = initConnectionAuth({ showConnection, getHost, load });
+  const { showAuth, hideAuth, showLocked } = initConnectionAuth({ showConnection, getHost, load });
+
+  $('connection').addEventListener('click', (e) => {
+    if (!onPlaybackResume || e.target.closest('button:not(#resumeVideo), a, input, form')) return;
+    triggerPlaybackResume();
+  });
 
   $('copyForAI').onclick = async () => {
     const diag = lastAIDiag;
@@ -628,6 +691,8 @@ export function initOverlay({
     resetHud,
     resetWeakNetworkDetector,
     showConnection,
+    showPlaybackResume,
+    clearPlaybackResume,
     clearSlowConnect,
     startSlowConnectDiag,
     showAuth,

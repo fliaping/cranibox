@@ -13,21 +13,6 @@ enum {
     TR_PORTAL_KEY_LCTRL   = 29,
 };
 
-static bool key_bit_get(const uint64_t bits[4], uint32_t keycode) {
-    if (keycode >= 256u) return false;
-    return (bits[keycode >> 6] & (1ULL << (keycode & 63u))) != 0u;
-}
-
-static void key_bit_set(uint64_t bits[4], uint32_t keycode, bool down) {
-    if (keycode >= 256u) return;
-    uint64_t mask = 1ULL << (keycode & 63u);
-    if (down) {
-        bits[keycode >> 6] |= mask;
-    } else {
-        bits[keycode >> 6] &= ~mask;
-    }
-}
-
 uint32_t tr_input_portal_dom_button_to_evdev(uint32_t button_index) {
     switch (button_index) {
         case 0u: return TR_PORTAL_BTN_LEFT;
@@ -39,20 +24,37 @@ uint32_t tr_input_portal_dom_button_to_evdev(uint32_t button_index) {
     }
 }
 
+static void portal_emit_key(void *ctx, uint8_t key, bool down) {
+    tr_input_portal_t *p = (tr_input_portal_t *)ctx;
+    if (tr_input_portal_is_active(p) && p->ops->keyboard_keycode) {
+        (void)p->ops->keyboard_keycode(p->ctx, (int32_t)key, down ? 1u : 0u);
+    }
+}
+
+static void portal_emit_mouse_button(void *ctx, uint8_t button, bool down) {
+    tr_input_portal_t *p = (tr_input_portal_t *)ctx;
+    if (!tr_input_portal_is_active(p) || !p->ops->pointer_button) return;
+    uint32_t code = tr_input_portal_dom_button_to_evdev(button);
+    if (code != 0u) {
+        (void)p->ops->pointer_button(p->ctx, (int32_t)code, down ? 1u : 0u);
+    }
+}
+
+static const tr_input_state_ops_t k_portal_state_ops = {
+    .on_key = portal_emit_key,
+    .on_mouse_button = portal_emit_mouse_button,
+    .on_pen = NULL,
+};
+
 void tr_input_portal_norm_to_stream(double norm_x, double norm_y,
                                     uint32_t stream_w, uint32_t stream_h,
                                     double *out_x, double *out_y) {
-    if (!isfinite(norm_x)) norm_x = 0.0;
-    if (!isfinite(norm_y)) norm_y = 0.0;
-    if (norm_x < 0.0) norm_x = 0.0;
-    if (norm_x > 1.0) norm_x = 1.0;
-    if (norm_y < 0.0) norm_y = 0.0;
-    if (norm_y > 1.0) norm_y = 1.0;
-
+    double cx = tr_wire_clamp_norm(norm_x);
+    double cy = tr_wire_clamp_norm(norm_y);
     double w = (stream_w > 0u) ? (double)stream_w : 1920.0;
     double h = (stream_h > 0u) ? (double)stream_h : 1080.0;
-    if (out_x) *out_x = fmin(norm_x * w, w - 1.0);
-    if (out_y) *out_y = fmin(norm_y * h, h - 1.0);
+    if (out_x) *out_x = fmin(cx * w, w - 1.0);
+    if (out_y) *out_y = fmin(cy * h, h - 1.0);
 }
 
 uint32_t tr_input_portal_codepoint_to_keysym(uint32_t cp) {
@@ -69,6 +71,7 @@ uint32_t tr_input_portal_codepoint_to_keysym(uint32_t cp) {
 void tr_input_portal_init(tr_input_portal_t *p) {
     if (!p) return;
     memset(p, 0, sizeof(*p));
+    tr_input_state_init(&p->state, TR_PORTAL_KEY_LCTRL);
 }
 
 void tr_input_portal_attach(tr_input_portal_t *p, const tr_portal_input_ops_t *ops, void *ctx) {
@@ -104,6 +107,10 @@ void tr_input_portal_mouse_move(tr_input_portal_t *p, double norm_x, double norm
     if (!tr_input_portal_is_active(p) || !p->ops->pointer_motion_abs) {
         return;
     }
+    if (p->state.pen_tip_down) {
+        return;
+    }
+    tr_input_state_preempt_pen(&p->state, &k_portal_state_ops, p);
     uint32_t sw = 0u, sh = 0u;
     if (p->ops->stream_size) {
         p->ops->stream_size(p->ctx, &sw, &sh);
@@ -114,31 +121,24 @@ void tr_input_portal_mouse_move(tr_input_portal_t *p, double norm_x, double norm
 }
 
 void tr_input_portal_mouse_button(tr_input_portal_t *p, uint32_t button_index, bool down) {
-    if (!tr_input_portal_is_active(p) || !p->ops->pointer_button || button_index > 4u) {
+    if (!tr_input_portal_is_active(p) || !p->ops->pointer_button ||
+        button_index >= TR_WIRE_MOUSE_BUTTON_COUNT) {
         return;
     }
-    uint32_t code = tr_input_portal_dom_button_to_evdev(button_index);
-    if (code == 0u) {
-        return;
-    }
-    uint32_t bit = 1u << button_index;
-    if (down) {
-        p->held_buttons |= bit;
-    } else {
-        p->held_buttons &= ~bit;
-    }
-    (void)p->ops->pointer_button(p->ctx, (int32_t)code, down ? 1u : 0u);
+    (void)tr_input_state_mouse_button(
+        &p->state, (uint8_t)button_index, down, 0u, &k_portal_state_ops, p);
 }
 
 void tr_input_portal_mouse_wheel(tr_input_portal_t *p, double dx, double dy) {
     if (!tr_input_portal_is_active(p) || !p->ops->pointer_axis) {
         return;
     }
-    if (!isfinite(dx)) dx = 0.0;
-    if (!isfinite(dy)) dy = 0.0;
+    if (!tr_wire_f64_finite(dx)) dx = 0.0;
+    if (!tr_wire_f64_finite(dy)) dy = 0.0;
     if (dx == 0.0 && dy == 0.0) {
         return;
     }
+    tr_input_state_wheel(&p->state, &k_portal_state_ops, p);
     static const double k_portal_wheel_scale = 0.30;
     if (dx < -10000.0) dx = -10000.0;
     if (dx >  10000.0) dx =  10000.0;
@@ -147,44 +147,30 @@ void tr_input_portal_mouse_wheel(tr_input_portal_t *p, double dx, double dy) {
     (void)p->ops->pointer_axis(p->ctx, dx * k_portal_wheel_scale, dy * k_portal_wheel_scale);
 }
 
-static void set_magnify_ctrl(tr_input_portal_t *p, bool active) {
-    if (!tr_input_portal_is_active(p) || !p->ops->keyboard_keycode) {
-        return;
-    }
-    if (active) {
-        if (p->magnify_synth_ctrl || key_bit_get(p->pressed_keys, TR_PORTAL_KEY_LCTRL)) {
-            return;
-        }
-        p->magnify_synth_ctrl = true;
-        (void)p->ops->keyboard_keycode(p->ctx, TR_PORTAL_KEY_LCTRL, 1u);
-    } else {
-        if (!p->magnify_synth_ctrl) {
-            return;
-        }
-        p->magnify_synth_ctrl = false;
-        if (!key_bit_get(p->pressed_keys, TR_PORTAL_KEY_LCTRL)) {
-            (void)p->ops->keyboard_keycode(p->ctx, TR_PORTAL_KEY_LCTRL, 0u);
-        }
-    }
-}
-
 void tr_input_portal_magnify(tr_input_portal_t *p, tr_magnify_phase_t phase,
                              bool has_pos, double norm_x, double norm_y, double amount) {
     if (!tr_input_portal_is_active(p)) {
         return;
     }
     if (phase == TR_MAGNIFY_END) {
-        set_magnify_ctrl(p, false);
-        p->magnify_active = false;
+        (void)tr_input_state_magnify(&p->state, TR_WIRE_MAGNIFY_END,
+                                     p->ops->keyboard_keycode ? &k_portal_state_ops : NULL, p);
         return;
     }
     if (phase == TR_MAGNIFY_BEGIN || phase == TR_MAGNIFY_CHANGE) {
-        if (has_pos && isfinite(norm_x) && isfinite(norm_y)) {
+        uint8_t wire_phase = (phase == TR_MAGNIFY_BEGIN)
+            ? TR_WIRE_MAGNIFY_BEGIN
+            : TR_WIRE_MAGNIFY_CHANGE;
+        if (p->ops->keyboard_keycode) {
+            (void)tr_input_state_magnify(&p->state, wire_phase, &k_portal_state_ops, p);
+        } else {
+            tr_input_state_preempt_pen(&p->state, &k_portal_state_ops, p);
+            p->state.magnify_active = true;
+        }
+        if (has_pos && tr_wire_f64_finite(norm_x) && tr_wire_f64_finite(norm_y)) {
             tr_input_portal_mouse_move(p, norm_x, norm_y);
         }
-        p->magnify_active = true;
-        set_magnify_ctrl(p, true);
-        if (isfinite(amount) && amount != 0.0 && p->ops->pointer_axis) {
+        if (tr_wire_f64_finite(amount) && amount != 0.0 && p->ops->pointer_axis) {
             if (amount < -4.0) amount = -4.0;
             if (amount >  4.0) amount =  4.0;
             (void)p->ops->pointer_axis(p->ctx, 0.0, -amount * 100.0);
@@ -193,14 +179,11 @@ void tr_input_portal_magnify(tr_input_portal_t *p, tr_magnify_phase_t phase,
 }
 
 void tr_input_portal_key(tr_input_portal_t *p, uint32_t evdev_keycode, bool down) {
-    if (!tr_input_portal_is_active(p) || !p->ops->keyboard_keycode || evdev_keycode == 0u) {
+    if (!tr_input_portal_is_active(p) || !p->ops->keyboard_keycode ||
+        evdev_keycode == 0u || evdev_keycode >= 256u) {
         return;
     }
-    if (down && evdev_keycode == TR_PORTAL_KEY_LCTRL && p->magnify_synth_ctrl) {
-        p->magnify_synth_ctrl = false;
-    }
-    key_bit_set(p->pressed_keys, evdev_keycode, down);
-    (void)p->ops->keyboard_keycode(p->ctx, (int32_t)evdev_keycode, down ? 1u : 0u);
+    (void)tr_input_state_key(&p->state, (uint8_t)evdev_keycode, down, &k_portal_state_ops, p);
 }
 
 void tr_input_portal_text(tr_input_portal_t *p, const char *utf8_text) {
@@ -228,34 +211,26 @@ void tr_input_portal_text(tr_input_portal_t *p, const char *utf8_text) {
     }
 }
 
+bool tr_input_portal_pen(tr_input_portal_t *p, const tr_wire_pen_t *pen) {
+    if (!p || !pen) {
+        return false;
+    }
+    const tr_input_state_ops_t *ops =
+        tr_input_portal_is_active(p) ? &k_portal_state_ops : NULL;
+    return tr_input_state_pen(&p->state, pen, ops, p);
+}
+
+void tr_input_portal_release_pointer(tr_input_portal_t *p) {
+    tr_input_state_preempt_pen(&p->state, &k_portal_state_ops, p);
+    tr_input_state_release_buttons_locked(&p->state, &k_portal_state_ops, p);
+    tr_input_state_release_magnify_locked(&p->state, &k_portal_state_ops, p);
+}
+
 void tr_input_portal_release_all(tr_input_portal_t *p) {
     if (!p) {
         return;
     }
-    if (tr_input_portal_is_active(p)) {
-        if (p->ops->pointer_button && p->held_buttons != 0u) {
-            for (uint32_t idx = 0u; idx <= 4u; ++idx) {
-                if (p->held_buttons & (1u << idx)) {
-                    uint32_t code = tr_input_portal_dom_button_to_evdev(idx);
-                    if (code != 0u) {
-                        (void)p->ops->pointer_button(p->ctx, (int32_t)code, 0u);
-                    }
-                }
-            }
-        }
-        if (p->ops->keyboard_keycode) {
-            if (p->magnify_synth_ctrl && !key_bit_get(p->pressed_keys, TR_PORTAL_KEY_LCTRL)) {
-                (void)p->ops->keyboard_keycode(p->ctx, TR_PORTAL_KEY_LCTRL, 0u);
-            }
-            for (uint32_t kc = 0u; kc < 256u; ++kc) {
-                if (key_bit_get(p->pressed_keys, kc)) {
-                    (void)p->ops->keyboard_keycode(p->ctx, (int32_t)kc, 0u);
-                }
-            }
-        }
-    }
-    p->held_buttons = 0u;
-    memset(p->pressed_keys, 0, sizeof(p->pressed_keys));
-    p->magnify_active = false;
-    p->magnify_synth_ctrl = false;
+    const tr_input_state_ops_t *ops =
+        tr_input_portal_is_active(p) ? &k_portal_state_ops : NULL;
+    tr_input_state_release_all(&p->state, ops, p);
 }

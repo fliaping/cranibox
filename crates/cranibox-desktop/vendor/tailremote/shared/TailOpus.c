@@ -1311,13 +1311,15 @@ static void quant_band(int band, float* X, float* Y, int N, int b, int spread,
         deinterleave_time(X, N / B0, B0);
     }
 
-    const uint8_t* cache = kCacheBits + kCacheIndex[(LM + 1) * MC_NB_BANDS + band];
-    if (!stereo && LM != -1 && b > (int)cache[cache[0]] + 12 && N > 2) {
-        N >>= 1;
-        Y = X + N;
-        split = 1;
-        LM -= 1;
-        B = (B + 1) >> 1;
+    if (!stereo && LM != -1 && N > 2) {
+        const uint8_t* cache = kCacheBits + kCacheIndex[(LM + 1) * MC_NB_BANDS + band];
+        if (b > (int)cache[cache[0]] + 12) {
+            N >>= 1;
+            Y = X + N;
+            split = 1;
+            LM -= 1;
+            B = (B + 1) >> 1;
+        }
     }
 
     if (split) {

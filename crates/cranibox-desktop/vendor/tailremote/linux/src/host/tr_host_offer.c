@@ -112,6 +112,7 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
                             "session-locked", false);
         return;
     }
+    tr_host_request_update_refresh(host);
     tr_jv_t *body = tr_json_parse(req->body ? req->body : "", req->body_len);
     if (!tr_jv_is_obj(body)) {
         tr_json_free(body);
@@ -129,16 +130,16 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     }
 
     int fps = 60;
-    uint32_t max_bps = 50000000u;
+    tr_video_budget_t budget = {0};
     const tr_jv_t *fps_v = tr_jv_get(body, "fps");
     if (fps_v && !tr_host_parse_valid_fps(fps_v, &fps)) {
         tr_json_free(body);
         tailhttp_send_error(conn, 400, "Unsupported frame rate", NULL, false);
         return;
     }
-    if (!tr_host_parse_bitrate_limit(body, &max_bps)) {
+    if (!tr_host_parse_budget(body, host->tailvision, &budget)) {
         tr_json_free(body);
-        tailhttp_send_error(conn, 400, "Invalid maxBitrateMbps", NULL, false);
+        tailhttp_send_error(conn, 400, "Invalid video settings", NULL, false);
         return;
     }
     bool want_hdr = tr_jv_bool(tr_jv_get(body, "hdr"), false);
@@ -182,7 +183,7 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     }
 
     char owner[64];
-    tr_host_get_caller_ip(host, req, is_direct_req, owner, sizeof(owner));
+    tr_host_get_owner(host, req, is_direct_req, owner, sizeof(owner));
 
     /* Check capacity and reserve pending offer before reverse-control probe and display enumeration */
     tr_host_reap_stale_sessions(host);
@@ -197,10 +198,12 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     is_stopping = host->stopping;
     if (is_direct_req &&
         ((!host->cfg.direct_mode && !host->direct_http) ||
-         host->direct_auth_gen != offer_direct_gen)) {
+         host->direct_auth_gen != offer_direct_gen ||
+         !tr_direct_valid_locked(host, owner, req->peer_ip))) {
         direct_revoked = true;
     }
-    if (!is_stopping && !direct_revoked) {
+    bool used = is_direct_req && !direct_revoked && !tr_direct_can_offer_locked(host, owner);
+    if (!is_stopping && !direct_revoked && !used) {
         int sess_slot = -1;
         int pend_slot = -1;
         exclusive = host->pending_offers == 0;
@@ -208,7 +211,8 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
         for (int i = 0; i < TR_MAX_SESSIONS; ++i) {
             if (host->sessions[i]) exclusive = false;
             if (!host->sessions[i] && sess_slot < 0) sess_slot = i;
-            if (client_id[0] && host->sessions[i] && strcmp(host->sessions[i]->client_id, client_id) != 0) {
+            if (client_id[0] && host->sessions[i] &&
+                strcmp(host->sessions[i]->client_id, client_id) != 0) {
                 replaceable = true;
             }
             if (!host->pending_offers_list[i].active && pend_slot < 0) pend_slot = i;
@@ -233,7 +237,9 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
 
     if (is_stopping || direct_revoked || !has_slot) {
         tr_json_free(body);
-        if (direct_revoked) {
+        if (used) {
+            tailhttp_send_error(conn, 403, "Approval already used.", NULL, false);
+        } else if (direct_revoked) {
             tailhttp_send_error(conn, 401, "Direct Network token revoked", NULL, false);
         } else {
             tailhttp_send_error(conn, is_stopping ? 503 : 429,
@@ -291,37 +297,23 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     char ip_storage[8][64];
     const char *host_ips[8];
     size_t ip_count = 0;
-    char ts_ipv4[64] = {0};
-    char ts_ipv6[64] = {0};
+    pthread_mutex_lock(&host->mu);
+    bool allow_lan = is_direct_req || host->direct_http || host->cfg.allow_local_offer;
     if (!is_direct_req) {
-        pthread_mutex_lock(&host->mu);
-        snprintf(ts_ipv4, sizeof(ts_ipv4), "%s", host->ts.ipv4);
-        snprintf(ts_ipv6, sizeof(ts_ipv6), "%s", host->ts.ipv6);
-        pthread_mutex_unlock(&host->mu);
+        if (host->ts.ipv4[0]) snprintf(ip_storage[ip_count++], 64, "%s", host->ts.ipv4);
+        if (host->ts.ipv6[0]) snprintf(ip_storage[ip_count++], 64, "%s", host->ts.ipv6);
     }
-    if (!is_direct_req && (ts_ipv4[0] || ts_ipv6[0])) {
-        if (ts_ipv4[0]) {
-            snprintf(ip_storage[ip_count], 64, "%s", ts_ipv4);
-            host_ips[ip_count] = ip_storage[ip_count];
-            ip_count++;
+    pthread_mutex_unlock(&host->mu);
+    if (allow_lan) {
+        char local[8][64];
+        size_t n = tr_tailscale_local_ipv4s(local, 8);
+        for (size_t i = 0; i < n && ip_count < 8; i++) {
+            if (ip_count && !strcmp(local[i], ip_storage[0])) continue;
+            snprintf(ip_storage[ip_count++], 64, "%s", local[i]);
         }
-        if (ts_ipv6[0] && strcmp(ts_ipv6, ts_ipv4) != 0) {
-            snprintf(ip_storage[ip_count], 64, "%s", ts_ipv6);
-            host_ips[ip_count] = ip_storage[ip_count];
-            ip_count++;
-        }
-    } else {
-        size_t n = tr_tailscale_local_ipv4s(ip_storage, 7);
-        for (size_t i = 0; i < n; ++i) {
-            host_ips[ip_count] = ip_storage[i];
-            ip_count++;
-        }
-        if (ip_count == 0) {
-            snprintf(ip_storage[0], 64, "127.0.0.1");
-            host_ips[0] = ip_storage[0];
-            ip_count = 1;
-        }
+        if (!ip_count) strcpy(ip_storage[ip_count++], "127.0.0.1");
     }
+    for (size_t i = 0; i < ip_count; ++i) host_ips[i] = ip_storage[i];
 
     tr_session_t *s = (tr_session_t *)calloc(1, sizeof(*s));
     if (!s) {
@@ -354,14 +346,20 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
         snprintf(s->host_ips[i], sizeof(s->host_ips[i]), "%s", host_ips[i]);
     }
     s->direct = is_direct_req;
+    s->tailscale_only = !allow_lan;
+    snprintf(s->peer_ip, sizeof(s->peer_ip), "%s", req->peer_ip);
     s->fps = fps;
-    s->max_bitrate_bps = max_bps;
-    s->target_bitrate_bps = max_bps > 12000000u ? 12000000u : max_bps;
+    s->budget = budget;
+    s->max_bitrate_bps = tr_video_limit(budget, 0, 0, (uint16_t)fps);
+    s->target_bitrate_bps = s->max_bitrate_bps > 12000000u ? 12000000u : s->max_bitrate_bps;
     s->show_cursor = show_cursor;
     s->audio_enabled = want_audio;
     s->host = host;
     s->created_ms = tr_host_now_ms();
     pthread_mutex_init(&s->media_mu, NULL);
+    pthread_mutex_init(&s->capture_mu, NULL);
+    atomic_init(&s->cursor_shape, UINT8_MAX);
+    atomic_init(&s->clipboard_reset, false);
     pthread_cond_init(&s->capture_idle, NULL);
     tr_host_focus_start(s);
     atomic_init(&s->startup_failed, false);
@@ -441,7 +439,8 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     release_pending_offer_locked(host, offer_id, &offer_invalidated, &offer_replaced);
     if (is_direct_req &&
         ((!host->cfg.direct_mode && !host->direct_http) ||
-         host->direct_auth_gen != offer_direct_gen)) {
+         host->direct_auth_gen != offer_direct_gen ||
+         !tr_direct_valid_locked(host, owner, req->peer_ip))) {
         direct_revoked = true;
     }
     if (!stopping_now && !session_locked && !direct_revoked && !offer_invalidated && !offer_replaced) {
@@ -469,6 +468,7 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
                 }
                 s->startup_started = true;
                 host->sessions[i] = s;
+                if (s->direct) tr_direct_bind_locked(host, owner, s->id);
                 tr_vdisp_on_session_attached(&host->vdisp, s->display_id);
                 published = true;
                 tr_host_refresh_idle_inhibit_locked(host);

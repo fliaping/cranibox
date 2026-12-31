@@ -210,22 +210,54 @@ extension MediaEngine {
     }
 
     private static let knownCursorShapes: [UInt64: String] = {
-        let pairs: [(NSCursor, String)] = [
+        var pairs: [(NSCursor, String)] = [
             (.arrow, "default"),
             (.iBeam, "text"),
             (.iBeamCursorForVerticalLayout, "text"),
             (.pointingHand, "pointer"),
             (.openHand, "grab"),
             (.closedHand, "grabbing"),
-            (.resizeLeftRight, "ew-resize"),
-            (.resizeLeft, "ew-resize"),
-            (.resizeRight, "ew-resize"),
-            (.resizeUpDown, "ns-resize"),
-            (.resizeUp, "ns-resize"),
-            (.resizeDown, "ns-resize"),
             (.crosshair, "crosshair"),
             (.operationNotAllowed, "not-allowed"),
+            (.contextualMenu, "context-menu"),
+            (.dragCopy, "copy"),
+            (.dragLink, "alias"),
         ]
+        if #available(macOS 15.0, *) {
+            pairs.append((.zoomIn, "zoom-in"))
+            pairs.append((.zoomOut, "zoom-out"))
+            pairs.append((.columnResize(directions: .all), "col-resize"))
+            pairs.append((.columnResize(directions: .left), "col-resize"))
+            pairs.append((.columnResize(directions: .right), "col-resize"))
+            pairs.append((.rowResize(directions: .all), "row-resize"))
+            pairs.append((.rowResize(directions: .up), "row-resize"))
+            pairs.append((.rowResize(directions: .down), "row-resize"))
+            let framePositions: [(NSCursor.FrameResizePosition, String)] = [
+                (.left, "ew-resize"),
+                (.right, "ew-resize"),
+                (.top, "ns-resize"),
+                (.bottom, "ns-resize"),
+                (.topLeft, "nwse-resize"),
+                (.bottomRight, "nwse-resize"),
+                (.topRight, "nesw-resize"),
+                (.bottomLeft, "nesw-resize"),
+            ]
+            let frameDirections: [NSCursor.FrameResizeDirection.Set] = [.all, .inward, .outward]
+            for (position, cssName) in framePositions {
+                for directions in frameDirections {
+                    pairs.append((.frameResize(position: position, directions: directions), cssName))
+                }
+            }
+        } else {
+            pairs.append(contentsOf: [
+                (.resizeLeftRight, "ew-resize"),
+                (.resizeLeft, "ew-resize"),
+                (.resizeRight, "ew-resize"),
+                (.resizeUpDown, "ns-resize"),
+                (.resizeUp, "ns-resize"),
+                (.resizeDown, "ns-resize"),
+            ])
+        }
         var table: [UInt64: String] = [:]
         table.reserveCapacity(pairs.count)
         for (cursor, name) in pairs {
@@ -236,6 +268,10 @@ extension MediaEngine {
         }
         return table
     }()
+
+    static let cursorFrames = Dictionary(uniqueKeysWithValues:
+        Set(knownCursorShapes.values).union(["default"]).map { ($0, BinaryControlFrame.encodeCursorShape($0)) }
+    )
 
     private typealias CursorSeedFunction = @convention(c) () -> Int32
 

@@ -91,6 +91,7 @@ struct HTTPRequest: Sendable {
     let headers: [String: String]
     let clientIP: String
     let clientPort: UInt16
+    let isTLS: Bool
     let contentLength: Int?
     fileprivate let connection: TailHTTPConnection
 
@@ -192,6 +193,7 @@ actor TailHTTPServer {
     private let host: String
     private let port: UInt16
     private let reuse: Bool
+    private let identity: DirectIdentity?
     private let timeout: TimeInterval
     private let pacer: HTTPTransferPacer
     private var listener: NWListener?
@@ -204,7 +206,8 @@ actor TailHTTPServer {
     private var transfers: [UUID: Task<Void, Never>] = [:]
     private(set) var listeningPort: UInt16?
 
-    init(host: String, port: UInt16, reuse: Bool = false, timeout: TimeInterval = 300, pacer: HTTPTransferPacer = .shared) {
+    init(host: String, port: UInt16, reuse: Bool = false, timeout: TimeInterval = 300, pacer: HTTPTransferPacer = .shared, identity: DirectIdentity? = nil) {
+        self.identity = identity
         self.host = host; self.port = port; self.reuse = reuse; self.timeout = timeout; self.pacer = pacer
     }
     func waitUntilListening() async throws {
@@ -278,13 +281,17 @@ actor TailHTTPServer {
         connections[id] = connection
         let queue = DispatchQueue(label: "TailRemote.TailHTTPConnection", qos: .userInitiated)
         let transfer = Task {
-            await TailHTTPConnection(connection, queue: queue, timeout: timeout, pacer: pacer).serve(handler)
+            await TailHTTPConnection(connection, queue: queue, timeout: timeout, pacer: pacer, identity: identity).serve(handler)
             self.finished(id)
         }
         transfers[id] = transfer
-        connection.stateUpdateHandler = { state in
+        connection.stateUpdateHandler = { [weak connection] state in
             switch state {
-            case .failed, .cancelled: transfer.cancel()
+            case .failed:
+                connection?.cancel()
+                transfer.cancel()
+            case .cancelled:
+                transfer.cancel()
             default: break
             }
         }
@@ -320,11 +327,14 @@ final class TailHTTPConnection: @unchecked Sendable {
     private static let continueResponse = "HTTP/1.1 100 Continue\r\n\r\n".data(using: .utf8)!
 
     private let connection: NWConnection
+    private let identity: DirectIdentity?
     private let timeout: TimeInterval
     private let pacer: HTTPTransferPacer
     private let timer: DispatchSourceTimer
     private var buffer = Data()
     private var eof = false
+    private var first = true
+    private var tls: DirectTLS?
     private var remaining = 0
     private var chunked = false
     private var chunkRemaining = 0
@@ -333,7 +343,8 @@ final class TailHTTPConnection: @unchecked Sendable {
     private var expectContinue = false
     struct FramingError: Error { let status: Int }
 
-    init(_ connection: NWConnection, queue: DispatchQueue, timeout: TimeInterval, pacer: HTTPTransferPacer = .shared) {
+    init(_ connection: NWConnection, queue: DispatchQueue, timeout: TimeInterval, pacer: HTTPTransferPacer = .shared, identity: DirectIdentity? = nil) {
+        self.identity = identity
         self.connection = connection
         self.timeout = timeout
         self.pacer = pacer
@@ -351,10 +362,20 @@ final class TailHTTPConnection: @unchecked Sendable {
                 else { continuation.resume(returning: (data, complete)) }
             }
         }
-        if let data, !data.isEmpty {
+        eof = complete
+        if var data, !data.isEmpty {
+            if first {
+                first = false
+                if let identity, data.first == 0x16 { tls = try DirectTLS(identity) }
+            }
+            if let tls {
+                let (plain, output, closed) = try tls.feed(data)
+                if !output.isEmpty { try await sendRaw(output) }
+                eof = complete || closed
+                data = plain
+            }
             if buffer.isEmpty { buffer = data } else { buffer.append(data) }
         }
-        eof = complete
         if buffer.isEmpty && eof { throw FramingError(status: 400) }
     }
     private func consume(_ count: Int) -> Data {
@@ -387,102 +408,136 @@ final class TailHTTPConnection: @unchecked Sendable {
             try await receive()
         }
     }
-    private static func trimOWS(_ bytes: UnsafeBufferPointer<UInt8>, _ start: Int, _ end: Int) -> (Int, Int) {
-        var s = start
-        var e = end
-        while s < e, bytes[s] == 32 || bytes[s] == 9 { s += 1 }
-        while e > s, bytes[e - 1] == 32 || bytes[e - 1] == 9 { e -= 1 }
-        return (s, e)
-    }
     private static func asciiLowercased(_ bytes: UnsafeBufferPointer<UInt8>, _ start: Int, _ end: Int) -> String {
         String(unsafeUninitializedCapacity: end - start) { out in
             for i in 0..<(end - start) {
-                let b = bytes[start + i]
-                out[i] = (b >= 65 && b <= 90) ? (b + 32) : b
+                out[i] = tailhttp_ascii_lower(bytes[start + i])
             }
             return end - start
         }
     }
-    private static func utf8String(_ bytes: UnsafeBufferPointer<UInt8>, _ start: Int, _ end: Int) -> String {
-        String(decoding: UnsafeBufferPointer(rebasing: bytes[start..<end]), as: UTF8.self)
+    private static func strictUTF8(_ bytes: UnsafeBufferPointer<UInt8>, _ start: Int, _ end: Int) throws -> String {
+        guard let s = String(bytes: UnsafeBufferPointer(rebasing: bytes[start..<end]), encoding: .utf8) else {
+            throw FramingError(status: 400)
+        }
+        return s
+    }
+    private static func decodeSlice(_ base: UnsafePointer<CChar>, _ len: Int, plusSpace: Bool) throws -> String {
+        var buf = [CChar](repeating: 0, count: len + 1)
+        var outLen = 0
+        let ok = buf.withUnsafeMutableBufferPointer { dst in
+            tailhttp_percent_decode_slice(base, len, dst.baseAddress, dst.count, &outLen, true, plusSpace, true)
+        }
+        guard ok else { throw FramingError(status: 400) }
+        return try buf.withUnsafeBytes { raw in
+            let u8 = raw.bindMemory(to: UInt8.self)
+            guard let s = String(bytes: UnsafeBufferPointer(rebasing: u8[0..<outLen]), encoding: .utf8) else {
+                throw FramingError(status: 400)
+            }
+            return s
+        }
+    }
+    private static func validateLineBytes(_ data: Data) throws {
+        try data.withUnsafeBytes { raw in
+            let u8 = raw.bindMemory(to: UInt8.self)
+            if u8.isEmpty { return }
+            var sawCr: UInt8 = 0
+            var used = 0
+            var payLen = 0
+            let st = tailhttp_scan_line_chunk(u8.baseAddress, u8.count, &sawCr, &used, &payLen, nil)
+            guard st == TAILHTTP_LINE_INCOMPLETE && sawCr == 0 && used == u8.count else {
+                throw FramingError(status: 400)
+            }
+        }
     }
     private func parseRequest(_ data: Data) throws -> HTTPRequest {
-        guard String(data: data, encoding: .utf8) != nil else { throw FramingError(status: 400) }
         var method = ""
-        var target = ""
+        var decodedPath = ""
+        var query: [String: String] = [:]
         var headers: [String: String] = [:]
+        var framing = tailhttp_framing_t()
         try data.withUnsafeBytes { raw in
             let bytes = raw.bindMemory(to: UInt8.self)
             let count = bytes.count
+            guard count > 0, let u8Base = bytes.baseAddress else {
+                throw FramingError(status: 400)
+            }
             var pos = 0
             var isFirst = true
             while pos <= count {
-                var lineEnd = pos
-                while lineEnd < count {
-                    let b = bytes[lineEnd]
-                    if b == 13 {
-                        guard lineEnd + 1 < count && bytes[lineEnd + 1] == 10 else { throw FramingError(status: 400) }
-                        break
-                    }
-                    guard b != 10 else { throw FramingError(status: 400) }
-                    lineEnd += 1
+                var sawCr: UInt8 = 0
+                var used = 0
+                var lineLen = 0
+                let st = tailhttp_scan_line_chunk(u8Base + pos, count - pos, &sawCr, &used, &lineLen, nil)
+                let nextPos: Int
+                if st == TAILHTTP_LINE_OK {
+                    guard pos + used < count else { throw FramingError(status: 400) }
+                    nextPos = pos + used
+                } else if st == TAILHTTP_LINE_INCOMPLETE && sawCr == 0 && used == count - pos {
+                    nextPos = count + 1
+                } else {
+                    throw FramingError(status: 400)
                 }
+
                 if isFirst {
                     isFirst = false
-                    var sp1 = pos
-                    while sp1 < lineEnd && bytes[sp1] != 32 { sp1 += 1 }
-                    var sp2 = sp1 + 1
-                    while sp2 < lineEnd && bytes[sp2] != 32 { sp2 += 1 }
-                    guard sp1 > pos, sp1 < lineEnd, sp2 < lineEnd, sp1 + 1 < sp2, bytes[sp1 + 1] == 47 else { throw FramingError(status: 400) }
-                    guard Self.utf8String(bytes, sp2 + 1, lineEnd) == "HTTP/1.1" else { throw FramingError(status: 400) }
-                    method = Self.utf8String(bytes, pos, sp1)
-                    target = Self.utf8String(bytes, sp1 + 1, sp2)
-                } else {
-                    var colon = pos
-                    while colon < lineEnd && bytes[colon] != 58 { colon += 1 }
-                    guard colon < lineEnd, colon > pos else { throw FramingError(status: 400) }
-                    for i in pos..<colon {
-                        let b = bytes[i]
-                        guard b > 32 && b < 127 && b != 58 else { throw FramingError(status: 400) }
-                    }
-                    let name = Self.asciiLowercased(bytes, pos, colon)
-                    let (vs, ve) = Self.trimOWS(bytes, colon + 1, lineEnd)
-                    let value = Self.utf8String(bytes, vs, ve)
-                    if let previous = headers[name] {
-                        if name == "content-length" {
-                            guard previous == value else { throw FramingError(status: 400) }
-                        } else if name == "host" || name == "transfer-encoding" {
+                    var rl = tailhttp_req_line_t()
+                    try bytes.withMemoryRebound(to: CChar.self) { chars in
+                        guard let cBase = chars.baseAddress else { throw FramingError(status: 400) }
+                        let linePtr = cBase + pos
+                        guard tailhttp_parse_request_line(linePtr, lineLen, false, &rl) else {
                             throw FramingError(status: 400)
-                        } else {
-                            headers[name] = previous + (name == "cookie" ? "; " : ", ") + value
                         }
+                        decodedPath = try Self.decodeSlice(linePtr + rl.path_off, rl.path_len, plusSpace: false)
+                        if rl.has_query != 0 {
+                            var qcur = rl.query_off
+                            let qEnd = rl.query_off + rl.query_len
+                            while qcur <= qEnd {
+                                var amp = qcur
+                                while amp < qEnd && chars[pos + amp] != 38 { amp += 1 }
+                                if amp > qcur {
+                                    var eq = qcur
+                                    while eq < amp && chars[pos + eq] != 61 { eq += 1 }
+                                    let k = try Self.decodeSlice(linePtr + qcur, eq - qcur, plusSpace: true)
+                                    let v = eq < amp ? try Self.decodeSlice(linePtr + eq + 1, amp - (eq + 1), plusSpace: true) : ""
+                                    query[k] = v
+                                }
+                                if amp == qEnd { break }
+                                qcur = amp + 1
+                            }
+                        }
+                    }
+                    method = try Self.strictUTF8(bytes, pos + rl.method_off, pos + rl.method_off + rl.method_len)
+                } else {
+                    var hl = tailhttp_hdr_line_t()
+                    try bytes.withMemoryRebound(to: CChar.self) { chars in
+                        guard let cBase = chars.baseAddress else { throw FramingError(status: 400) }
+                        let linePtr = cBase + pos
+                        guard tailhttp_parse_header_line(linePtr, lineLen, &hl),
+                              tailhttp_framing_on_header(&framing, linePtr + hl.name_off, hl.name_len,
+                                                         linePtr + hl.val_off, hl.val_len) else {
+                            throw FramingError(status: 400)
+                        }
+                    }
+                    let name = Self.asciiLowercased(bytes, pos + hl.name_off, pos + hl.name_off + hl.name_len)
+                    let value = try Self.strictUTF8(bytes, pos + hl.val_off, pos + hl.val_off + hl.val_len)
+                    if name == "content-length" {
+                        headers[name] = String(framing.content_length)
+                    } else if let previous = headers[name] {
+                        headers[name] = previous + (name == "cookie" ? "; " : ", ") + value
                     } else {
                         headers[name] = value
                     }
                 }
-                if lineEnd == count { break }
-                pos = lineEnd + 2
+                pos = nextPos
             }
         }
-        let length = headers["content-length"]
-        let encoding = headers["transfer-encoding"]
-        guard length == nil || encoding == nil else { throw FramingError(status: 400) }
-        if let encoding, encoding.lowercased() != "chunked" { throw FramingError(status: 400) }
-        remaining = 0
-        if let length {
-            guard !length.isEmpty else { throw FramingError(status: 400) }
-            for b in length.utf8 {
-                guard b >= 48 && b <= 57 else { throw FramingError(status: 400) }
-            }
-            guard let count = Int(length) else { throw FramingError(status: 400) }
-            remaining = count
-        }
-        chunked = encoding != nil; chunkRemaining = 0
-        bodyComplete = !chunked && remaining == 0; bodyFailed = false
+        remaining = framing.has_content_length != 0 ? Int(framing.content_length) : 0
+        chunked = framing.chunked != 0
+        chunkRemaining = 0
+        bodyComplete = !chunked && remaining == 0
+        bodyFailed = false
         expectContinue = headers["expect"]?.lowercased() == "100-continue" && method == "POST"
-        let components = URLComponents(string: "http://localhost" + target)
-        var query: [String: String] = [:]
-        for item in components?.queryItems ?? [] { query[item.name] = item.value ?? "" }
         let ip: String
         let clientPort: UInt16
         if case .hostPort(let host, let port) = connection.endpoint {
@@ -494,35 +549,26 @@ final class TailHTTPConnection: @unchecked Sendable {
         }
         return HTTPRequest(
             method: method,
-            path: components?.path ?? target,
+            path: decodedPath,
             query: query,
             headers: headers,
             clientIP: ip,
             clientPort: clientPort,
+            isTLS: tls != nil,
             contentLength: chunked ? nil : remaining,
             connection: self
         )
     }
     private static func parseChunkSize(_ line: Data) throws -> Int {
-        try line.withUnsafeBytes { buf in
-            var end = buf.count
-            for i in 0..<end where buf[i] == 59 { end = i; break }
-            while end > 0, buf[end - 1] == 32 || buf[end - 1] == 9 { end -= 1 }
-            guard end > 0 else { throw FramingError(status: 400) }
-            var value = 0
-            for i in 0..<end {
-                let b = buf[i]
-                let digit: Int
-                if b >= 48 && b <= 57 { digit = Int(b - 48) }
-                else if b >= 65 && b <= 70 { digit = Int(b - 55) }
-                else if b >= 97 && b <= 102 { digit = Int(b - 87) }
-                else { throw FramingError(status: 400) }
-                let (mul, ov1) = value.multipliedReportingOverflow(by: 16)
-                let (sum, ov2) = mul.addingReportingOverflow(digit)
-                guard !ov1 && !ov2 else { throw FramingError(status: 400) }
-                value = sum
+        try validateLineBytes(line)
+        return try line.withUnsafeBytes { raw in
+            let chars = raw.bindMemory(to: CChar.self)
+            guard let base = chars.baseAddress else { throw FramingError(status: 400) }
+            var size: UInt64 = 0
+            guard tailhttp_parse_chunk_line(base, chars.count, &size) else {
+                throw FramingError(status: 400)
             }
-            return value
+            return Int(size)
         }
     }
     fileprivate func nextBodyChunk() async throws -> Data? {
@@ -540,9 +586,18 @@ final class TailHTTPConnection: @unchecked Sendable {
                     var trailerBytes = 0
                     while true {
                         let trailer = try await block(until: Self.crlf, limit: 8192)
+                        try Self.validateLineBytes(trailer)
                         trailerBytes += trailer.count + 2
                         guard trailerBytes <= 8192 else { throw FramingError(status: 400) }
                         if trailer.isEmpty { break }
+                        try trailer.withUnsafeBytes { raw in
+                            let chars = raw.bindMemory(to: CChar.self)
+                            var hl = tailhttp_hdr_line_t()
+                            guard let base = chars.baseAddress,
+                                  tailhttp_parse_header_line(base, chars.count, &hl) else {
+                                throw FramingError(status: 400)
+                            }
+                        }
                     }
                     bodyComplete = true; return nil
                 }
@@ -563,6 +618,9 @@ final class TailHTTPConnection: @unchecked Sendable {
         } catch { bodyFailed = true; throw error }
     }
     private func send(_ data: Data) async throws {
+        try await sendRaw(tls?.encode(data) ?? data)
+    }
+    private func sendRaw(_ data: Data) async throws {
         if timeout > 0 { timer.schedule(deadline: .now() + timeout) }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             connection.send(content: data, completion: .contentProcessed { error in
@@ -641,13 +699,12 @@ final class TailHTTPConnection: @unchecked Sendable {
             do {
                 let rawHeader = try await block(until: Self.headerEnd, limit: 32768, status: 431)
                 request = try parseRequest(rawHeader)
-            } catch {
+            } catch let error as FramingError {
                 if !buffer.isEmpty || !eof {
-                    let status = (error as? FramingError)?.status ?? 400
-                    try? await send(.error("Invalid HTTP request.", status: status), head: false, close: true)
+                    try? await send(.error("Invalid HTTP request.", status: error.status), head: false, close: true)
                 }
                 return
-            }
+            } catch { return }
             let response = await handler(request)
             let close = !bodyComplete || bodyFailed || Self.wantsClose(request)
             let sent: Bool
@@ -661,6 +718,7 @@ final class TailHTTPConnection: @unchecked Sendable {
                 try? await HTTPFileIO.run { try file.handle.close() }
             }
             if close || !sent {
+                if sent, let tls { try? await sendRaw(tls.encode(nil)) }
                 if sent && !bodyComplete {
                     await lingerClose()
                 }

@@ -1,5 +1,31 @@
 import AppKit
+import CTailRTC
 import Carbon
+import os
+
+struct MousePress {
+    private static let counter = OSAllocatedUnfairLock(initialState: Int16(0))
+    private var number: Int64 = 0
+
+    mutating func stamp(_ event: CGEvent) {
+        switch event.type {
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+            number = Self.counter.withLock { last in
+                last = last == .max ? 1 : last + 1
+                return Int64(last)
+            }
+        case .leftMouseUp, .rightMouseUp, .otherMouseUp:
+            event.setIntegerValueField(.mouseEventNumber, value: number)
+            number = 0
+            return
+        case .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
+            break
+        default:
+            return
+        }
+        event.setIntegerValueField(.mouseEventNumber, value: number)
+    }
+}
 
 enum BinaryInputFrame: Equatable {
     case mouseMove(modifiers: UInt8, x: UInt16, y: UInt16, seq: UInt32)
@@ -10,72 +36,51 @@ enum BinaryInputFrame: Equatable {
     case magnify(phase: UInt8, hasPos: Bool, x: UInt16, y: UInt16, amount: Float)
     case pen(BinaryPenFrame)
 
-    @inline(__always)
-    private static func readU16(_ base: UnsafePointer<UInt8>, _ off: Int) -> UInt16 {
-        UInt16(base[off]) | (UInt16(base[off + 1]) << 8)
-    }
-
-    @inline(__always)
-    private static func readU32(_ base: UnsafePointer<UInt8>, _ off: Int) -> UInt32 {
-        UInt32(base[off]) | (UInt32(base[off + 1]) << 8) | (UInt32(base[off + 2]) << 16) | (UInt32(base[off + 3]) << 24)
-    }
-
     static func decode(_ data: Data) -> BinaryInputFrame? {
         data.withUnsafeBytes { decode($0) }
     }
 
     static func decode(_ raw: UnsafeRawBufferPointer) -> BinaryInputFrame? {
         guard !raw.isEmpty else { return nil }
-        guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return nil }
-        let count = raw.count
-        let tag = base[0]
-        switch tag {
-        case 0x01:
-            guard count == 10 else { return nil }
-            return .mouseMove(modifiers: base[1], x: readU16(base, 2), y: readU16(base, 4), seq: readU32(base, 6))
-        case 0x02, 0x03:
-            guard count == 11 else { return nil }
-            return .mouseButton(
-                down: tag == 0x02, modifiers: base[1], button: base[2],
-                x: readU16(base, 3), y: readU16(base, 5), seq: readU32(base, 7)
-            )
-        case 0x04:
-            guard count == 15 else { return nil }
-            let mods = base[1]
-            let flags = base[2]
-            let dx = Float(bitPattern: readU32(base, 7))
-            let dy = Float(bitPattern: readU32(base, 11))
-            guard dx.isFinite, dy.isFinite else { return nil }
-            return .wheel(
-                modifiers: mods, isPixel: (flags & 1) != 0, hasCoords: (flags & 2) != 0,
-                x: readU16(base, 3), y: readU16(base, 5), dx: dx, dy: dy
-            )
-        case 0x05, 0x06:
-            guard count >= 4 else { return nil }
-            let codeLen = Int(base[3])
-            guard codeLen > 0, count == 4 + codeLen else { return nil }
-            let codeBuf = UnsafeBufferPointer(start: base.advanced(by: 4), count: codeLen)
-            guard let code = String(bytes: codeBuf, encoding: .utf8) else { return nil }
-            return .key(down: tag == 0x05, modifiers: base[1], isRepeat: base[2] != 0, code: code)
-        case 0x07:
-            guard count >= 3 else { return nil }
-            let byteLen = Int(readU16(base, 1))
-            guard byteLen > 0, count >= 3 + byteLen else { return nil }
-            let textBuf = UnsafeBufferPointer(start: base.advanced(by: 3), count: byteLen)
-            guard let text = String(bytes: textBuf, encoding: .utf8) else { return nil }
-            return .text(text)
-        case 0x08:
-            guard count == 11 else { return nil }
-            let phase = base[1]
-            guard phase <= 2 else { return nil }
-            let amount = Float(bitPattern: readU32(base, 7))
-            guard amount.isFinite else { return nil }
-            return .magnify(
-                phase: phase, hasPos: (base[2] & 1) != 0,
-                x: readU16(base, 3), y: readU16(base, 5), amount: amount
-            )
-        case 0x09:
+        if raw[0] == UInt8(TR_WIRE_OP_PEN) {
             return BinaryPenFrame.decode(raw).map(BinaryInputFrame.pen)
+        }
+        guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return nil }
+        var parsed = tr_wire_input_t()
+        guard tr_wire_parse_input(base, raw.count, &parsed) else { return nil }
+        switch Int(parsed.op) {
+        case TR_WIRE_OP_MOUSE_MOVE:
+            let m = parsed.u.mouse_move
+            return .mouseMove(modifiers: m.mods, x: m.x, y: m.y, seq: m.seq)
+        case TR_WIRE_OP_MOUSE_DOWN, TR_WIRE_OP_MOUSE_UP:
+            let b = parsed.u.mouse_button
+            return .mouseButton(down: b.down, modifiers: b.mods, button: b.button, x: b.x, y: b.y, seq: b.seq)
+        case TR_WIRE_OP_WHEEL:
+            let w = parsed.u.wheel
+            return .wheel(
+                modifiers: w.mods,
+                isPixel: w.is_pixel,
+                hasCoords: w.has_coords,
+                x: w.x,
+                y: w.y,
+                dx: w.dx,
+                dy: w.dy
+            )
+        case TR_WIRE_OP_KEY_DOWN, TR_WIRE_OP_KEY_UP:
+            let k = parsed.u.key
+            guard let ptr = k.code else { return nil }
+            let buf = UnsafeBufferPointer(start: ptr, count: Int(k.code_len))
+            guard let code = String(bytes: buf, encoding: .utf8) else { return nil }
+            return .key(down: k.down, modifiers: k.mods, isRepeat: k.is_repeat, code: code)
+        case TR_WIRE_OP_TEXT:
+            let t = parsed.u.text
+            guard let ptr = t.utf8 else { return nil }
+            let buf = UnsafeBufferPointer(start: ptr, count: Int(t.byte_len))
+            guard let text = String(bytes: buf, encoding: .utf8) else { return nil }
+            return .text(text)
+        case TR_WIRE_OP_MAGNIFY:
+            let m = parsed.u.magnify
+            return .magnify(phase: m.phase, hasPos: m.has_pos, x: m.x, y: m.y, amount: m.amount)
         default:
             return nil
         }
@@ -107,13 +112,15 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
     private let sessionID = UUID().uuidString
     private var display: CGDirectDisplayID
     private var bounds: CGRect
-    private var keysDown: [CGKeyCode] = []
-    private var buttonsDown: [Int64] = []
+    private var inputState: tr_input_state_t = {
+        var st = tr_input_state_t()
+        tr_input_state_init(&st, UInt16(TR_INPUT_NO_CTRL_KEY))
+        return st
+    }()
     private var pinchLocation: CGPoint?
     private var forwardedToDaemon = false
-    private var lastPointerSeq: UInt32 = 0
-    private var hasPointerSeq = false
     private var lastPointerLocation: CGPoint?
+    private var mousePresses = Array(repeating: MousePress(), count: Int(TR_WIRE_MOUSE_BUTTON_COUNT))
     private var lastClickButton: UInt8 = 0xFF
     private var lastClickTime: TimeInterval = 0
     private var lastClickPoint: CGPoint = .zero
@@ -131,6 +138,53 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
         PrivilegedInputClient.shared.release(sessionID: $0)
     }
     var currentDisplayID: CGDirectDisplayID { Self.perform { display } }
+
+    private static let stateOps = tr_input_state_ops_t(
+        on_key: { ctx, key, down in
+            guard let ctx, !down else { return }
+            Unmanaged<PlatformInputSession>.fromOpaque(ctx).takeUnretainedValue()
+                .emitReleasedKeyOnQueue(CGKeyCode(key))
+        },
+        on_mouse_button: { ctx, button, down in
+            guard let ctx, !down else { return }
+            Unmanaged<PlatformInputSession>.fromOpaque(ctx).takeUnretainedValue()
+                .emitReleasedMouseButtonOnQueue(button)
+        },
+        on_pen: nil
+    )
+
+    private func withStateOps<R>(_ body: (UnsafePointer<tr_input_state_ops_t>, UnsafeMutableRawPointer) -> R) -> R {
+        let ctx = Unmanaged.passUnretained(self).toOpaque()
+        return withUnsafePointer(to: Self.stateOps) { opsPtr in
+            body(opsPtr, ctx)
+        }
+    }
+
+    private func emitReleasedKeyOnQueue(_ key: CGKeyCode) {
+        let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: false)
+        if Self.modifierKeys.contains(key) { event?.type = .flagsChanged }
+        event?.flags = []
+        if let event { postEvent(event) }
+    }
+
+    private func emitReleasedMouseButtonOnQueue(_ buttonCode: UInt8) {
+        guard let buttonNumber = Self.cgButtonNumber(for: Int(buttonCode)) else { return }
+        let point = (display == kCGNullDirectDisplay)
+            ? (lastPointerLocation ?? CGEvent(source: nil)?.location ?? bounds.origin)
+            : (CGEvent(source: nil)?.location ?? lastPointerLocation ?? bounds.origin)
+        let up: CGEventType = buttonNumber == 0 ? .leftMouseUp : buttonNumber == 1 ? .rightMouseUp : .otherMouseUp
+        if let event = makeMouseEvent(type: up, point: point, cgButtonNumber: buttonNumber) {
+            event.flags = []
+            postEvent(event)
+        }
+    }
+
+    private func syncPinchReleaseOnQueue() {
+        if !inputState.magnify_active, let loc = pinchLocation {
+            pinchLocation = nil
+            postMagnify(at: loc, phase: 4, amount: 0)
+        }
+    }
 
     init(display: CGDirectDisplayID) {
         self.display = display
@@ -202,30 +256,19 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
         Self.perform { releaseHeldOnQueue() }
     }
 
-    private func releaseHeldOnQueue() {
-        if let pinchLocation { postMagnify(at: pinchLocation, phase: 4, amount: 0) }
-        pinchLocation = nil
-        for key in keysDown {
-            let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: false)
-            if Self.modifierKeys.contains(key) { event?.type = .flagsChanged }
-            event?.flags = []
-            if let event { postEvent(event) }
+    private func releaseLocalInputOnQueue() {
+        withStateOps { ops, ctx in
+            tr_input_state_release_all(&inputState, ops, ctx)
         }
-        keysDown.removeAll()
-        if !buttonsDown.isEmpty, let point = CGEvent(source: nil)?.location ?? lastPointerLocation {
-            for buttonNumber in buttonsDown {
-                let up: CGEventType = buttonNumber == 0 ? .leftMouseUp : buttonNumber == 1 ? .rightMouseUp : .otherMouseUp
-                if let event = Self.makeMouseEvent(type: up, point: point, cgButtonNumber: buttonNumber) {
-                    event.flags = []
-                    postEvent(event)
-                }
-            }
-        }
-        buttonsDown.removeAll()
-        stylus.release(fallbackLocation: CGEvent(source: nil)?.location ?? lastPointerLocation, postEvent: postEvent)
+        syncPinchReleaseOnQueue()
         wheelAccX = 0
         wheelAccY = 0
         lastWheelIsPixel = nil
+    }
+
+    private func releaseHeldOnQueue() {
+        releaseLocalInputOnQueue()
+        stylus.release(fallbackLocation: CGEvent(source: nil)?.location ?? lastPointerLocation, postEvent: postEvent)
         if forwardedToDaemon {
             forwardedToDaemon = false
             releasePrivilegedInput(sessionID)
@@ -247,11 +290,13 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
             }
             if isSecureEventInputEnabled(),
                forwardPrivilegedInput(sessionID, display, Data(bytes), {
+                   guard !self.forwardedToDaemon else { return }
                    self.stylus.leaveProximity(
                        fallbackLocation: self.lastPointerLocation,
                        modifierFlags: self.activeModifierFlags(),
                        postEvent: self.postEvent
                    )
+                   self.releaseLocalInputOnQueue()
                }) {
                 forwardedToDaemon = true
                 if let frame, let completion = onTextFocus {
@@ -285,14 +330,10 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
     private func handleBinary(_ frame: BinaryInputFrame) {
         switch frame {
         case .mouseMove(let mods, let xRaw, let yRaw, let seq):
-            if seq != 0 {
-                if hasPointerSeq && Int32(bitPattern: seq &- lastPointerSeq) <= 0 { return }
-                lastPointerSeq = seq
-                hasPointerSeq = true
-            }
+            guard tr_input_state_mouse_move(&inputState, seq, nil, nil) else { return }
             guard !stylus.isInContact else { return }
-            let nx = Double(xRaw) / 65535.0
-            let ny = Double(yRaw) / 65535.0
+            let nx = tr_wire_u16_to_norm(xRaw)
+            let ny = tr_wire_u16_to_norm(yRaw)
             guard let point = point(normalizedX: nx, normalizedY: ny) else { return }
             stylus.leaveProximity(
                 fallbackLocation: point,
@@ -302,9 +343,12 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
             let previousLocation = lastPointerLocation
             let buttonNumber: Int64
             let type: CGEventType
-            if buttonsDown.contains(0) { (buttonNumber, type) = (0, .leftMouseDragged) }
-            else if buttonsDown.contains(1) { (buttonNumber, type) = (1, .rightMouseDragged) }
-            else if let other = buttonsDown.first(where: { $0 >= 2 }) { (buttonNumber, type) = (other, .otherMouseDragged) }
+            let held = inputState.buttons
+            if (held & (1 << 0)) != 0 { (buttonNumber, type) = (0, .leftMouseDragged) }
+            else if (held & (1 << 2)) != 0 { (buttonNumber, type) = (1, .rightMouseDragged) }
+            else if (held & (1 << 1)) != 0 { (buttonNumber, type) = (2, .otherMouseDragged) }
+            else if (held & (1 << 3)) != 0 { (buttonNumber, type) = (3, .otherMouseDragged) }
+            else if (held & (1 << 4)) != 0 { (buttonNumber, type) = (4, .otherMouseDragged) }
             else { (buttonNumber, type) = (0, .mouseMoved) }
             let eventPoint: CGPoint
             let deltaX: Int64
@@ -326,7 +370,7 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
                 deltaY = 0
             }
             lastPointerLocation = eventPoint
-            guard let event = Self.makeMouseEvent(
+            guard let event = makeMouseEvent(
                 type: type,
                 point: eventPoint,
                 cgButtonNumber: buttonNumber,
@@ -337,17 +381,13 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
             postEvent(event)
 
         case .mouseButton(let down, let mods, let buttonCode, let xRaw, let yRaw, let seq):
-            if seq != 0 {
-                if !hasPointerSeq || Int32(bitPattern: seq &- lastPointerSeq) > 0 {
-                    lastPointerSeq = seq
-                    hasPointerSeq = true
-                }
-            }
-            let nx = Double(xRaw) / 65535.0
-            let ny = Double(yRaw) / 65535.0
+            guard tr_input_state_begin_mouse_button(&inputState, buttonCode, seq, nil, nil),
+                  let buttonNumber = Self.cgButtonNumber(for: Int(buttonCode)) else { return }
+            let nx = tr_wire_u16_to_norm(xRaw)
+            let ny = tr_wire_u16_to_norm(yRaw)
             guard let point = point(normalizedX: nx, normalizedY: ny) else { return }
             lastPointerLocation = point
-            guard let buttonNumber = Self.cgButtonNumber(for: Int(buttonCode)) else { return }
+            guard tr_input_state_commit_mouse_button(&inputState, buttonCode, down, nil, nil) else { return }
             stylus.leaveProximity(
                 fallbackLocation: point,
                 modifierFlags: activeModifierFlags(),
@@ -367,11 +407,8 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
                 lastClickButton = buttonCode
                 lastClickTime = now
                 lastClickPoint = point
-                if !buttonsDown.contains(buttonNumber) { buttonsDown.append(buttonNumber) }
-            } else {
-                buttonsDown.removeAll { $0 == buttonNumber }
             }
-            guard let event = Self.makeMouseEvent(type: type, point: point, cgButtonNumber: buttonNumber) else { return }
+            guard let event = makeMouseEvent(type: type, point: point, cgButtonNumber: buttonNumber) else { return }
             event.setIntegerValueField(.mouseEventClickState, value: lastClickCount)
             event.flags = flags(fromBits: Int(mods))
             postEvent(event)
@@ -382,8 +419,8 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
         case .wheel(let mods, let isPixel, let hasCoords, let xRaw, let yRaw, let dx, let dy):
             let location: CGPoint?
             if hasCoords {
-                let nx = Double(xRaw) / 65535.0
-                let ny = Double(yRaw) / 65535.0
+                let nx = tr_wire_u16_to_norm(xRaw)
+                let ny = tr_wire_u16_to_norm(yRaw)
                 guard let point = point(normalizedX: nx, normalizedY: ny) else { return }
                 lastPointerLocation = point
                 location = point
@@ -419,18 +456,18 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
             postText(text)
 
         case .magnify(let phase, let hasPos, let xRaw, let yRaw, let amount):
-            let location: CGPoint
+            let location: CGPoint?
             if hasPos {
-                let nx = Double(xRaw) / 65535.0
-                let ny = Double(yRaw) / 65535.0
-                guard let pt = point(normalizedX: nx, normalizedY: ny) else { return }
-                location = pt
+                let nx = tr_wire_u16_to_norm(xRaw)
+                let ny = tr_wire_u16_to_norm(yRaw)
+                location = point(normalizedX: nx, normalizedY: ny)
             } else {
-                guard let pt = pinchLocation ?? lastPointerLocation ?? CGEvent(source: nil)?.location else { return }
-                location = pt
+                location = pinchLocation ?? lastPointerLocation ?? CGEvent(source: nil)?.location
             }
-            switch phase {
-            case 0:
+            switch Int(phase) {
+            case TR_WIRE_MAGNIFY_BEGIN:
+                guard let location else { return }
+                guard tr_input_state_magnify(&inputState, phase, nil, nil) else { return }
                 stylus.leaveProximity(
                     fallbackLocation: location,
                     modifierFlags: activeModifierFlags(),
@@ -438,7 +475,9 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
                 )
                 pinchLocation = location
                 postMagnify(at: location, phase: 1, amount: 0)
-            case 1 where pinchLocation != nil:
+            case TR_WIRE_MAGNIFY_CHANGE where pinchLocation != nil && inputState.magnify_active:
+                guard let location else { return }
+                guard tr_input_state_magnify(&inputState, phase, nil, nil) else { return }
                 stylus.leaveProximity(
                     fallbackLocation: location,
                     modifierFlags: activeModifierFlags(),
@@ -446,21 +485,26 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
                 )
                 pinchLocation = location
                 postMagnify(at: location, phase: 2, amount: Double(amount))
-            case 2 where pinchLocation != nil:
-                stylus.leaveProximity(
-                    fallbackLocation: location,
-                    modifierFlags: activeModifierFlags(),
-                    postEvent: postEvent
-                )
-                postMagnify(at: location, phase: 4, amount: 0)
-                pinchLocation = nil
+            case TR_WIRE_MAGNIFY_END:
+                _ = tr_input_state_magnify(&inputState, phase, nil, nil)
+                if let endLoc = location ?? pinchLocation, pinchLocation != nil {
+                    stylus.leaveProximity(
+                        fallbackLocation: endLoc,
+                        modifierFlags: activeModifierFlags(),
+                        postEvent: postEvent
+                    )
+                    pinchLocation = nil
+                    postMagnify(at: endLoc, phase: 4, amount: 0)
+                } else {
+                    syncPinchReleaseOnQueue()
+                }
             default:
                 return
             }
 
         case .pen(let pen):
-            let nx = Double(pen.x) / 65535.0
-            let ny = Double(pen.y) / 65535.0
+            let nx = tr_wire_u16_to_norm(pen.x)
+            let ny = tr_wire_u16_to_norm(pen.y)
             guard let pt = point(normalizedX: nx, normalizedY: ny) else { return }
             lastPointerLocation = pt
             if stylus.handle(
@@ -517,7 +561,7 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
         return (resolved, dx, dy)
     }
 
-    private static func makeMouseEvent(
+    private func makeMouseEvent(
         type: CGEventType,
         point: CGPoint,
         cgButtonNumber: Int64,
@@ -526,6 +570,7 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
     ) -> CGEvent? {
         let button: CGMouseButton = cgButtonNumber == 0 ? .left : cgButtonNumber == 1 ? .right : .center
         guard let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button) else { return nil }
+        if type != .mouseMoved { mousePresses[Int(cgButtonNumber)].stamp(event) }
         if cgButtonNumber >= 2 {
             event.setIntegerValueField(.mouseEventButtonNumber, value: cgButtonNumber)
         }
@@ -546,19 +591,16 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
             return
         }
         guard let key = Self.keyCodes[code],
+              key <= CGKeyCode(UInt8.max),
+              tr_input_state_key(&inputState, UInt8(key), down, nil, nil),
               let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down) else { return }
-        if down {
-            if !keysDown.contains(key) { keysDown.append(key) }
-        } else {
-            keysDown.removeAll { $0 == key }
-        }
         if Self.modifierKeys.contains(key) { event.type = .flagsChanged }
         let extra: CGEventFlags = down ? (Self.sideModifiers[key]?.generic ?? []) : []
         var eventFlags = flags(fromBits: modifiers, extra: extra)
         if let classification = Self.keyClassificationFlags[key] {
             eventFlags.formUnion(classification)
         }
-        if keysDown.contains(Self.fnKeyCode) {
+        if tr_input_state_key_held(&inputState, UInt8(Self.fnKeyCode)) {
             eventFlags.insert(.maskSecondaryFn)
         }
         event.flags = eventFlags
@@ -625,9 +667,13 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
     }
 
     private func point(normalizedX x: Double, normalizedY y: Double) -> CGPoint? {
-        guard !bounds.isEmpty else { return nil }
-        return CGPoint(x: bounds.minX + min(max(x, 0), 1) * (bounds.width - 1),
-                       y: bounds.minY + min(max(y, 0), 1) * (bounds.height - 1))
+        guard !bounds.isEmpty,
+              bounds.minX.isFinite, bounds.minY.isFinite,
+              bounds.width.isFinite, bounds.height.isFinite else { return nil }
+        let cx = tr_wire_clamp_norm(x)
+        let cy = tr_wire_clamp_norm(y)
+        return CGPoint(x: bounds.minX + cx * max(0, bounds.width - 1),
+                       y: bounds.minY + cy * max(0, bounds.height - 1))
     }
 
     private static func stepWheelAxis(_ acc: inout Double, delta: Double) -> Int32 {
@@ -655,8 +701,8 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
         if bits & 4 != 0 { flags.insert(.maskAlternate) }
         if bits & 8 != 0 { flags.insert(.maskCommand) }
         if bits & 16 != 0 { flags.insert(.maskAlphaShift) }
-        for key in keysDown {
-            if let side = Self.sideModifiers[key], flags.contains(side.generic) {
+        for (key, side) in Self.sideModifiers where key <= CGKeyCode(UInt8.max) {
+            if tr_input_state_key_held(&inputState, UInt8(key)), flags.contains(side.generic) {
                 flags.insert(side.device)
             }
         }
@@ -665,15 +711,17 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
 
     private func activeModifierFlags() -> CGEventFlags {
         var flags: CGEventFlags = []
-        for key in keysDown {
-            if let side = Self.sideModifiers[key] {
+        for (key, side) in Self.sideModifiers where key <= CGKeyCode(UInt8.max) {
+            if tr_input_state_key_held(&inputState, UInt8(key)) {
                 flags.insert(side.generic)
                 flags.insert(side.device)
-            } else if key == Self.fnKeyCode {
-                flags.insert(.maskSecondaryFn)
-            } else if key == 0x39 {
-                flags.insert(.maskAlphaShift)
             }
+        }
+        if tr_input_state_key_held(&inputState, UInt8(Self.fnKeyCode)) {
+            flags.insert(.maskSecondaryFn)
+        }
+        if tr_input_state_key_held(&inputState, 0x39) {
+            flags.insert(.maskAlphaShift)
         }
         return flags
     }

@@ -62,15 +62,18 @@ void Desktop::drawCursorOnDc(HDC hdc, UINT width, UINT height) {
     }
 }
 
-ID3D11Texture2D* Desktop::compositeCursor(ID3D11Texture2D* texture) {
+ID3D11Texture2D* Desktop::compositeCursor(ID3D11Texture2D* texture, DXGI_MODE_ROTATION& rotation) {
     D3D11_TEXTURE2D_DESC srcDesc{};
     texture->GetDesc(&srcDesc);
-    if (!tonemapToBgra(texture, srcDesc)) return texture;
+    if (!tonemapToBgra(texture, srcDesc, rotation)) return texture;
+    const FrameDims dst = dxgiOrientedDims(static_cast<int>(srcDesc.Width), static_cast<int>(srcDesc.Height),
+                                           static_cast<uint32_t>(rotation));
+    rotation = DXGI_MODE_ROTATION_IDENTITY;
     CURSORINFO ci{sizeof(ci)};
     if (GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING) && ci.hCursor) {
         HDC hdc = nullptr;
         if (SUCCEEDED(compositedSurface_->GetDC(FALSE, &hdc))) {
-            drawCursorOnDc(hdc, srcDesc.Width, srcDesc.Height);
+            drawCursorOnDc(hdc, static_cast<UINT>(dst.width), static_cast<UINT>(dst.height));
             compositedSurface_->ReleaseDC(nullptr);
         }
     }
@@ -224,6 +227,9 @@ void Desktop::setSoftwareBridgeRecoveryPolicy(uint64_t probeDelayMs, uint32_t su
 bool Desktop::initSoftwareGdiFallback(std::string* err, bool recoverable) {
     hdrOutput_ = false;
     wgcBridge_.reset();
+    firstBridgeFrameBy_ = 0;
+    triedBorderedBridge_ = false;
+    triedBorderedWgc_ = false;
     graphics_.reset();
     resetCachedCaptureState();
     outputDevice_.Reset();

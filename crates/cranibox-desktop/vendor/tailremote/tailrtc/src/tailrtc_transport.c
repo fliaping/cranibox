@@ -642,8 +642,8 @@ static void *io_thread_main(void *arg)
         if (io_wait_events(rtc, tx_backpressure, &sock_readable) != 0) {
             break;
         }
+        rtc->rtx_remaining = 3u;
         if (sock_readable) {
-            rtc->rtx_remaining = 3u;
             for (;;) {
                 if (atomic_load_explicit(&rtc->stop_flag, memory_order_acquire)) {
                     break;

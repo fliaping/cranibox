@@ -12,6 +12,8 @@
 #include <utility>
 
 namespace tv {
+Desktop::Desktop() = default;
+
 Desktop::~Desktop() {
     cachedSrcSrv_.Reset();
     cachedSrcTex_.Reset();
@@ -409,12 +411,13 @@ bool Desktop::resizeOutput(int width, int height, std::string* err) {
     surface_ = std::move(surface);
     width_ = width;
     height_ = height;
-    if (!initNv12Shader()) {
+    const bool shaderReady = linearSampler_ ? createOutputViews() : initNv12Shader();
+    if (!shaderReady) {
         const UINT nativeW = std::max<LONG>(2, bounds_.right - bounds_.left);
         const UINT nativeH = std::max<LONG>(2, bounds_.bottom - bounds_.top);
         if (!initVideoProcessorFallback(nativeW, nativeH, err)) return false;
     }
-    return !capturedFrame_ || convert(capturedFrame_.Get(), err);
+    return !capturedFrame_ || convert(capturedFrame_.Get(), err, capturedRotation_);
 }
 
 bool Desktop::init(const Display& display, std::string* err, int targetWidth, int targetHeight, bool hdrOutput) {
@@ -422,7 +425,7 @@ bool Desktop::init(const Display& display, std::string* err, int targetWidth, in
     displayName_ = display.name;
     monitorCapture_ = !display.window;
     monitor_ = display.monitor;
-    if (!monitor_) {
+    if (!monitor_ && !display.name.empty()) {
         POINT center{(display.bounds.left + display.bounds.right) / 2,
                      (display.bounds.top + display.bounds.bottom) / 2};
         monitor_ = MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST);
@@ -492,12 +495,14 @@ bool Desktop::init(const Display& display, std::string* err, int targetWidth, in
     ComPtr<ID3D10Multithread> protection;
     if (!setHrError(context_.As(&protection), "D3D multithread protection", err)) return false;
     protection->SetMultithreadProtected(TRUE);
-    DXGI_MODE_ROTATION rotation = display.rotation;
+    outputRotation_ = static_cast<DXGI_MODE_ROTATION>(
+        normalizeDxgiRotationCode(static_cast<uint32_t>(display.rotation), kDxgiRotationIdentity));
     if (outputDevice_) {
         DXGI_OUTPUT_DESC desc{};
         if (!setHrError(outputDevice_->GetDesc(&desc), "Get display geometry", err)) return false;
         monitor_ = desc.Monitor;
-        rotation = desc.Rotation;
+        outputRotation_ = static_cast<DXGI_MODE_ROTATION>(
+            normalizeDxgiRotationCode(static_cast<uint32_t>(desc.Rotation), static_cast<uint32_t>(outputRotation_)));
     }
     hdr_ = display.hdr;
     if (monitorCapture_) {
@@ -594,21 +599,30 @@ bool Desktop::init(const Display& display, std::string* err, int targetWidth, in
             return false;
         }
         if (!openDefaultCapture(false)) {
-            bool dupOk = rotation == DXGI_MODE_ROTATION_IDENTITY && SUCCEEDED(duplicateOutput());
-            if (!dupOk && rotation == DXGI_MODE_ROTATION_IDENTITY && hdrOutput_ && downgradeToSdr()) {
+            bool dupOk = SUCCEEDED(duplicateOutput());
+            if (!dupOk && hdrOutput_ && downgradeToSdr()) {
                 dupOk = SUCCEEDED(duplicateOutput());
             }
             if (!dupOk) {
-                std::string wgcErr;
-                graphics_ = GraphicsCapture::create(monitor_, device_.Get(), nullptr, false, false, &wgcErr, nullptr, hdr_);
-                if (!graphics_) {
-                    if (shouldUseSoftwareGdiFallback(!monitorCapture_, false, false, true)) {
-                        return initSoftwareGdiFallback(err, true);
-                    }
-                    if (err) *err = std::move(wgcErr);
-                    return false;
+                if (bridgeBorderlessUnsupported_) {
+                    triedBorderedBridge_ = true;
                 }
-                firstWgcFrameBy_ = GetTickCount64() + 2000;
+                if (!openBridge(false, false)) {
+                    std::string wgcErr;
+                    if (bridgeBorderlessUnsupported_) {
+                        triedBorderedWgc_ = true;
+                    }
+                    graphics_ = GraphicsCapture::create(monitor_, device_.Get(), nullptr, false, false, &wgcErr, nullptr, hdr_);
+                    if (!graphics_) {
+                        if (shouldUseSoftwareGdiFallback(!monitorCapture_, false, false, true)) {
+                            return initSoftwareGdiFallback(err, true);
+                        }
+                        if (err) *err = std::move(wgcErr);
+                        return false;
+                    }
+                    triedBorderedWgc_ = true;
+                    firstWgcFrameBy_ = GetTickCount64() + 2000;
+                }
             }
         }
     }
@@ -617,6 +631,7 @@ bool Desktop::init(const Display& display, std::string* err, int targetWidth, in
 
 HRESULT Desktop::duplicateOutput(const char** opOut) {
     duplication_.Reset();
+    duplicationRotation_ = DXGI_MODE_ROTATION_IDENTITY;
     if (outputDevice_ && !outputMatchesAdapterLuid(outputDevice_.Get(), adapterLuid_)) {
         outputDevice_.Reset();
     }
@@ -627,7 +642,13 @@ HRESULT Desktop::duplicateOutput(const char** opOut) {
         ComPtr<IDXGIAdapter1> adapter;
         DXGI_ADAPTER_DESC1 desc{};
         if (!findHardwareAdapterByLuid(factory.Get(), adapterLuid_, adapter, desc)) return false;
-        return findOutputOnAdapter(adapter.Get(), displayName_.c_str(), outputDevice_) && outputDevice_;
+        if (!findOutputOnAdapter(adapter.Get(), displayName_.c_str(), outputDevice_) || !outputDevice_) return false;
+        DXGI_OUTPUT_DESC outDesc{};
+        if (SUCCEEDED(outputDevice_->GetDesc(&outDesc))) {
+            outputRotation_ = static_cast<DXGI_MODE_ROTATION>(
+                normalizeDxgiRotationCode(static_cast<uint32_t>(outDesc.Rotation), static_cast<uint32_t>(outputRotation_)));
+        }
+        return true;
     };
     bool refreshed = false;
     if (!outputDevice_) {
@@ -675,6 +696,18 @@ HRESULT Desktop::duplicateOutput(const char** opOut) {
         outputDevice_.Reset();
         if (refreshOutput()) {
             hr = tryDup();
+        }
+    }
+    if (SUCCEEDED(hr) && duplication_) {
+        DXGI_OUTDUPL_DESC dupDesc{};
+        duplication_->GetDesc(&dupDesc);
+        const DXGI_MODE_ROTATION rot = static_cast<DXGI_MODE_ROTATION>(
+            normalizeDxgiRotationCode(static_cast<uint32_t>(dupDesc.Rotation), static_cast<uint32_t>(outputRotation_)));
+        if (rot != DXGI_MODE_ROTATION_IDENTITY && !canRotateDxgi()) {
+            duplication_.Reset();
+            hr = DXGI_ERROR_UNSUPPORTED;
+        } else {
+            duplicationRotation_ = rot;
         }
     }
     if (FAILED(hr) && opOut) *opOut = "Duplicate desktop output";

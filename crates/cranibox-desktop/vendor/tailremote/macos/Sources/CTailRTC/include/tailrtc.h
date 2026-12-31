@@ -1,2 +1,6 @@
 #include "../../../../tailrtc/include/tailrtc.h"
 #include "../../../../shared/transfer_pacer.h"
+#include "../../../../shared/tailhttp_parse.h"
+#include "priv_ipc.h"
+#include "../../../../shared/wire_frames.h"
+#include "../../../../shared/input_state.h"

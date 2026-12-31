@@ -21,8 +21,8 @@ typedef struct {
     VAEncMiscParameterFrameRate param;
 } va_misc_fps_t;
 
-static uint32_t compute_vbv_bits(uint32_t bitrate_bps) {
-    uint32_t vbv = bitrate_bps / 4U;
+static uint32_t compute_vbv_bits(const tr_vaapi_ctx_t *enc) {
+    uint32_t vbv = enc->bitrate_bps / (enc->short_vbv && !enc->settle_fps ? 16U : 4U);
     if (vbv < 65536U) {
         vbv = 65536U;
     }
@@ -94,7 +94,7 @@ static int add_rate_control_buffers(tr_vaapi_ctx_t *enc, bool include_fps,
             return -1;
         }
 
-        uint32_t vbv = compute_vbv_bits(enc->bitrate_bps);
+        uint32_t vbv = compute_vbv_bits(enc);
         va_misc_hrd_t hrd;
         memset(&hrd, 0, sizeof(hrd));
         hrd.type                          = VAEncMiscParameterTypeHRD;
@@ -111,7 +111,7 @@ static int add_rate_control_buffers(tr_vaapi_ctx_t *enc, bool include_fps,
         va_misc_fps_t fps_param;
         memset(&fps_param, 0, sizeof(fps_param));
         fps_param.type            = VAEncMiscParameterTypeFrameRate;
-        fps_param.param.framerate = enc->fps & 0xFFFFU;
+        fps_param.param.framerate = (enc->settle_fps ? enc->settle_fps : enc->fps) & 0xFFFFU;
         if (add_buffer(enc, VAEncMiscParameterBufferType,
                        &fps_param, (unsigned int)sizeof(fps_param), list, count, max_count) != 0) {
             return -1;
@@ -417,8 +417,8 @@ int tr_vaapi_build_hevc_buffers(tr_vaapi_ctx_t *enc, bool is_idr,
         if (add_rate_control_buffers(enc, true, bufs, nbufs, max_bufs) != 0) {
             return -1;
         }
-    } else if (enc->bitrate_dirty) {
-        if (add_rate_control_buffers(enc, false, bufs, nbufs, max_bufs) != 0) {
+    } else if (enc->bitrate_dirty || enc->cadence_dirty) {
+        if (add_rate_control_buffers(enc, enc->cadence_dirty, bufs, nbufs, max_bufs) != 0) {
             return -1;
         }
     }

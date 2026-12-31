@@ -538,6 +538,9 @@ final class DropTargetProbe {
                       let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left) else {
                     return false
                 }
+                var press = MousePress()
+                press.stamp(down)
+                press.stamp(up)
                 move.post(tap: .cghidEventTap)
                 down.post(tap: .cghidEventTap)
                 up.post(tap: .cghidEventTap)

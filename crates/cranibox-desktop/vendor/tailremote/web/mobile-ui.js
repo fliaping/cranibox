@@ -1,3 +1,4 @@
+import { readStorage, writeStorage } from './api.js';
 import { t } from './i18n.js';
 
 const $ = (id) => document.getElementById(id);
@@ -246,9 +247,9 @@ export function installMobileUI({
   const KB_DISMISS_DEBOUNCE_MS = 300;
   const unobstructedHeightByWidth = new Map();
   let hadVisibleKeyboard = false;
-  let fullViewportHeight = window.visualViewport?.height || window.innerHeight || 0;
-  if (window.innerWidth > 0 && fullViewportHeight > 0) {
-    unobstructedHeightByWidth.set(window.innerWidth, fullViewportHeight);
+  const initialViewportHeight = window.visualViewport?.height || window.innerHeight || 0;
+  if (window.innerWidth > 0 && initialViewportHeight > 0) {
+    unobstructedHeightByWidth.set(window.innerWidth, initialViewportHeight);
   }
   let kbOpenWidth = 0;
   let kbBaselineHeight = 0;
@@ -293,7 +294,6 @@ export function installMobileUI({
     keyBar.style.setProperty('--kb-offset', kbOffset + 'px');
     if (keyBar.hidden) {
       cancelKbDismissTimer();
-      fullViewportHeight = currentHeight;
       if (currentWidth > 0 && currentHeight > 0) {
         const prev = unobstructedHeightByWidth.get(currentWidth) || 0;
         const closing = performance.now() - kbClosedAt < 700;
@@ -327,7 +327,9 @@ export function installMobileUI({
         }
         if (currentHeight > kbBaselineHeight) {
           kbBaselineHeight = currentHeight;
-          if (currentWidth > 0) unobstructedHeightByWidth.set(currentWidth, currentHeight);
+        }
+        if (currentWidth > 0 && currentHeight > (unobstructedHeightByWidth.get(currentWidth) || 0)) {
+          unobstructedHeightByWidth.set(currentWidth, currentHeight);
         }
         if (kbMinHeight > 0 && currentHeight - kbMinHeight >= 80) {
           hadVisibleKeyboard = true;
@@ -478,7 +480,11 @@ export function installMobileUI({
     const currentHeight = window.visualViewport?.height || window.innerHeight || 0;
     kbOpenWidth = currentWidth;
     kbMinHeight = currentHeight;
-    kbBaselineHeight = unobstructedHeightByWidth.get(currentWidth) ?? (fullViewportHeight || currentHeight);
+    const known = unobstructedHeightByWidth.get(currentWidth) || 0;
+    kbBaselineHeight = Math.max(known, currentHeight);
+    if (currentWidth > 0 && currentHeight > known && performance.now() - kbClosedAt >= 700) {
+      unobstructedHeightByWidth.set(currentWidth, currentHeight);
+    }
     buildKeyBar();
     keyBar.hidden = false;
     refreshTouchMode();
@@ -514,4 +520,96 @@ export function installMobileUI({
   }
 
   return { refreshTouchMode };
+}
+
+export function installBarDrag(toolbar, clearHideTimer, scheduleHide, restoreStageFocus) {
+  const viewer = $('viewer');
+  const key = 'tailremote.barOffset';
+  let ratio = Math.max(-1, Math.min(1, Number(readStorage('localStorage', key)) || 0));
+  let limit = 0;
+  let offset = 0;
+  let pointer = null;
+  let suppressClick = false;
+
+  function position(x) {
+    offset = x;
+    viewer.style.setProperty('--bar-x', x + 'px');
+  }
+
+  function clamp(x) {
+    return Math.max(-limit, Math.min(limit, x));
+  }
+
+  function resize() {
+    const width = window.innerWidth;
+    const margin = Math.max(48, Math.round(width * 0.08));
+    limit = Math.max(0, Math.floor((width - toolbar.offsetWidth) / 2 - margin));
+    const x = pointer?.dragging ? clamp(offset) : Math.round(ratio * limit);
+    if (x !== offset) position(x);
+  }
+  new ResizeObserver(resize).observe(toolbar);
+  window.addEventListener('resize', resize);
+
+  function start(e) {
+    if (!e.isPrimary || e.button !== 0) return;
+    if (pointer) finish({ type: 'blur', pointerType: e.pointerType });
+    suppressClick = false;
+    resize();
+    if (!limit) return;
+    clearHideTimer();
+    viewer.classList.add('bar-dragging');
+    pointer = { id: e.pointerId, bar: e.currentTarget, start: e.clientX, offset };
+    pointer.bar.addEventListener('lostpointercapture', finish);
+    window.addEventListener('blur', finish);
+    window.addEventListener('pointermove', move, true);
+    window.addEventListener('pointerup', finish, true);
+    window.addEventListener('pointercancel', finish, true);
+  }
+
+  function move(e) {
+    if (e.pointerId !== pointer.id) return;
+    if (!(e.buttons & 1)) return finish(e);
+    const dx = e.clientX - pointer.start;
+    if (!pointer.dragging) {
+      if (Math.abs(dx) <= 6) return;
+      pointer.dragging = true;
+      try { pointer.bar.setPointerCapture(e.pointerId); } catch {}
+    }
+    const x = pointer.offset + dx;
+    position(Math.abs(x) <= 18 ? 0 : clamp(x));
+  }
+
+  function finish(e) {
+    const { id, bar, dragging } = pointer;
+    if (e.type !== 'blur' && e.pointerId !== id) return;
+    if (e.type === 'lostpointercapture' && e.target !== bar) return;
+    bar.removeEventListener('lostpointercapture', finish);
+    window.removeEventListener('blur', finish);
+    window.removeEventListener('pointermove', move, true);
+    window.removeEventListener('pointerup', finish, true);
+    window.removeEventListener('pointercancel', finish, true);
+    pointer = null;
+    viewer.classList.remove('bar-dragging');
+    if (dragging) {
+      if (bar.hasPointerCapture(id)) bar.releasePointerCapture(id);
+      suppressClick = true;
+      if (limit) {
+        ratio = offset / limit;
+        writeStorage('localStorage', key, String(ratio));
+      }
+    }
+    restoreStageFocus(bar);
+    if (e.pointerType === 'mouse' && bar === toolbar && toolbar.matches(':hover')) return;
+    scheduleHide();
+  }
+
+  for (const bar of [toolbar, $('revealBar')]) {
+    bar.addEventListener('pointerdown', start);
+    bar.addEventListener('click', (e) => {
+      if (!suppressClick || !e.detail) return;
+      suppressClick = false;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }, true);
+  }
 }

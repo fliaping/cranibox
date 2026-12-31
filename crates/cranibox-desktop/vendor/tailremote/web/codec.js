@@ -1,3 +1,5 @@
+import { findSelectedCandidatePair } from './rtc-stats.js';
+
 // H.264 level limits, in macroblocks per frame and macroblocks per second.
 const levels = [
   [0x1f, 3600, 108000], [0x20, 5120, 216000], [0x28, 8192, 245760],
@@ -103,6 +105,14 @@ export function isIOSWebKit(nav = typeof navigator !== 'undefined' ? navigator :
   const ua = String(nav.userAgent || '');
   if (/\b(?:iPhone|iPad|iPod)\b/i.test(ua)) return true;
   return /\bMacintosh\b/i.test(ua) && Number(nav.maxTouchPoints || 0) > 1;
+}
+
+export function isWebKit(nav = typeof navigator !== 'undefined' ? navigator : null) {
+  if (!nav) return false;
+  const ua = String(nav.userAgent || '');
+  if (/\b(?:iPhone|iPad|iPod)\b/i.test(ua)) return true;
+  if (/Apple/i.test(String(nav.vendor || ''))) return true;
+  return /AppleWebKit/i.test(ua) && !/(?:Chrome|Chromium|Edg|OPR|Android)/i.test(ua);
 }
 
 export async function probeHEVCLevel(display, fps, requirePowerEfficient = true, profileId = 1) {
@@ -417,7 +427,14 @@ export async function setViewerOffer(pc, display, fps, codec, preferHdr = false,
   return acceptedVideo();
 }
 
-export function createJitterBufferController(pc, isActive) {
+export function createJitterBufferController(pc, isActive, nav = typeof navigator !== 'undefined' ? navigator : null) {
+  if (isWebKit(nav)) {
+    return {
+      setReceiver() {},
+      start() {},
+      stop() {},
+    };
+  }
   let videoReceiver = null;
   let videoTargetMs;
   let desiredVideoMs;
@@ -444,16 +461,7 @@ export function createJitterBufferController(pc, isActive) {
     try {
       const report = await pc.getStats();
       if (!isActive()) return;
-      let selectedPairId = null;
-      let fallbackPair = null;
-      for (const r of report.values()) {
-        if (r.type === 'transport' && r.selectedCandidatePairId) {
-          selectedPairId = r.selectedCandidatePairId;
-        } else if (r.type === 'candidate-pair' && (r.selected || (r.nominated && r.state === 'succeeded'))) {
-          fallbackPair = r;
-        }
-      }
-      const pair = (selectedPairId && report.get?.(selectedPairId)) || fallbackPair;
+      const pair = findSelectedCandidatePair(report);
       const rttMs = Number.isFinite(pair?.currentRoundTripTime) ? pair.currentRoundTripTime * 1000 : null;
       if (rttMs !== null) {
         if (rttMs >= 80) applyVideo(50);
