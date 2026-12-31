@@ -30,6 +30,9 @@ class PhoneDesktopServerTest {
         )
 
         override fun ensureMainMirror() = mainAllowed
+        override fun openMainJpegSnapshot(): java.io.Closeable? = if (mainAllowed) object : java.io.Closeable {
+            override fun close() = Unit
+        } else null
         override fun stopMainMirror() { actions.add("stopMainMirror") }
 
         override fun subscribeStream(

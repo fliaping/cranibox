@@ -51,12 +51,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import com.cranibox.android.AgentScreenView
+import com.cranibox.android.AndroidCompatibility
 import com.cranibox.android.BuildConfig
 import com.cranibox.android.NodeApp
 import com.cranibox.android.NodeService
@@ -68,15 +66,7 @@ import com.cranibox.android.assessVpnDetour
 
 class PhoneViewModel(application: Application) : AndroidViewModel(application) {
     val app = application as NodeApp
-    val paused = MutableStateFlow(app.bridge.paused)
-    init {
-        viewModelScope.launch {
-            while (true) {
-                paused.value = app.bridge.paused
-                delay(500)
-            }
-        }
-    }
+    val paused = app.bridge.pausedState
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -95,6 +85,7 @@ fun PhoneScreen(onPreview: () -> Unit, snackbar: SnackbarHostState, model: Phone
     val pendingApk by model.app.updater.pending.collectAsState()
     val vpnAdvisory = remember(vpnActive, devices) { assessVpnDetour(vpnActive, devices) }
     val paused by model.paused.collectAsState()
+    val compatibility = remember { AndroidCompatibility.current() }
     val lifecycleOwner = LocalLifecycleOwner.current
     fun checkBatteryExempt(): Boolean = runCatching {
         context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true
@@ -184,21 +175,23 @@ fun PhoneScreen(onPreview: () -> Unit, snackbar: SnackbarHostState, model: Phone
                     }
                 }
             }
-            if (!batteryExempt) {
+            if (!batteryExempt || compatibility.family.needsVendorBackgroundSteps) {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            stringResource(R.string.battery_keepalive_title),
+                            stringResource(R.string.battery_keepalive_title, stringResource(compatibility.family.labelRes)),
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
                         Text(
-                            stringResource(R.string.battery_keepalive_body),
+                            stringResource(
+                                if (batteryExempt) compatibility.family.guidanceRes else R.string.battery_keepalive_body,
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = {
+                            if (!batteryExempt) Button(onClick = {
                                 runCatching {
                                     @Suppress("BatteryLife")
                                     val intent = Intent(
@@ -286,7 +279,7 @@ fun PhoneScreen(onPreview: () -> Unit, snackbar: SnackbarHostState, model: Phone
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(R.string.preview_title), style = MaterialTheme.typography.titleMedium)
                     if (connected) {
-                        val hasFrame by model.app.phone.hasFrame.collectAsState(model.app.phone.frames.value != null)
+                        val hasFrame by model.app.phone.hasFrame.collectAsState()
                         if (!hasFrame) {
                             Text(stringResource(R.string.preview_waiting))
                         } else {

@@ -43,6 +43,16 @@ class MainActivity : ComponentActivity() {
         handle(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        node.mainActivityVisible.value = true
+    }
+
+    override fun onStop() {
+        node.mainActivityVisible.value = false
+        super.onStop()
+    }
+
     private fun handle(intent: Intent?) {
         when {
             intent?.action == ACTION_APPROVALS -> openApprovals.value = true

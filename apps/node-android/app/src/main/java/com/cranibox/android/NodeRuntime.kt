@@ -109,7 +109,7 @@ class NodeRuntime(private val app: NodeApp) {
                     app.loginUrl.value = url
                     app.status.value = "节点运行中"
                     ready = true
-                    app.work.launch { app.pico.start() }
+                    app.startPico()
                     break
                 }
                 delay(500)
@@ -122,7 +122,7 @@ class NodeRuntime(private val app: NodeApp) {
 
     @Synchronized
     fun close() {
-        app.pico.stop()
+        app.stopPico()
         app.loginUrl.value?.let { OwnListeningPorts.remove(android.net.Uri.parse(it).port) }
         app.loginUrl.value = null
         process?.let { child ->

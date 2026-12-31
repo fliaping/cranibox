@@ -22,13 +22,12 @@ import com.cranibox.android.shell.ShellClient
 import com.cranibox.android.shell.ShellProtocol
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
 class AndroidPhone(private val app: NodeApp) : PhoneControl, PhoneRemoteBackend {
@@ -45,6 +44,8 @@ class AndroidPhone(private val app: NodeApp) : PhoneControl, PhoneRemoteBackend 
     private val virtualStreamListeners = CopyOnWriteArraySet<(VideoPacket) -> Unit>()
     private val metaListeners = CopyOnWriteArraySet<() -> Unit>()
     @Volatile private var virtualJpegBytes: ByteArray? = null
+    @Volatile private var virtualJpegEncodedSeq: Long = -1L
+    private val previewConsumers = AtomicInteger(0)
     @Volatile private var mainRealWidth: Int = 0
     @Volatile private var mainRealHeight: Int = 0
     @Volatile private var virtualJpegSeq: Long = 0L
@@ -78,9 +79,10 @@ class AndroidPhone(private val app: NodeApp) : PhoneControl, PhoneRemoteBackend 
     private val mutableAllowMainRemote = MutableStateFlow(true)
     val allowMainRemote = mutableAllowMainRemote.asStateFlow()
     private val previewFrames = MutableStateFlow<Bitmap?>(null)
+    private val rawFrameAvailable = MutableStateFlow(false)
     // Published bitmaps are immutable snapshots. Never recycle them while a View may draw them.
     val frames = previewFrames.asStateFlow()
-    val hasFrame = frames.map { it != null }.distinctUntilChanged()
+    val hasFrame = rawFrameAvailable.asStateFlow()
     data class InputIssue(val permissionDenied: Boolean, val message: String)
     private val mutableInputIssue = MutableStateFlow<InputIssue?>(null)
     val inputIssue = mutableInputIssue.asStateFlow()
@@ -102,6 +104,29 @@ class AndroidPhone(private val app: NodeApp) : PhoneControl, PhoneRemoteBackend 
 
     fun clearInputIssue() {
         mutableInputIssue.value = null
+    }
+
+    fun setPreviewVisible(visible: Boolean) {
+        val count = if (visible) previewConsumers.incrementAndGet()
+        else previewConsumers.updateAndGet { (it - 1).coerceAtLeast(0) }
+        if (count == 0) {
+            previewFrames.value = null
+            return
+        }
+        synchronized(frameLock) {
+            frame?.let { previewFrames.value = previewBitmap(it) }
+        }
+    }
+
+    private fun previewBitmap(source: Bitmap): Bitmap {
+        val previewScale = minOf(1f, 540f / minOf(source.width, source.height))
+        val scaled = Bitmap.createScaledBitmap(
+            source,
+            (source.width * previewScale).toInt().coerceAtLeast(1),
+            (source.height * previewScale).toInt().coerceAtLeast(1),
+            true,
+        )
+        return if (scaled === source) source.copy(Bitmap.Config.ARGB_8888, false) else scaled
     }
 
     fun attach(helper: ShellClient) = synchronized(lock) {
@@ -142,16 +167,16 @@ class AndroidPhone(private val app: NodeApp) : PhoneControl, PhoneRemoteBackend 
                     if (reader === images) {
                         frame?.recycle(); frame = crop
                         virtualJpegSeq++
-                        val previewScale = minOf(1f, 540f / minOf(width, height))
-                        val scaled = Bitmap.createScaledBitmap(crop, (width * previewScale).toInt().coerceAtLeast(1),
-                            (height * previewScale).toInt().coerceAtLeast(1), true)
-                        // createScaledBitmap may return the source when no resizing is needed.
-                        previewFrames.value = if (scaled === crop) crop.copy(Bitmap.Config.ARGB_8888, false) else scaled
+                        rawFrameAvailable.value = true
+                        if (previewConsumers.get() > 0) {
+                            previewFrames.value = previewBitmap(crop)
+                        }
                         if (virtualStreamListeners.isNotEmpty()) {
                             val jpegOut = ByteArrayOutputStream(64 * 1024)
                             if (crop.compress(Bitmap.CompressFormat.JPEG, 76, jpegOut)) {
                                 val jpegBytes = jpegOut.toByteArray()
                                 virtualJpegBytes = jpegBytes
+                                virtualJpegEncodedSeq = virtualJpegSeq
                                 val packet = VideoPacket(
                                     codec = "jpeg",
                                     flags = 0,
@@ -170,8 +195,12 @@ class AndroidPhone(private val app: NodeApp) : PhoneControl, PhoneRemoteBackend 
         images.setOnImageAvailableListener({
             if (!pending && reader === images) {
                 pending = true
-                // Use 30fps while a remote desktop viewer is watching; 10fps for idle preview.
-                val intervalMs = if (virtualStreamListeners.isNotEmpty()) 33L else 100L
+                // Keep idle phones cheap while preserving a responsive preview and stream.
+                val intervalMs = when {
+                    virtualStreamListeners.isNotEmpty() -> 33L
+                    previewConsumers.get() > 0 -> 100L
+                    else -> 500L
+                }
                 // Delay rather than drop the last frame of a short update (e.g. typed text).
                 handler.postDelayed(process, (lastFrameAt + intervalMs - SystemClock.uptimeMillis()).coerceAtLeast(0))
             }
@@ -219,6 +248,8 @@ class AndroidPhone(private val app: NodeApp) : PhoneControl, PhoneRemoteBackend 
         virtualStreamListeners.clear()
         metaListeners.clear()
         virtualJpegBytes = null
+        virtualJpegEncodedSeq = -1L
+        rawFrameAvailable.value = false
         synchronized(frameLock) { frame?.recycle(); frame = null; previewFrames.value = null }
     }
 
@@ -375,6 +406,12 @@ class AndroidPhone(private val app: NodeApp) : PhoneControl, PhoneRemoteBackend 
         mainStream.ensureStarted(wantH264 = false)
     }
 
+    override fun openMainJpegSnapshot(): Closeable? {
+        if (!connected.value || !mutableAllowMainRemote.value) return null
+        refreshRealMainMetrics()
+        return mainStream.openJpegSnapshot()
+    }
+
     override fun stopMainMirror() = synchronized(lock) {
         stopMainMirrorLocked()
     }
@@ -439,10 +476,14 @@ class AndroidPhone(private val app: NodeApp) : PhoneControl, PhoneRemoteBackend 
         }
         return synchronized(frameLock) {
             val latest = frame ?: return@synchronized null
+            if (virtualJpegEncodedSeq == virtualJpegSeq && virtualJpegBytes != null) {
+                return@synchronized virtualJpegSeq to requireNotNull(virtualJpegBytes)
+            }
             val out = ByteArrayOutputStream(64 * 1024)
             if (!latest.compress(Bitmap.CompressFormat.JPEG, 76, out)) return@synchronized null
             val bytes = out.toByteArray()
             virtualJpegBytes = bytes
+            virtualJpegEncodedSeq = virtualJpegSeq
             virtualJpegSeq to bytes
         }
     }

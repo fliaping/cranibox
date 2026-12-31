@@ -25,6 +25,8 @@ class NodeRepository(private val app: NodeApp) {
     val signedIn get() = client.ready
     private val refreshLock = Mutex()
 
+    private fun refreshIntervalMs(): Long = if (app.mainActivityVisible.value) 4_000L else 12_000L
+
     fun start(scope: CoroutineScope, notifier: ApprovalNotifier) {
         scope.launch {
             app.loginUrl.collectLatest { url ->
@@ -48,7 +50,7 @@ class NodeRepository(private val app: NodeApp) {
                     } catch (failure: Exception) {
                         error.value = failure.message
                     }
-                    delay(4_000)
+                    delay(refreshIntervalMs())
                 }
             }
         }
@@ -59,7 +61,7 @@ class NodeRepository(private val app: NodeApp) {
                 // Time and notification permission can change without a new API snapshot.
                 while (true) {
                     notifier.publish(cards, accessView?.pending.orEmpty(), remoteView?.devices.orEmpty())
-                    delay(4_000)
+                    delay(refreshIntervalMs())
                 }
             }
         }

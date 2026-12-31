@@ -37,7 +37,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -55,8 +54,8 @@ import com.cranibox.android.R
 import com.cranibox.android.node
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.floor
 
 internal object VirtualScreenGeometry {
     data class Point(val x: Int, val y: Int, val inside: Boolean)
@@ -76,9 +75,9 @@ internal object VirtualScreenGeometry {
         val shownH = displayHeight * scale
         val left = (viewWidth - shownW) / 2f
         val top = (viewHeight - shownH) / 2f
-        val rawX = ((x - left) / scale).toInt()
-        val rawY = ((y - top) / scale).toInt()
-        val inside = rawX in 0 until displayWidth && rawY in 0 until displayHeight
+        val inside = x >= left && x < left + shownW && y >= top && y < top + shownH
+        val rawX = floor((x - left) / scale).toInt()
+        val rawY = floor((y - top) / scale).toInt()
         return Point(
             x = rawX.coerceIn(0, displayWidth - 1),
             y = rawY.coerceIn(0, displayHeight - 1),
@@ -95,12 +94,12 @@ fun PreviewScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val app = context.node
     val connected by app.phone.connected.collectAsState()
-    val hasFrame by app.phone.hasFrame.collectAsState(app.phone.frames.value != null)
+    val hasFrame by app.phone.hasFrame.collectAsState()
     val inputIssue by app.phone.inputIssue.collectAsState()
     var chooseApp by remember(connected) { mutableStateOf(false) }
     val available by AgentOverlayService.available.collectAsState()
     val requested by AgentOverlayService.requested.collectAsState()
-    val paused by produceState(initialValue = app.bridge.paused, key1 = app) { while (true) { value = app.bridge.paused; delay(500) } }
+    val paused by app.bridge.pausedState.collectAsState()
     var takeover by remember { mutableStateOf(false) }
     LaunchedEffect(connected, paused) {
         if (!connected || paused) {

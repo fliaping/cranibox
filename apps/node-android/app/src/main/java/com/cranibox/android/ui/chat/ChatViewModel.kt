@@ -16,7 +16,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
@@ -137,8 +139,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             runCatching {
                 app.pico.saveSettings(settings)
-                app.pico.stop()
-                app.work.launch { app.pico.start() }
+                withContext(Dispatchers.IO) { app.restartPico() }
             }.onSuccess { onDone(null) }.onFailure { onDone(it.message) }
         }
     }

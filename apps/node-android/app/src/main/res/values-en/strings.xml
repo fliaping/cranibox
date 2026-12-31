@@ -130,8 +130,22 @@
     <string name="apk_update_ready_body">Signature verified. Tap to install in place while keeping your identity and pairings.</string>
     <string name="apk_update_ready_perm">Signature verified. Allow installing unknown apps in system settings first.</string>
     <string name="apk_update_install_now">Install now</string>
-    <string name="battery_keepalive_title">Keep running with screen off</string>
+    <string name="battery_keepalive_title">%1$s: keep running with screen off</string>
     <string name="battery_keepalive_body">Android battery optimization can freeze the node minutes after screen off, disconnecting computers. Tap "Ignore battery optimizations" below; on OPPO / Xiaomi / vivo, also open App info → Battery usage and enable background activity &amp; auto-launch.</string>
     <string name="battery_ignore_btn">Ignore battery optimizations</string>
     <string name="battery_app_settings_btn">App battery settings</string>
+    <string name="brand_xiaomi">Xiaomi / Redmi</string>
+    <string name="brand_huawei_honor">Huawei / HONOR</string>
+    <string name="brand_oppo_oneplus">OPPO / OnePlus / realme</string>
+    <string name="brand_vivo_iqoo">vivo / iQOO</string>
+    <string name="brand_samsung">Samsung</string>
+    <string name="brand_google_pixel">Google Pixel</string>
+    <string name="brand_other">This device</string>
+    <string name="battery_vendor_xiaomi">Xiaomi / Redmi: besides battery optimization, allow background activity and auto-start in App info. Lock Cranibox in Recents if your ROM offers that option. Menu names vary across MIUI / HyperOS versions.</string>
+    <string name="battery_vendor_huawei_honor">Huawei / HONOR: besides battery optimization, allow auto-launch, background activity, and associated launch in App launch management. Menu names vary across EMUI / MagicOS versions.</string>
+    <string name="battery_vendor_oppo_oneplus">OPPO / OnePlus / realme: besides battery optimization, allow background activity in App info → Battery usage and follow the auto-launch prompt. Do not disable unrelated system security controls.</string>
+    <string name="battery_vendor_vivo_iqoo">vivo / iQOO: besides battery optimization, allow background activity in App management → Background power use, and enable auto-start if shown. Menu names vary across OriginOS versions.</string>
+    <string name="battery_vendor_samsung">Samsung: turning off this app battery optimization is usually enough. If it still disconnects, remove Cranibox from Battery → Background usage limits → Sleeping apps.</string>
+    <string name="battery_vendor_google_pixel">Pixel: turning off this app battery optimization is usually enough. Keep notifications enabled so you can see node stops and approval requests.</string>
+    <string name="battery_vendor_other">If the node disconnects after the screen turns off, open App battery settings, allow background activity, and check whether the system placed Cranibox in a sleeping or frozen list.</string>
 </resources>

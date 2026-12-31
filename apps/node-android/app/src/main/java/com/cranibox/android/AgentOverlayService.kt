@@ -20,6 +20,7 @@ import android.widget.Toast
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collect
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -128,9 +129,8 @@ class AgentOverlayService : AccessibilityService() {
             manager.addView(card, layout)
             card.post { clampPosition() }
             statusJob = scope.launch {
-                while (isActive) {
-                    title?.text = if (node.bridge.paused) "Agent 已暂停" else if (expanded) "Agent 屏幕 · 实时" else "Agent 屏幕 · 展开"
-                    delay(500)
+                node.bridge.pausedState.collect { paused ->
+                    title?.text = if (paused) "Agent 已暂停" else if (expanded) "Agent 屏幕 · 实时" else "Agent 屏幕 · 展开"
                 }
             }
         } catch (e: RuntimeException) {

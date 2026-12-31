@@ -17,6 +17,7 @@ import android.util.Log
 import android.view.Display
 import android.view.Surface
 import java.io.ByteArrayOutputStream
+import java.io.Closeable
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -69,6 +70,8 @@ class MainScreenStream(
     private var imageWorker: HandlerThread? = null
     private var displayListener: DisplayManager.DisplayListener? = null
     private var displayHandlerThread: HandlerThread? = null
+    private var snapshotConsumers = 0
+    private var snapshotGeneration = 0L
 
     @Volatile private var lastConfig: ByteArray? = null
     @Volatile private var lastKeyframe: VideoPacket? = null
@@ -105,8 +108,28 @@ class MainScreenStream(
 
     fun removeListener(listener: (VideoPacket) -> Unit) = synchronized(lock) {
         listeners.remove(listener)
-        if (listeners.isEmpty()) {
+        if (listeners.isEmpty() && snapshotConsumers == 0) {
             stopLocked()
+        }
+    }
+
+    /** Keeps a JPEG mirror alive only for the lifetime of a single snapshot request. */
+    fun openJpegSnapshot(): Closeable? = synchronized(lock) {
+        if (running.get() && activeCodec == "h264" && listeners.isNotEmpty()) return@synchronized null
+        if (!running.get() && !startLocked(false)) return@synchronized null
+        if (activeCodec != "jpeg") return@synchronized null
+        snapshotConsumers++
+        val generation = snapshotGeneration
+        var closed = false
+        object : Closeable {
+            override fun close() {
+                synchronized(lock) {
+                    if (closed || generation != snapshotGeneration) return
+                    closed = true
+                    snapshotConsumers = (snapshotConsumers - 1).coerceAtLeast(0)
+                    if (listeners.isEmpty() && snapshotConsumers == 0) stopLocked()
+                }
+            }
         }
     }
 
@@ -123,6 +146,7 @@ class MainScreenStream(
 
     fun stop() = synchronized(lock) {
         listeners.clear()
+        snapshotConsumers = 0
         stopLocked()
     }
 
@@ -171,9 +195,20 @@ class MainScreenStream(
         }
         if (started) {
             registerDisplayWatcherLocked()
-            onMetaChanged(realWidth, realHeight, videoWidth, videoHeight, activeCodec)
+            notifyMetaChangedAsync()
         }
         return started
+    }
+
+    private fun notifyMetaChangedAsync() {
+        val realW = realWidth
+        val realH = realHeight
+        val videoW = videoWidth
+        val videoH = videoHeight
+        val codecName = activeCodec
+        Thread({ runCatching { onMetaChanged(realW, realH, videoW, videoH, codecName) } }, "cranibox-main-meta")
+            .apply { isDaemon = true }
+            .start()
     }
 
     private fun startH264Locked(targetW: Int, targetH: Int, density: Int, srcW: Int, srcH: Int): Boolean {
@@ -414,6 +449,7 @@ class MainScreenStream(
 
     private fun stopLocked() {
         running.set(false)
+        snapshotGeneration++
         displayListener?.let { runCatching { displayManager.unregisterDisplayListener(it) } }
         displayListener = null
         displayHandlerThread?.quitSafely()
@@ -443,6 +479,7 @@ class MainScreenStream(
         lastConfig = null
         lastKeyframe = null
         lastJpeg = null
+        snapshotConsumers = 0
         videoWidth = 0
         videoHeight = 0
     }

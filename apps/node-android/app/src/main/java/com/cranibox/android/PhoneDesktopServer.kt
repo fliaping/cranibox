@@ -29,7 +29,6 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
@@ -60,6 +59,7 @@ interface StreamSubscription : Closeable {
 interface PhoneRemoteBackend {
     fun remoteStatus(): RemotePhoneStatus
     fun ensureMainMirror(): Boolean
+    fun openMainJpegSnapshot(): Closeable?
     fun stopMainMirror()
     fun subscribeStream(
         mode: String,
@@ -92,7 +92,6 @@ class PhoneDesktopServer(
     private var socket: ServerSocket? = null
     private var pool: ExecutorService? = null
     private val clients = ConcurrentHashMap.newKeySet<Socket>()
-    private val mainStreamers = AtomicInteger(0)
 
     val port: Int get() = socket?.localPort ?: error("desktop server not started")
 
@@ -458,15 +457,25 @@ class PhoneDesktopServer(
             }
             req.method == "GET" && req.path == "/api/frame" -> {
                 val mode = if (req.query["mode"] == "virtual") "virtual" else "main"
-                if (mode == "main" && !backend.ensureMainMirror()) {
-                    writeJson(out, 503, buildJsonObject { put("error", "main screen mirror unavailable") }, close)
-                    return
-                }
-                val frame = backend.latestJpeg(mode)?.second
-                if (frame == null) {
-                    writeJson(out, 503, buildJsonObject { put("error", "no frame available yet") }, close)
-                } else {
-                    writeBytes(out, 200, "image/jpeg", frame, close)
+                val snapshot = if (mode == "main") backend.openMainJpegSnapshot() else null
+                try {
+                    if (mode == "main" && snapshot == null) {
+                        writeJson(out, 503, buildJsonObject { put("error", "main screen mirror unavailable") }, close)
+                        return
+                    }
+                    var frame: ByteArray? = null
+                    for (attempt in 0 until if (mode == "main") 20 else 1) {
+                        frame = backend.latestJpeg(mode)?.second
+                        if (frame != null) break
+                        if (mode == "main") Thread.sleep(50)
+                    }
+                    if (frame == null) {
+                        writeJson(out, 503, buildJsonObject { put("error", "no frame available yet") }, close)
+                    } else {
+                        writeBytes(out, 200, "image/jpeg", frame!!, close)
+                    }
+                } finally {
+                    snapshot?.close()
                 }
             }
             req.method == "POST" && req.path == "/api/touch" -> {
@@ -528,12 +537,10 @@ class PhoneDesktopServer(
 
     private fun streamMjpeg(client: Socket, out: OutputStream, mode: String) {
         val usingMain = mode == "main"
-        if (usingMain) {
-            if (!backend.ensureMainMirror()) {
-                writeJson(out, 503, err("main screen mirror unavailable"), close = true)
-                return
-            }
-            mainStreamers.incrementAndGet()
+        val mainLease = if (usingMain) backend.openMainJpegSnapshot() else null
+        if (usingMain && mainLease == null) {
+            writeJson(out, 503, err("main screen mirror unavailable"), close = true)
+            return
         }
         try {
             client.soTimeout = 0
@@ -566,10 +573,7 @@ class PhoneDesktopServer(
         } catch (_: Exception) {
             // Viewer disconnected.
         } finally {
-            if (usingMain && mainStreamers.decrementAndGet() <= 0) {
-                mainStreamers.set(0)
-                runCatching { backend.stopMainMirror() }
-            }
+            runCatching { mainLease?.close() }
         }
     }
 

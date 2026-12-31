@@ -12,6 +12,7 @@ import org.json.JSONObject
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.TimeUnit
 
 /** Supervises `libpicoclaw.so gateway` next to the Cranibox node. */
@@ -23,6 +24,7 @@ class PicoClawRuntime(private val app: NodeApp) {
     val ready = _ready.asStateFlow()
     val status = MutableStateFlow("Agent 尚未启动")
     @Volatile private var process: Process? = null
+    private val generation = AtomicLong(0L)
     @Volatile var token: String = ""
         private set
     @Volatile var settings: PicoClawConfig.ModelSettings = PicoClawConfig.ModelSettings()
@@ -65,12 +67,18 @@ class PicoClawRuntime(private val app: NodeApp) {
 
     suspend fun start(): Unit = withContext(Dispatchers.IO) {
         stopLocked()
+        val runGeneration = generation.incrementAndGet()
         if (!executable.canExecute()) {
             status.value = "APK 缺少 libpicoclaw.so，请用 build-native.sh 重新打包"
             _ready.value = false
             return@withContext
         }
         val generated = prepareConfig()
+        if (!generated.settings.hasAnyModel) {
+            status.value = "Agent 未配置模型"
+            _ready.value = false
+            return@withContext
+        }
         if (log.length() > 1024 * 1024) log.writeText("")
         OwnListeningPorts.add(PicoProtocol.DEFAULT_PORT)
         val builder = ProcessBuilder(
@@ -83,34 +91,49 @@ class PicoClawRuntime(private val app: NodeApp) {
             put("PATH", "/system/bin:/system/xbin")
             put("PICOCLAW_CHANNELS_PICO_TOKEN", generated.token)
         }
-        val child = builder.start()
+        val child = try {
+            builder.start()
+        } catch (error: Throwable) {
+            if (generation.get() == runGeneration) OwnListeningPorts.remove(PicoProtocol.DEFAULT_PORT)
+            throw error
+        }
         process = child
-        status.value = "Agent 启动中…"
-        var up = false
-        for (i in 0 until 40) {
-            if (!child.isAlive) {
-                status.value = "Agent 启动失败，请查看 Agent 日志"
+        try {
+            status.value = "Agent 启动中…"
+            var up = false
+            for (i in 0 until 40) {
+                if (!child.isAlive) {
+                    status.value = "Agent 启动失败，请查看 Agent 日志"
+                    _ready.value = false
+                    return@withContext
+                }
+                if (portOpen()) {
+                    up = true
+                    break
+                }
+                delay(250)
+            }
+            if (!up) {
+                status.value = "等待 Agent 端口超时"
                 _ready.value = false
                 return@withContext
             }
-            if (portOpen()) {
-                up = true
-                break
+            _ready.value = true
+            status.value = "Agent 已就绪"
+            while (child.isAlive) delay(1_000)
+            status.value = "Agent 已退出"
+        } finally {
+            val current = generation.get() == runGeneration && process === child
+            if (current) {
+                process = null
+                _ready.value = false
+                OwnListeningPorts.remove(PicoProtocol.DEFAULT_PORT)
             }
-            delay(250)
+            if (child.isAlive) {
+                child.destroy()
+                if (!child.waitFor(1, TimeUnit.SECONDS)) child.destroyForcibly()
+            }
         }
-        if (!up) {
-            status.value = "等待 Agent 端口超时"
-            _ready.value = false
-            return@withContext
-        }
-        _ready.value = true
-        status.value = if (generated.settings.hasAnyModel) "Agent 已就绪" else "Agent 已启动，请先配置模型"
-        while (child.isAlive) delay(1_000)
-        _ready.value = false
-        status.value = "Agent 已退出"
-        OwnListeningPorts.remove(PicoProtocol.DEFAULT_PORT)
-        process = null
     }
 
     fun stop() {
@@ -121,6 +144,7 @@ class PicoClawRuntime(private val app: NodeApp) {
 
     @Synchronized
     private fun stopLocked() {
+        generation.incrementAndGet()
         process?.let { child ->
             child.destroy()
             if (!child.waitFor(3, TimeUnit.SECONDS)) child.destroyForcibly()

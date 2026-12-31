@@ -128,8 +128,22 @@
     <string name="apk_update_ready_body">已通过发布公钥校验，点击即可覆盖安装并保留原有配对与数据。</string>
     <string name="apk_update_ready_perm">已通过发布公钥校验，首次安装需先在系统设置中允许安装未知应用。</string>
     <string name="apk_update_install_now">立即安装</string>
-    <string name="battery_keepalive_title">防止息屏后断线（建议开启后台保活）</string>
+    <string name="battery_keepalive_title">%1$s：防止息屏后断线</string>
     <string name="battery_keepalive_body">系统省电与冻结策略会在息屏几分钟后暂停节点，导致电脑无法远程连接或更新手机。建议先点「忽略电池优化」，OPPO / 小米 / vivo 手机再进「应用详情 → 耗电管理」开启「允许后台运行 / 允许自启动」并在最近任务加锁。</string>
     <string name="battery_ignore_btn">忽略电池优化</string>
     <string name="battery_app_settings_btn">应用耗电设置</string>
+    <string name="brand_xiaomi">小米 / Redmi</string>
+    <string name="brand_huawei_honor">华为 / 荣耀</string>
+    <string name="brand_oppo_oneplus">OPPO / 一加 / realme</string>
+    <string name="brand_vivo_iqoo">vivo / iQOO</string>
+    <string name="brand_samsung">三星</string>
+    <string name="brand_google_pixel">Google Pixel</string>
+    <string name="brand_other">当前设备</string>
+    <string name="battery_vendor_xiaomi">小米 / Redmi：除电池优化外，请在「应用详情 → 自启动」和「耗电管理」允许后台运行；需要时在最近任务中锁定 Cranibox。菜单名称会随 MIUI / HyperOS 版本变化。</string>
+    <string name="battery_vendor_huawei_honor">华为 / 荣耀：除电池优化外，请在「应用启动管理」中允许自启动、后台活动和关联启动。菜单名称会随 EMUI / MagicOS 版本变化。</string>
+    <string name="battery_vendor_oppo_oneplus">OPPO / 一加 / realme：除电池优化外，请在「应用信息 → 耗电管理」允许后台活动，并按系统提示允许自启动。不要关闭系统安全保护以外的权限。</string>
+    <string name="battery_vendor_vivo_iqoo">vivo / iQOO：除电池优化外，请在「应用管理 → 后台耗电」允许后台运行，必要时开启自启动。菜单名称会随 OriginOS 版本变化。</string>
+    <string name="battery_vendor_samsung">三星：系统通常只需关闭本应用的电池优化；如果仍会断线，再在「电池 → 后台使用限制」中移出睡眠应用。</string>
+    <string name="battery_vendor_google_pixel">Pixel：系统通常只需关闭本应用的电池优化；请保留通知权限，方便看到节点停止和审批提醒。</string>
+    <string name="battery_vendor_other">如果息屏后仍会断线，请打开应用耗电设置，允许后台活动，并查看系统是否把 Cranibox 放入睡眠或冻结列表。</string>
 </resources>

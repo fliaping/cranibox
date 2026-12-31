@@ -20,6 +20,7 @@ class AgentScreenView(context: Context) : FrameLayout(context) {
         setPadding(ui.dp(20), ui.dp(20), ui.dp(20), ui.dp(20))
     }
     private var collection: Job? = null
+    private var previewRegistered = false
 
     init {
         background = ui.rounded(Color.rgb(20, 23, 28), 16)
@@ -32,6 +33,15 @@ class AgentScreenView(context: Context) : FrameLayout(context) {
         super.onVisibilityAggregated(isVisible)
         collection?.cancel()
         collection = null
+        if (isVisible && isAttachedToWindow) {
+            if (!previewRegistered) {
+                previewRegistered = true
+                context.node.phone.setPreviewVisible(true)
+            }
+        } else if (previewRegistered) {
+            previewRegistered = false
+            context.node.phone.setPreviewVisible(false)
+        }
         if (isVisible && isAttachedToWindow) {
             collection = CoroutineScope(Dispatchers.Main.immediate).launch {
                 combine(context.node.phone.frames, context.node.phone.connected) { frame, connected -> frame to connected }
@@ -46,6 +56,10 @@ class AgentScreenView(context: Context) : FrameLayout(context) {
 
     override fun onDetachedFromWindow() {
         collection?.cancel(); collection = null
+        if (previewRegistered) {
+            previewRegistered = false
+            context.node.phone.setPreviewVisible(false)
+        }
         image.setImageDrawable(null)
         super.onDetachedFromWindow()
     }

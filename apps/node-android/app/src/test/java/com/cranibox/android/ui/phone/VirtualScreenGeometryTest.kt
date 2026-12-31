@@ -37,4 +37,12 @@ class VirtualScreenGeometryTest {
         assertEquals(499, rightBar.x)
         assertEquals(999, rightBar.y)
     }
+
+    @Test
+    fun fractionalLetterboxEdgeIsOutside() {
+        val edge = VirtualScreenGeometry.map(1000, 1000, 500, 1000, 249.5f, 500f)
+        assertNotNull(edge)
+        assertFalse(edge.inside)
+        assertEquals(0, edge.x)
+    }
 }

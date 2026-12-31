@@ -67,14 +67,19 @@ class NodeService : Service() {
                 }
                 return START_NOT_STICKY
             }
-            EMERGENCY -> scope.launch {
+            EMERGENCY -> {
+                scope.launch {
                 // Stop input immediately, then revoke the node's remote control lease too.
-                app.bridge.emergencyStop("在手机上停止 Agent")
+                runCatching { app.bridge.emergencyStop("在手机上停止 Agent") }
+                    .onFailure { android.util.Log.e("CraniboxNode", "Cannot persist emergency stop", it) }
                 runCatching { runtimeLock.withLock { runtime?.setComputerPaused(true) } }
                     .onFailure { android.util.Log.e("CraniboxNode", "Cannot persist node control stop", it) }
                 update()
+                }
+                return START_STICKY
             }
-            RESUME -> scope.launch {
+            RESUME -> {
+                scope.launch {
                 try {
                     runtimeLock.withLock {
                         checkNotNull(runtime) { "node is not running" }.setComputerPaused(false)
@@ -85,6 +90,8 @@ class NodeService : Service() {
                     android.util.Log.e("CraniboxNode", "Cannot resume node control", error)
                 }
                 update()
+                }
+                return START_STICKY
             }
             SHOW_PAIR -> { pairingPrompt = true; update() }
             PAIR -> {
@@ -109,7 +116,15 @@ class NodeService : Service() {
             running = scope.launch {
                 try { next.run() }
                 catch (e: CancellationException) { throw e }
-                catch (e: Exception) { app.status.value = e.message?.take(180) ?: "节点启动失败"; update() }
+                catch (e: Exception) {
+                    app.status.value = e.message?.take(180) ?: "节点启动失败"
+                    app.stopPico()
+                    update()
+                    if (!stopping) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                    }
+                }
             }
         }
     }
@@ -140,7 +155,7 @@ class NodeService : Service() {
         scope.cancel()
         // Binder and child shutdown may block; keep them off Android's main thread.
         Thread {
-            runtime?.close()
+            runtime?.close() ?: app.stopPico()
             if (!stopping) app.phone.disconnect(true)
         }.start()
         app.loginUrl.value = null

@@ -12,7 +12,9 @@ import com.cranibox.android.core.helper.NonceSlots
 import com.cranibox.android.core.helper.NonceStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
 
@@ -23,13 +25,41 @@ class NodeApp : Application() {
     val status = MutableStateFlow("节点尚未启动")
     val loginUrl = MutableStateFlow<String?>(null)
     val agentScreenVisible = MutableStateFlow(false)
+    val mainActivityVisible = MutableStateFlow(false)
     @Volatile var acceptHelpers = true
     val adb by lazy { PhoneSetup(this) }
     val repository by lazy { NodeRepository(this) }
     val vpn by lazy { VpnMonitor(this) }
     val updater by lazy { ApkUpdater(this) }
-    val work = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val pico by lazy { PicoClawRuntime(this) }
+    private val work = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val picoLock = Any()
+    private var picoJob: Job? = null
+
+    fun startPico() {
+        if (loginUrl.value.isNullOrBlank()) return
+        synchronized(picoLock) {
+            picoJob?.cancel()
+            picoJob = work.launch { pico.start() }
+        }
+    }
+
+    fun stopPico() {
+        synchronized(picoLock) {
+            picoJob?.cancel()
+            picoJob = null
+        }
+        pico.stop()
+    }
+
+    suspend fun restartPico() {
+        val oldJob = synchronized(picoLock) {
+            picoJob?.also { it.cancel() }.also { picoJob = null }
+        }
+        pico.stop()
+        oldJob?.join()
+        startPico()
+    }
 
     override fun onCreate() {
         super.onCreate()

@@ -19,6 +19,9 @@ import java.io.File
 import java.security.SecureRandom
 import java.time.Instant
 import java.util.Base64
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.roundToInt
 
 data class PauseState(val paused: Boolean, val reason: String = "", val changedAt: String = "")
@@ -78,12 +81,14 @@ class Bridge(
     private val lock = Any()
     private val actionLock = Any()
     private var state = pause.load()
+    private val mutablePaused = MutableStateFlow(state.paused)
     private val sessions = LinkedHashMap<String, Pair<String, Long>>()
     private var last: IntArray? = null
 
     init { control.setPaused(state.paused) }
 
     val paused: Boolean get() = synchronized(lock) { state.paused }
+    val pausedState: StateFlow<Boolean> = mutablePaused.asStateFlow()
 
     fun emergencyStop(reason: String): PauseState = setPaused(true, reason.ifBlank { "emergency stop" }.take(200))
     fun resume(): PauseState = setPaused(false, "")
@@ -91,10 +96,20 @@ class Bridge(
     private fun setPaused(paused: Boolean, reason: String): PauseState = synchronized(lock) {
         PauseState(paused, reason, Instant.ofEpochMilli(clock()).toString()).also {
             // Stop before disk I/O, even if persisting the emergency stop fails.
-            if (paused) { state = it; control.setPaused(true) }
-            pause.save(it)
-            state = it
-            if (!paused) control.setPaused(false)
+            if (paused) {
+                // Fail safe: publish the pause before persistence. A disk failure must not
+                // leave the in-memory bridge accepting input.
+                state = it
+                mutablePaused.value = true
+                control.setPaused(true)
+                pause.save(it)
+            } else {
+                // Resume only after the durable fence has been written successfully.
+                pause.save(it)
+                state = it
+                mutablePaused.value = false
+                control.setPaused(false)
+            }
         }
     }
 
