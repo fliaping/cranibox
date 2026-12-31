@@ -227,6 +227,8 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
             } else {
                 wasEmpty = sessions.empty();
                 sessions.emplace(key, Active{owner, clientId, hostIPs, isDirect, session});
+                state.privacyHadActiveSession = true;
+                state.privacyDisconnectSince.reset();
                 idleSince.reset();
             }
         }
@@ -351,18 +353,9 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, HostState& state) {
             }
         }
         if (r.method == "DELETE") {
-            bool nowEmpty = false;
-            {
-                std::lock_guard lock(mutex);
-                nowEmpty = sessions.empty();
-                if (nowEmpty) {
-                    state.privacyUserDisabledInSession = false;
-                }
-            }
-            if (nowEmpty && state.privacyScreen.isEnabled()) {
-                state.privacyScreen.setEnabled(false);
-                std::lock_guard lock(mutex);
-                state.privacyReason = "session_end";
+            std::lock_guard lock(mutex);
+            if (sessions.empty() && state.privacyHadActiveSession && !state.privacyDisconnectSince) {
+                state.privacyDisconnectSince = std::chrono::steady_clock::now();
             }
             return replyEmpty(res);
         }

@@ -23,6 +23,7 @@ constexpr UINT kMsgApply = WM_APP + 101;
 constexpr UINT kMsgShutdown = WM_APP + 102;
 constexpr UINT kMsgEscapeTap = WM_APP + 103;
 constexpr UINT kMsgRefresh = WM_APP + 104;
+constexpr UINT kMsgLockAndDisable = WM_APP + 105;
 constexpr int kHotkeyCtrlAltEsc = 1;
 constexpr int kHotkeyCtrlAltShiftP = 2;
 constexpr UINT_PTR kTimerLockCheck = 1001;
@@ -122,6 +123,7 @@ struct CurtainContext {
     bool active = false;
     bool cursorHidden = false;
     bool pendingLockExit = false;
+    bool pendingLockIsDisconnect = false;
     ULONGLONG pendingLockStartMs = 0;
     std::vector<ULONGLONG> recentEscapes;
     std::atomic_bool* enabledFlag = nullptr;
@@ -132,6 +134,7 @@ struct CurtainContext {
 
     void cancelPendingLockExit() {
         pendingLockExit = false;
+        pendingLockIsDisconnect = false;
         pendingLockStartMs = 0;
         if (hotkeyOwner && IsWindow(hotkeyOwner)) {
             KillTimer(hotkeyOwner, kTimerLockCheck);
@@ -174,17 +177,19 @@ struct CurtainContext {
 
     void completeAuthenticatedExit() {
         if (!pendingLockExit || !active) return;
+        const bool isDisconnect = pendingLockIsDisconnect;
         const auto cb = onLocalExit;
-        if (lastLocalExitTickMs) {
+        if (!isDisconnect && lastLocalExitTickMs) {
             lastLocalExitTickMs->store(GetTickCount64(), std::memory_order_release);
         }
         destroyAll();
-        if (cb) cb();
+        if (!isDisconnect && cb) cb();
     }
 
     void requestAuthenticatedExit() {
         if (!active || pendingLockExit) return;
         pendingLockExit = true;
+        pendingLockIsDisconnect = false;
         pendingLockStartMs = GetTickCount64();
         const bool lockTriggered = triggerWindowsLockScreen();
         if (!lockTriggered && !isCurrentProcessSessionLocked()) {
@@ -198,6 +203,34 @@ struct CurtainContext {
         }
         if (hotkeyOwner && IsWindow(hotkeyOwner)) {
             SetTimer(hotkeyOwner, kTimerLockCheck, 100, nullptr);
+        }
+    }
+
+    void requestDisconnectLockAndDisable() {
+        if (!active) {
+            if (!isCurrentProcessSessionLocked()) {
+                triggerWindowsLockScreen();
+            }
+            return;
+        }
+        pendingLockIsDisconnect = true;
+        if (pendingLockExit) return;
+        pendingLockExit = true;
+        pendingLockStartMs = GetTickCount64();
+        const bool lockTriggered = triggerWindowsLockScreen();
+        if (!lockTriggered && !isCurrentProcessSessionLocked()) {
+            // Remote disconnect: lock unavailable; still release curtains so host isn't permanently black.
+            destroyAll();
+            return;
+        }
+        if (isCurrentProcessSessionLocked()) {
+            completeAuthenticatedExit();
+            return;
+        }
+        if (hotkeyOwner && IsWindow(hotkeyOwner)) {
+            SetTimer(hotkeyOwner, kTimerLockCheck, 100, nullptr);
+        } else {
+            destroyAll();
         }
     }
 };
@@ -360,8 +393,12 @@ LRESULT CALLBACK curtainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             if (isCurrentProcessSessionLocked()) {
                 ctx->completeAuthenticatedExit();
             } else if (GetTickCount64() - ctx->pendingLockStartMs >= kLockConfirmTimeoutMs) {
-                // Fail-closed: lock did not complete in time; keep curtains active.
-                ctx->cancelPendingLockExit();
+                if (ctx->pendingLockIsDisconnect) {
+                    ctx->destroyAll();
+                } else {
+                    // Fail-closed for local exit: lock did not complete in time; keep curtains active.
+                    ctx->cancelPendingLockExit();
+                }
             }
         }
         return 0;
@@ -418,6 +455,21 @@ void PrivacyScreen::refreshMonitors() {
     std::lock_guard lock(mu_);
     if (!stopping_ && threadReady_ && threadId_ != 0 && enabled_.load(std::memory_order_acquire)) {
         PostThreadMessageW(threadId_, kMsgRefresh, 0, 0);
+    }
+}
+
+void PrivacyScreen::lockAndDisableOnDisconnect() {
+    std::unique_lock lock(mu_);
+    if (stopping_) return;
+    if (!thread_.joinable()) {
+        lock.unlock();
+        if (!isCurrentProcessSessionLocked()) {
+            triggerWindowsLockScreen();
+        }
+        return;
+    }
+    if (threadReady_ && threadId_ != 0) {
+        PostThreadMessageW(threadId_, kMsgLockAndDisable, 0, 0);
     }
 }
 
@@ -518,6 +570,10 @@ void PrivacyScreen::threadMain() {
                 std::string ignored;
                 createCurtains(ctx, &ignored);
             }
+            continue;
+        }
+        if (msg.hwnd == nullptr && msg.message == kMsgLockAndDisable) {
+            ctx.requestDisconnectLockAndDisable();
             continue;
         }
         if (msg.hwnd == nullptr && msg.message == kMsgShutdown) {

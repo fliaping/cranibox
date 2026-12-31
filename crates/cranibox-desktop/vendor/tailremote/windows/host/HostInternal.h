@@ -53,7 +53,10 @@ struct HostState {
     Transfer transfer;
     PrivacyScreen privacyScreen;
     bool privacyScreenDefault = true;
+    bool privacyLockOnDisconnect = true;
     bool privacyUserDisabledInSession = false;
+    bool privacyHadActiveSession = false;
+    std::optional<std::chrono::steady_clock::time_point> privacyDisconnectSince;
     std::string privacyReason = "none";
     SessionMap sessions;
     bool restorePending = false;

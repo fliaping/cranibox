@@ -39,28 +39,25 @@ final class HostController {
     private var restoreTaskID: UInt64 = 0
     var displayRestoreDelay: Duration = .seconds(3)
     var privacyScreenDefaultEnabled: Bool = true
+    var privacyLockOnDisconnect: Bool = true
     private var privacyUserDisabledInSession: Bool = false
     private var privacyStatusReason: String = "none"
+    private var hadActiveRemoteSession: Bool = false
+    private var disconnectLockTask: Task<Void, Never>?
+    private var disconnectLockTaskID: UInt64 = 0
     lazy var media: MediaEngine = {
         let engine = MediaEngine()
         engine.onAllSessionsClosed = { [weak self] in
             self?.scheduleDisplayRestore()
-            self?.privacyUserDisabledInSession = false
-            if PrivacyScreen.shared.currentEnabled() {
-                Task { @HostActor [weak self] in
-                    try? await self?.setPrivacyScreen(false, reason: "session_end")
-                }
-            }
+            self?.scheduleDisconnectLockAndCleanup()
         }
         engine.onSessionCountChanged = { [weak self] count in
-            if count > 0 { self?.cancelDisplayRestore() }
-            if count == 0 {
-                self?.privacyUserDisabledInSession = false
-                if PrivacyScreen.shared.currentEnabled() {
-                    Task { @HostActor [weak self] in
-                        try? await self?.setPrivacyScreen(false, reason: "session_end")
-                    }
-                }
+            if count > 0 {
+                self?.hadActiveRemoteSession = true
+                self?.cancelDisplayRestore()
+                self?.cancelDisconnectLock()
+            } else if self?.hadActiveRemoteSession == true {
+                self?.scheduleDisconnectLockAndCleanup()
             }
             self?.transfer.setWatching(count > 0)
         }
@@ -69,6 +66,38 @@ final class HostController {
         }
         return engine
     }()
+
+    private func cancelDisconnectLock() {
+        disconnectLockTask?.cancel()
+        disconnectLockTask = nil
+    }
+
+    private func scheduleDisconnectLockAndCleanup() {
+        guard hadActiveRemoteSession else { return }
+        disconnectLockTask?.cancel()
+        disconnectLockTaskID &+= 1
+        let id = disconnectLockTaskID
+        let delay = displayRestoreDelay
+        disconnectLockTask = Task { @HostActor [weak self] in
+            defer {
+                if self?.disconnectLockTaskID == id { self?.disconnectLockTask = nil }
+            }
+            try? await Task.sleep(for: delay)
+            guard let self, !Task.isCancelled, self.disconnectLockTaskID == id, self.media.sessionCount == 0 else {
+                return
+            }
+            self.hadActiveRemoteSession = false
+            self.privacyUserDisabledInSession = false
+            let shouldLock = self.privacyLockOnDisconnect && self.privacyStatusReason != "local_exit"
+            if shouldLock {
+                await PrivacyScreen.shared.lockAndDisableOnDisconnect()
+                self.privacyStatusReason = "session_end"
+                await self.media.refreshAllContentFilters()
+            } else if PrivacyScreen.shared.currentEnabled() {
+                try? await self.setPrivacyScreen(false, reason: "session_end")
+            }
+        }
+    }
 
     func privacyScreenEnabled() -> Bool {
         PrivacyScreen.shared.currentEnabled()
@@ -298,22 +327,28 @@ final class HostController {
                     "supported": true,
                     "enabled": privacyOn,
                     "defaultEnabled": privacyScreenDefaultEnabled,
+                    "lockOnDisconnect": privacyLockOnDisconnect,
                     "reason": privacyScreenReason(),
                 ]
             case ("POST", "/api/privacy-screen"):
                 let body = try JSONObject.decode(req.body)
-                guard let enabled = JSONObject.bool(body, "enabled") else {
+                if let lockOpt = try JSONObject.optBool(body, "lockOnDisconnect") {
+                    privacyLockOnDisconnect = lockOpt
+                }
+                if let enabled = try JSONObject.optBool(body, "enabled") {
+                    if enabled && media.sessionCount == 0 {
+                        throw PlatformError("An active remote session is required to enable privacy screen.", status: 409)
+                    }
+                    try await setPrivacyScreen(enabled, reason: "remote")
+                } else if body["lockOnDisconnect"] == nil {
                     throw PlatformError("Supply enabled (boolean).", status: 400)
                 }
-                if enabled && media.sessionCount == 0 {
-                    throw PlatformError("An active remote session is required to enable privacy screen.", status: 409)
-                }
-                try await setPrivacyScreen(enabled, reason: "remote")
                 let privacyOn = privacyScreenEnabled()
                 response = [
                     "supported": true,
                     "enabled": privacyOn,
                     "defaultEnabled": privacyScreenDefaultEnabled,
+                    "lockOnDisconnect": privacyLockOnDisconnect,
                     "reason": privacyScreenReason(),
                 ]
             case ("GET", "/api/peers"):

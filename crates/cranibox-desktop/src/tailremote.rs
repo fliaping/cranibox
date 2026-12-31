@@ -433,11 +433,13 @@ mod tests {
         {
             assert_eq!(status["privacyScreenSupported"], true);
             assert_eq!(status["privacyScreenDefault"], true);
+            assert_eq!(status["privacyLockOnDisconnect"], true);
             assert_eq!(status["privacyScreen"], false);
             let privacy_get = http_get(addr, "/api/privacy-screen");
             assert!(privacy_get.starts_with("HTTP/1.1 200"), "{privacy_get}");
             assert!(privacy_get.contains("\"supported\":true"));
             assert!(privacy_get.contains("\"defaultEnabled\":true"));
+            assert!(privacy_get.contains("\"lockOnDisconnect\":true"));
             assert!(privacy_get.contains("\"enabled\":false"));
             assert!(privacy_get.contains("\"reason\""));
             let privacy_enable_no_session =

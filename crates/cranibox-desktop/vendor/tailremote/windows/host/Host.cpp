@@ -495,17 +495,35 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                         }
                     }
                 }
-                if (!hasSessions) {
+                if (hasSessions) {
+                    std::lock_guard lock(mutex);
+                    state.privacyHadActiveSession = true;
+                    state.privacyDisconnectSince.reset();
+                } else {
+                    bool shouldRunDisconnectCleanup = false;
+                    bool shouldLock = false;
                     {
                         std::lock_guard lock(mutex);
-                        if (sessions.empty()) {
-                            state.privacyUserDisabledInSession = false;
+                        if (sessions.empty() && state.privacyHadActiveSession) {
+                            auto now = Clock::now();
+                            if (!state.privacyDisconnectSince) {
+                                state.privacyDisconnectSince = now;
+                            } else if (now - *state.privacyDisconnectSince >= std::chrono::seconds(3)) {
+                                shouldRunDisconnectCleanup = true;
+                                shouldLock = !test && state.privacyLockOnDisconnect && state.privacyReason != "local_exit";
+                                state.privacyHadActiveSession = false;
+                                state.privacyUserDisabledInSession = false;
+                                state.privacyDisconnectSince.reset();
+                                state.privacyReason = "session_end";
+                            }
                         }
                     }
-                    if (state.privacyScreen.isEnabled()) {
-                        state.privacyScreen.setEnabled(false);
-                        std::lock_guard lock(mutex);
-                        state.privacyReason = "session_end";
+                    if (shouldRunDisconnectCleanup) {
+                        if (shouldLock) {
+                            state.privacyScreen.lockAndDisableOnDisconnect();
+                        } else if (state.privacyScreen.isEnabled()) {
+                            state.privacyScreen.setEnabled(false);
+                        }
                     }
                 }
                 if (shouldRestore) {

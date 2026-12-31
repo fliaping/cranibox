@@ -48,9 +48,11 @@ final class PrivacyScreen: @unchecked Sendable {
     private var keyMonitor: Any?
     private var recentEscapeTimes: [TimeInterval] = []
     private var pendingLockExit: Bool = false
+    private var pendingLockIsDisconnect: Bool = false
     private var lockNotificationObserver: NSObjectProtocol?
     private var lockPollTimer: Timer?
     private var lockDeadlineUptime: TimeInterval = 0
+    private var disconnectLockWaiters: [CheckedContinuation<Void, Never>] = []
 
     // Injectable seams for deterministic unit tests.
     var lockScreenOp: @Sendable () -> Bool = { PrivacyScreen.defaultLockMacOSScreen() }
@@ -362,6 +364,7 @@ final class PrivacyScreen: @unchecked Sendable {
     func requestAuthenticatedExitOnMain() {
         guard currentEnabled(), !pendingLockExit else { return }
         pendingLockExit = true
+        pendingLockIsDisconnect = false
         lockDeadlineUptime = ProcessInfo.processInfo.systemUptime + 3.5
 
         lockNotificationObserver = DistributedNotificationCenter.default().addObserver(
@@ -395,14 +398,84 @@ final class PrivacyScreen: @unchecked Sendable {
                 return
             }
             if ProcessInfo.processInfo.systemUptime >= self.lockDeadlineUptime {
-                // Fail-closed: lock screen did not engage in time; keep curtain active.
+                // Fail-closed for local exit: lock screen did not engage in time; keep curtain active.
                 self.cancelPendingLockExitOnMain()
             }
         }
     }
 
+    /// Locks macOS first on remote disconnect (keeping any active black curtain up until
+    /// macOS confirms the Lock Screen is active so zero frames leak), then disables the curtain.
+    func lockAndDisableOnDisconnect() async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            DispatchQueue.main.async { [self] in
+                self.startDisconnectLockOnMain(cont)
+            }
+        }
+    }
+
+    private func startDisconnectLockOnMain(_ cont: CheckedContinuation<Void, Never>) {
+        if !currentEnabled() {
+            if !isScreenLockedOp() {
+                _ = lockScreenOp()
+            }
+            cont.resume()
+            return
+        }
+        disconnectLockWaiters.append(cont)
+        if pendingLockExit {
+            pendingLockIsDisconnect = true
+            return
+        }
+        pendingLockExit = true
+        pendingLockIsDisconnect = true
+        lockDeadlineUptime = ProcessInfo.processInfo.systemUptime + 3.5
+
+        lockNotificationObserver = DistributedNotificationCenter.default().addObserver(
+            forName: NSNotification.Name("com.apple.screenIsLocked"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.completeDisconnectLockOnMain()
+        }
+
+        let lockTriggered = lockScreenOp()
+        if !lockTriggered && !isScreenLockedOp() {
+            // Remote disconnect: lock unavailable, still release curtain so host isn't permanently black.
+            completeDisconnectLockOnMain()
+            return
+        }
+        if isScreenLockedOp() {
+            completeDisconnectLockOnMain()
+            return
+        }
+
+        lockPollTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            if !self.pendingLockExit {
+                self.resumeDisconnectWaitersOnMain()
+                return
+            }
+            if self.isScreenLockedOp() || ProcessInfo.processInfo.systemUptime >= self.lockDeadlineUptime {
+                self.completeDisconnectLockOnMain()
+            }
+        }
+    }
+
+    private func completeDisconnectLockOnMain() {
+        cancelPendingLockExitOnMain()
+        if currentEnabled() {
+            applyOnMain(false)
+        }
+        resumeDisconnectWaitersOnMain()
+    }
+
     private func completeAuthenticatedExitOnMain() {
         guard pendingLockExit else { return }
+        if pendingLockIsDisconnect {
+            completeDisconnectLockOnMain()
+            return
+        }
         cancelPendingLockExitOnMain()
         guard currentEnabled() else { return }
         stateLock.lock()
@@ -413,14 +486,24 @@ final class PrivacyScreen: @unchecked Sendable {
         handler?()
     }
 
+    private func resumeDisconnectWaitersOnMain() {
+        let waiters = disconnectLockWaiters
+        disconnectLockWaiters.removeAll()
+        for waiter in waiters {
+            waiter.resume()
+        }
+    }
+
     private func cancelPendingLockExitOnMain() {
         pendingLockExit = false
+        pendingLockIsDisconnect = false
         lockPollTimer?.invalidate()
         lockPollTimer = nil
         if let observer = lockNotificationObserver {
             DistributedNotificationCenter.default().removeObserver(observer)
             lockNotificationObserver = nil
         }
+        resumeDisconnectWaitersOnMain()
     }
 
     private func removeObserversOnMain() {

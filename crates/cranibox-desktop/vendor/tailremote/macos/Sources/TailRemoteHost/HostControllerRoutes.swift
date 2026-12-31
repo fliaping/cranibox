@@ -67,6 +67,7 @@ extension HostController {
             "privacyScreenSupported": true,
             "privacyScreen": privacyScreen,
             "privacyScreenDefault": privacyScreenDefaultEnabled,
+            "privacyLockOnDisconnect": privacyLockOnDisconnect,
             "launchAtLogin": system.launchAtLogin,
             "connections": media.sessionCount, "sessions": sessions,
             "displays": displays.list(),

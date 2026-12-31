@@ -294,7 +294,8 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
                .set("stylus", stylusSupported())
                .set("privacyScreenSupported", state.privacyScreen.isSupported())
                .set("privacyScreen", state.privacyScreen.isEnabled())
-               .set("privacyScreenDefault", state.privacyScreenDefault);
+               .set("privacyScreenDefault", state.privacyScreenDefault)
+               .set("privacyLockOnDisconnect", state.privacyLockOnDisconnect);
         auto codecs = payload.addArr("codecs");
         if (rtc.hevcSupported()) codecs.push("H265");
         codecs.push("H264");
@@ -711,49 +712,72 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
     srv.Get("/api/privacy-screen", [&](const Req&, Res& res) {
         std::string reason;
         bool defaultEnabled = true;
+        bool lockOnDisconnect = true;
         {
             std::lock_guard lock(mutex);
             reason = state.privacyReason;
             defaultEnabled = state.privacyScreenDefault;
+            lockOnDisconnect = state.privacyLockOnDisconnect;
         }
         auto doc = MutJsonDoc::object();
         doc.root().set("supported", state.privacyScreen.isSupported())
                   .set("enabled", state.privacyScreen.isEnabled())
                   .set("defaultEnabled", defaultEnabled)
+                  .set("lockOnDisconnect", lockOnDisconnect)
                   .set("reason", reason);
         reply(res, doc);
     });
     srv.Post("/api/privacy-screen", [&](const Req& r, Res& res) {
         auto bodyDoc = parseBody(r.body);
-        if (!bodyDoc || !bodyDoc.root().isObject() || !bodyDoc.root()["enabled"].isBool()) {
+        if (!bodyDoc || !bodyDoc.root().isObject()) {
             return replyError(res, "Supply enabled (boolean).", 400);
         }
-        const bool enable = bodyDoc.root().boolean("enabled");
-        if (enable) {
+        const auto body = bodyDoc.root();
+        const bool hasEnabled = body["enabled"].isBool();
+        const bool hasLockOpt = body["lockOnDisconnect"].isBool();
+        if (!hasEnabled && !hasLockOpt) {
+            return replyError(res, "Supply enabled (boolean).", 400);
+        }
+        if (hasLockOpt) {
             std::lock_guard lock(mutex);
-            if (sessions.empty()) {
-                return replyError(res, "An active remote session is required to enable privacy screen.", 409);
+            state.privacyLockOnDisconnect = body.boolean("lockOnDisconnect");
+        }
+        if (hasEnabled) {
+            const bool enable = body.boolean("enabled");
+            if (enable) {
+                std::lock_guard lock(mutex);
+                if (sessions.empty()) {
+                    return replyError(res, "An active remote session is required to enable privacy screen.", 409);
+                }
+            }
+            std::string err;
+            if (!state.privacyScreen.setEnabled(enable, &err)) {
+                return replyError(res, err.empty() ? "Could not update privacy screen." : err, 500);
+            }
+            {
+                std::lock_guard lock(mutex);
+                state.privacyUserDisabledInSession = !enable;
+                state.privacyReason = "remote";
+            }
+            if (enable) {
+                state.privacyScreen.clearLocalExitGrace();
             }
         }
-        std::string err;
-        if (!state.privacyScreen.setEnabled(enable, &err)) {
-            return replyError(res, err.empty() ? "Could not update privacy screen." : err, 500);
-        }
         bool defaultEnabled = true;
+        bool lockOnDisconnect = true;
+        std::string reason;
         {
             std::lock_guard lock(mutex);
-            state.privacyUserDisabledInSession = !enable;
-            state.privacyReason = "remote";
             defaultEnabled = state.privacyScreenDefault;
-        }
-        if (enable) {
-            state.privacyScreen.clearLocalExitGrace();
+            lockOnDisconnect = state.privacyLockOnDisconnect;
+            reason = state.privacyReason;
         }
         auto doc = MutJsonDoc::object();
         doc.root().set("supported", state.privacyScreen.isSupported())
                   .set("enabled", state.privacyScreen.isEnabled())
                   .set("defaultEnabled", defaultEnabled)
-                  .set("reason", "remote");
+                  .set("lockOnDisconnect", lockOnDisconnect)
+                  .set("reason", reason);
         reply(res, doc);
     });
     registerSessionRoutes(srv, isDirect, state);

@@ -30,6 +30,7 @@ public:
     bool isSupported() const;
     bool isEnabled() const { return enabled_.load(std::memory_order_acquire); }
     bool setEnabled(bool enabled, std::string* errOut = nullptr);
+    void lockAndDisableOnDisconnect();
     void refreshMonitors();
     void setOnLocalExit(std::function<void()> callback);
     bool withinLocalExitGrace(uint64_t graceMs = 60000) const;
