@@ -136,7 +136,27 @@ final class PlatformInputSession: NSObject, @unchecked Sendable {
         self.display = display
         bounds = CGDisplayBounds(display)
         stylus = PlatformStylusState(queue: Self.queue)
-        postEvent = { $0.post(tap: .cghidEventTap) }
+        postEvent = { event in
+            if PrivacyScreen.shared.isHidingCursor() {
+                switch event.type {
+                case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
+                     .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
+                     .otherMouseDown, .otherMouseUp:
+                    // Avoid .cghidEventTap for synthetic pointer events while privacy screen
+                    // is hiding the cursor: HID mouse events trigger macOS WindowServer's
+                    // automatic cursor-unhide, making the physical pointer reappear on every move.
+                    CGWarpMouseCursorPosition(event.location)
+                    if let source = CGEventSource(stateID: .combinedSessionState) {
+                        source.localEventsSuppressionInterval = 0.0
+                    }
+                    event.post(tap: .cgSessionEventTap)
+                    return
+                default:
+                    break
+                }
+            }
+            event.post(tap: .cghidEventTap)
+        }
         super.init()
         stylus.modifierFlagsProvider = { [weak self] in self?.activeModifierFlags() ?? [] }
         Self.primeKeyboardLayoutSnapshot()

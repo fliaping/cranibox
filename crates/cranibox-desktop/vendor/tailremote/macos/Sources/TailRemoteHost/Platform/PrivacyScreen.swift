@@ -76,6 +76,14 @@ final class PrivacyScreen: @unchecked Sendable {
         return excludedIDsSnapshot
     }
 
+    /// True while at least one physical display is covered by the privacy curtain and the
+    /// physical mouse cursor should remain hidden during synthetic remote pointer input.
+    func isHidingCursor() -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return enabledSnapshot && !excludedIDsSnapshot.isEmpty
+    }
+
     func withinLocalExitGrace(seconds: TimeInterval = 60.0) -> Bool {
         stateLock.lock()
         let last = lastLocalExitUptimeSnapshot
@@ -348,7 +356,7 @@ final class PrivacyScreen: @unchecked Sendable {
     private func hideCursorOnMain() {
         let cid = cbCGSMainConnectionID()
         _ = cbCGSSetConnectionProperty(cid, cid, "SetsCursorInBackground" as CFString, kCFBooleanTrue)
-        if !cursorHidden {
+        if !cursorHidden || cbCursorIsVisible() != 0 {
             if CGDisplayHideCursor(kCGNullDirectDisplay) == .success {
                 cursorHidden = true
             }
@@ -363,6 +371,15 @@ final class PrivacyScreen: @unchecked Sendable {
             if self.isScreenLockedOp() { return }
             for window in self.windowsByDisplay.values {
                 window.orderFrontRegardless()
+            }
+            // Only re-hide when WindowServer has actually made the cursor visible again
+            // (for example after a physical bump or another app unhiding), so the hide
+            // counter never stacks above 1 and always restores cleanly on exit/unlock.
+            if cbCursorIsVisible() != 0 {
+                let cid = cbCGSMainConnectionID()
+                _ = cbCGSSetConnectionProperty(cid, cid, "SetsCursorInBackground" as CFString, kCFBooleanTrue)
+                _ = CGDisplayHideCursor(kCGNullDirectDisplay)
+                self.cursorHidden = true
             }
         }
     }
