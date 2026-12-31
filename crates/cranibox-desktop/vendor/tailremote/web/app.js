@@ -755,6 +755,12 @@ async function startViewer() {
         const next = display ? status.displays.find((d) => d.id === display.id) : null;
         if (next) {
           await selectDisplay(next, false, beginSelection(), false);
+        } else if (extendMode && display?.isVirtual) {
+          session.setSuppressAutoReconnect(true);
+          session.stopSession();
+          overlay.showConnection(t('conn.displayGone'), true);
+          try { window.close(); } catch {}
+          return;
         } else {
           const fallback = status.displays.find((d) => d.primary) || status.displays[0];
           if (fallback) {

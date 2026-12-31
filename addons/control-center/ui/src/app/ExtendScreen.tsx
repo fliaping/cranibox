@@ -46,7 +46,7 @@ export function ExtendScreenSheet() {
 
   const loadStatus = useCallback(async () => {
     try {
-      const value = await request("/api/desktop/extend", { action: "status" }) as ExtendStatus;
+      const value = await request("/api/desktop/extend", { action: "status" }, { timeoutMs: 15000 }) as ExtendStatus;
       setStatus(value);
     } catch {
       setStatus(null);
@@ -93,7 +93,7 @@ export function ExtendScreenSheet() {
         width: size.width,
         height: size.height,
         fullscreen,
-      });
+      }, { timeoutMs: 45000 });
       const label = formatDeviceLabel(chosen.name, chosen.node_id, t).label;
       setNotice(t(
         "已将本机屏幕扩展到「" + label + "」。移动本机鼠标跨屏即可操作，物理屏保持正常使用。",
@@ -113,7 +113,7 @@ export function ExtendScreenSheet() {
     setBusy(true);
     setError("");
     try {
-      await request("/api/desktop/extend", { action: "stop" });
+      await request("/api/desktop/extend", { action: "stop" }, { timeoutMs: 15000 });
       setNotice(t("已断开扩展屏并移除虚拟显示器。", "Stopped extended display and removed virtual screen."));
       await loadStatus();
     } catch (problem) {

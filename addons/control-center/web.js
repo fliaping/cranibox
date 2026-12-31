@@ -10588,10 +10588,27 @@ async function Wn(e, t, n = {}) {
 		c = !0, r.abort(), s?.();
 	};
 	i?.addEventListener("abort", l, { once: !0 }), i?.aborted && l();
-	let u = (e, t) => fetch(e, {
-		...t,
-		signal: n.timeoutMs ? AbortSignal.any([a, AbortSignal.timeout(n.timeoutMs)]) : a
-	}), d = () => {
+	let u = async (e, t) => {
+		if (!n.timeoutMs) return fetch(e, {
+			...t,
+			signal: a
+		});
+		let r = new AbortController(), i = !1, o = () => r.abort();
+		a.addEventListener("abort", o, { once: !0 }), a.aborted && r.abort();
+		let s = setTimeout(() => {
+			i = !0, r.abort();
+		}, n.timeoutMs);
+		try {
+			return await fetch(e, {
+				...t,
+				signal: r.signal
+			});
+		} catch (e) {
+			throw i ? new DOMException("Request timed out", "TimeoutError") : e;
+		} finally {
+			clearTimeout(s), a.removeEventListener("abort", o);
+		}
+	}, d = () => {
 		if (c || a?.aborted) throw new DOMException("Request cancelled", "AbortError");
 	}, f = (e) => new Promise((t) => {
 		let n;
@@ -19162,7 +19179,7 @@ function Af(e) {
 function jf() {
 	let { t: e, devices: t, deviceName: n, setNotice: r } = G(), [i, a] = (0, y.useState)(!1), [o, s] = (0, y.useState)(""), [c, l] = (0, y.useState)("1920x1080"), [u, d] = (0, y.useState)(!0), [f, p] = (0, y.useState)(null), [m, h] = (0, y.useState)(!1), [g, _] = (0, y.useState)(""), v = (0, y.useMemo)(() => t.filter((e) => !Gc(e) && e.same_identity !== !1), [t]), b = (0, y.useMemo)(() => v.filter((e) => e.online), [v]), x = (0, y.useCallback)(async () => {
 		try {
-			let e = await gr("/api/desktop/extend", { action: "status" });
+			let e = await gr("/api/desktop/extend", { action: "status" }, { timeoutMs: 15e3 });
 			p(e);
 		} catch {
 			p(null);
@@ -19195,7 +19212,7 @@ function jf() {
 					width: C.width,
 					height: C.height,
 					fullscreen: u
-				});
+				}, { timeoutMs: 45e3 });
 				let t = $c(S.name, S.node_id, e).label;
 				r(e("已将本机屏幕扩展到「" + t + "」。移动本机鼠标跨屏即可操作，物理屏保持正常使用。", "Extended this screen to " + t + ". Move your local mouse across the edge to use it.")), await x(), a(!1);
 			} catch (e) {
@@ -19209,7 +19226,7 @@ function jf() {
 		if (!m) {
 			h(!0), _("");
 			try {
-				await gr("/api/desktop/extend", { action: "stop" }), r(e("已断开扩展屏并移除虚拟显示器。", "Stopped extended display and removed virtual screen.")), await x();
+				await gr("/api/desktop/extend", { action: "stop" }, { timeoutMs: 15e3 }), r(e("已断开扩展屏并移除虚拟显示器。", "Stopped extended display and removed virtual screen.")), await x();
 			} catch (e) {
 				_(e instanceof Error ? e.message : String(e));
 			} finally {

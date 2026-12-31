@@ -753,7 +753,7 @@ async fn desktop_extend(state: &State, headers: &HeaderMap, body: Value) -> Resu
     let action = body["action"].as_str().unwrap_or("status");
     let http = reqwest::Client::builder()
         .no_proxy()
-        .timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(20))
         .build()?;
 
     if action == "status" {
@@ -796,14 +796,28 @@ async fn desktop_extend(state: &State, headers: &HeaderMap, body: Value) -> Resu
     let origin = format!("http://{addr}");
 
     if action == "stop" {
+        let prev_target = active_extend_slot().lock().ok().and_then(|mut g| g.take());
+        if let Some(target) = prev_target {
+            let peers = state.peers.clone();
+            let _ = tokio::time::timeout(Duration::from_secs(5), async move {
+                if let Ok(route) = agent_workspace_runtime::peers::Store::new(peers).route(&target)
+                    && let Ok(api) = route.api(&target)
+                {
+                    let _ = api
+                        .post(
+                            &format!("/api/v1/nodes/{target}/desktop/extend"),
+                            json!({ "action": "stop" }),
+                        )
+                        .await;
+                }
+            })
+            .await;
+        }
         let resp = http
             .delete(format!("{origin}/api/displays/virtual"))
             .header("Origin", &origin)
             .send()
             .await;
-        if let Ok(mut g) = active_extend_slot().lock() {
-            *g = None;
-        }
         let removed = resp.is_ok_and(|r| r.status().is_success());
         return Ok(json!({ "ok": true, "removedVirtual": removed }));
     }

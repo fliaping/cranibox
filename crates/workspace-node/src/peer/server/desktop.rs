@@ -266,6 +266,8 @@ async fn relay(
 #[derive(serde::Deserialize)]
 pub(super) struct ExtendRequest {
     #[serde(default)]
+    action: Option<String>,
+    #[serde(default)]
     display: Option<String>,
     #[serde(default)]
     host_name: Option<String>,
@@ -273,7 +275,7 @@ pub(super) struct ExtendRequest {
     fullscreen: bool,
 }
 
-/// Open an extended-display window on this device pointing back to the calling
+/// Open or close an extended-display window on this device pointing back to the calling
 /// owner device's virtual display (`?display=virtual&extend=1`).
 pub(super) async fn extend(
     State(app): State<App>,
@@ -297,6 +299,23 @@ pub(super) async fn extend(
                 "目标设备未运行 CraniBox 桌面应用，请先在目标设备上打开 CraniBox。",
             )
         })?;
+
+    if req.action.as_deref() == Some("stop") {
+        let _ = shell
+            .call(
+                "open_desktop",
+                json!({
+                    "node": caller.node,
+                    "extend": true,
+                    "close": true,
+                }),
+            )
+            .await;
+        return Ok(Json(json!({
+            "closed": true,
+            "host": caller.node,
+        })));
+    }
 
     let display = req
         .display

@@ -39,7 +39,25 @@ export async function accessFetch(route: string, init: RequestInit, options: Acc
   const cancel = () => { cancelled = true; controller.abort(); wake?.(); };
   externalSignal?.addEventListener('abort', cancel, { once: true });
   if (externalSignal?.aborted) cancel();
-  const attempt = (url: string, request: RequestInit) => fetch(url, { ...request, signal: options.timeoutMs ? AbortSignal.any([signal, AbortSignal.timeout(options.timeoutMs)]) : signal });
+  const attempt = async (url: string, request: RequestInit) => {
+    if (!options.timeoutMs) return fetch(url, { ...request, signal });
+    // Avoid AbortSignal.any + AbortSignal.timeout: macOS WKWebView surfaces timeouts as raw "Fetch is aborted".
+    const reqCtrl = new AbortController();
+    let timedOut = false;
+    const onAbort = () => reqCtrl.abort();
+    signal.addEventListener('abort', onAbort, { once: true });
+    if (signal.aborted) reqCtrl.abort();
+    const timer = setTimeout(() => { timedOut = true; reqCtrl.abort(); }, options.timeoutMs);
+    try {
+      return await fetch(url, { ...request, signal: reqCtrl.signal });
+    } catch (err) {
+      if (timedOut) throw new DOMException('Request timed out', 'TimeoutError');
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+    }
+  };
   const check = () => { if (cancelled || signal?.aborted) throw new DOMException('Request cancelled', 'AbortError'); };
   const pause = (ms?: number) => new Promise<void>(resolve => {
     let timer: ReturnType<typeof setTimeout> | undefined;
