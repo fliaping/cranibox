@@ -73,8 +73,10 @@ public:
     bool expired() const;
     void displayChanged();
     void sendMessage(const std::string& text);
-    void sendBinary(const uint8_t* data, size_t len);
-    void sendBinary(const std::vector<uint8_t>& data);
+    bool sendBinary(const uint8_t* data, size_t len);
+    bool sendBinary(const std::vector<uint8_t>& data);
+    void sendClipboard(const std::vector<uint8_t>& data);
+    void flushPendingClipboard();
 
 private:
     friend struct SessionBitrateTestAccess;
@@ -114,6 +116,9 @@ private:
     std::atomic_bool connected_{false};
     std::atomic_bool closed_{false};
     std::atomic_bool dcOpen_{false};
+    std::mutex clipboardMutex_;
+    std::optional<std::vector<uint8_t>> pendingClipboard_;
+    uint64_t pendingClipboardSequence_ = 0;
     std::atomic<uint64_t> connectedAtMs_{0};
     std::atomic<uint64_t> lastKeyframeReqMs_{0};
     std::atomic<uint64_t> lastSasReqMs_{0};

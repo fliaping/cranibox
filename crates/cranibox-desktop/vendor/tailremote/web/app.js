@@ -54,7 +54,11 @@ function measureViewerHz() {
 
 const DEFAULTS = {
   dataSaver: false,
-  audio: true,
+  // Remote desktop sound starts muted so connecting never unexpectedly plays
+  // the remote computer through the controller's physical speakers.
+  audio: false,
+  // This marker distinguishes an explicit user choice from the old audio=true default.
+  audioOptIn: false,
   touch: 'mouse',
   view: 'fit',
   followWindow: true,
@@ -342,6 +346,7 @@ async function startViewer() {
     const activeSession = getCurrent();
     if (!prefs || !activeSession?.id) return;
     const enable = !(prefs.audio && !video.muted);
+    prefs.audioOptIn = true;
     prefs.audio = enable;
     save();
     video.muted = !enable;
@@ -659,6 +664,11 @@ async function startViewer() {
     display = next;
     syncCursorBaked();
     prefs = Object.fromEntries(Object.entries(DEFAULTS).map(([key, value]) => [key, saved[key] ?? value]));
+    // Before the muted default, saved audio=true meant the old implicit default.
+    // Require an explicit toolbar action before restoring remote sound.
+    prefs.audioOptIn = saved.audioOptIn === true;
+    prefs.audio = prefs.audioOptIn && saved.audio === true;
+    video.muted = !prefs.audio;
     if (saved.dataSaver === undefined) {
       const oldBitrate = String(saved.maxBitrate ?? '');
       prefs.dataSaver = oldBitrate === '1' || oldBitrate === '6' || (typeof saved.fps === 'number' && saved.fps <= 30);

@@ -112,6 +112,12 @@ Session::~Session() {
 
 void Session::closeSession() {
     closed_.store(true, std::memory_order_release);
+    dcOpen_.store(false, std::memory_order_release);
+    {
+        std::lock_guard lock(clipboardMutex_);
+        pendingClipboard_.reset();
+        ++pendingClipboardSequence_;
+    }
     input_.close();
 }
 
@@ -158,6 +164,7 @@ void Session::onDataChannelOpenCb(void* ud, const char* label) {
     auto* self = static_cast<Session*>(ud);
     if (label && std::strcmp(label, "mouse") == 0) return;
     self->dcOpen_.store(true, std::memory_order_release);
+    self->flushPendingClipboard();
 }
 
 void Session::onDataChannelMessageCb(void* ud, const uint8_t* data, size_t len) {
@@ -525,13 +532,44 @@ void Session::sendMessage(const std::string& text) {
     tailrtc_send_datachannel(transport_, text.data(), text.size());
 }
 
-void Session::sendBinary(const uint8_t* data, size_t len) {
-    if (!transport_ || !dcOpen_.load(std::memory_order_acquire) || !data || len == 0) return;
-    tailrtc_send_datachannel_binary(transport_, data, len);
+bool Session::sendBinary(const uint8_t* data, size_t len) {
+    if (!transport_ || closed_.load(std::memory_order_acquire) ||
+        !dcOpen_.load(std::memory_order_acquire) || !data || len == 0) return false;
+    return tailrtc_send_datachannel_binary(transport_, data, len) == 0;
 }
 
-void Session::sendBinary(const std::vector<uint8_t>& data) {
-    sendBinary(data.data(), data.size());
+bool Session::sendBinary(const std::vector<uint8_t>& data) {
+    return sendBinary(data.data(), data.size());
+}
+
+void Session::sendClipboard(const std::vector<uint8_t>& data) {
+    if (data.empty() || closed_.load(std::memory_order_acquire)) return;
+    uint64_t sequence;
+    {
+        std::lock_guard lock(clipboardMutex_);
+        if (closed_.load(std::memory_order_acquire)) return;
+        pendingClipboard_ = data;
+        sequence = ++pendingClipboardSequence_;
+    }
+    if (!dcOpen_.load(std::memory_order_acquire)) return;
+
+    if (!sendBinary(data)) return;
+    std::lock_guard lock(clipboardMutex_);
+    if (pendingClipboardSequence_ == sequence) pendingClipboard_.reset();
+}
+
+void Session::flushPendingClipboard() {
+    std::vector<uint8_t> data;
+    uint64_t sequence = 0;
+    {
+        std::lock_guard lock(clipboardMutex_);
+        if (!pendingClipboard_) return;
+        data = *pendingClipboard_;
+        sequence = pendingClipboardSequence_;
+    }
+    if (!sendBinary(data)) return;
+    std::lock_guard lock(clipboardMutex_);
+    if (pendingClipboardSequence_ == sequence) pendingClipboard_.reset();
 }
 
 bool Session::expired() const {

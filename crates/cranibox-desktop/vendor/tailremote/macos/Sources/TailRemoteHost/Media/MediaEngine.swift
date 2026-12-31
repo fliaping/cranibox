@@ -38,6 +38,9 @@ struct MediaTransportSessionSnapshot {
 final class MediaEngine {
     private let backend: TailRTCBackend
     private var sessions: [String: ActiveSession] = [:]
+    // Clipboard changes can arrive before the WebRTC input data channel opens.
+    // Keep the latest frame per session so an early copy is delivered later.
+    private var pendingBinaryBySession: [String: Data] = [:]
     private var activity: NSObjectProtocol?
     private nonisolated(unsafe) var screenWakeObserver: NSObjectProtocol?
     private nonisolated(unsafe) var displayReconfigRegistered = false
@@ -258,6 +261,10 @@ final class MediaEngine {
         session.didCaptureStop = { [weak self] in self?.scheduleCaptureRestart() }
         session.didStart = { [weak self] in self?.lastSessionError = nil }
         session.didFail = { [weak self] error in self?.lastSessionError = error.localizedDescription }
+        session.didOpenDataChannel = { [weak self, weak session] in
+            guard let self, let session else { return }
+            self.flushPendingBinary(sessionID: id, to: session)
+        }
         session.wireCallbacks()
 
         sessions[id] = session
@@ -385,8 +392,19 @@ final class MediaEngine {
     }
 
     func broadcastBinary(_ data: Data) {
-        for session in sessions.values {
-            session.sendBinary(data)
+        for (id, session) in sessions {
+            if session.sendBinary(data) {
+                pendingBinaryBySession.removeValue(forKey: id)
+            } else {
+                pendingBinaryBySession[id] = data
+            }
+        }
+    }
+
+    private func flushPendingBinary(sessionID: String, to session: ActiveSession) {
+        guard let data = pendingBinaryBySession[sessionID] else { return }
+        if session.sendBinary(data) {
+            pendingBinaryBySession.removeValue(forKey: sessionID)
         }
     }
 
@@ -432,6 +450,7 @@ final class MediaEngine {
 
     func close(sessionID: String) {
         let removed = sessions.removeValue(forKey: sessionID)
+        pendingBinaryBySession.removeValue(forKey: sessionID)
         removed?.authorization?.end(sessionID)
         removed?.shutdown()
         updateActivity()
@@ -460,6 +479,7 @@ private final class ActiveSession {
     var didCaptureStop: (() -> Void)?
     var didStart: (() -> Void)?
     var didFail: ((Error) -> Void)?
+    var didOpenDataChannel: (() -> Void)?
 
     private var connected = false
     private var captureStarted = false
@@ -649,6 +669,7 @@ private final class ActiveSession {
         transport.onDataChannelOpen = { [weak self] label in
             guard let self, !self.closed, label == "input" else { return }
             self.startCursorPolling()
+            self.didOpenDataChannel?()
         }
         transport.onDataChannelMessage = { [weak self] data in
             guard let self, !self.closed else { return }
@@ -668,7 +689,8 @@ private final class ActiveSession {
         transport.sendDataChannelText(text)
     }
 
-    func sendBinary(_ data: Data) {
+    @discardableResult
+    func sendBinary(_ data: Data) -> Bool {
         transport.sendDataChannelBinary(data)
     }
 

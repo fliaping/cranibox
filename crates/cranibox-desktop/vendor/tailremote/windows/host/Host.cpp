@@ -586,14 +586,16 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                 if (SUCCEEDED(hrCom)) CoUninitialize();
             }
             if (hasSessions && ticks % 2 == 0) {
-                if (auto event = transfer.pollClipboard()) {
-                    std::vector<std::shared_ptr<Session>> targets;
-                    {
-                        std::lock_guard lock(mutex);
-                        targets.reserve(sessions.size());
-                        for (const auto& [k, active] : sessions) targets.push_back(active.session);
-                    }
-                    for (const auto& s : targets) s->sendBinary(*event);
+                auto event = transfer.pollClipboard();
+                std::vector<std::shared_ptr<Session>> targets;
+                {
+                    std::lock_guard lock(mutex);
+                    targets.reserve(sessions.size());
+                    for (const auto& [k, active] : sessions) targets.push_back(active.session);
+                }
+                for (const auto& s : targets) {
+                    if (event) s->sendClipboard(*event);
+                    else s->flushPendingClipboard();
                 }
             }
             if (ticks % 100 == 0) expireAuthFailures(state);
