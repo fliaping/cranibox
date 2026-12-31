@@ -108,7 +108,30 @@ final class HostController {
     }
 
     func syncPrivacyVirtualDisplay() {
+        ensurePrivacyScreenHandlers()
         PrivacyScreen.shared.setExcludedDisplayID(displays.resolve("virtual"))
+    }
+
+    private func ensurePrivacyScreenHandlers() {
+        PrivacyScreen.shared.setExternalDisableHandler { [weak self] in
+            Task { @HostActor [weak self] in
+                guard let self else { return }
+                self.privacyUserDisabledInSession = true
+                self.privacyStatusReason = "local_exit"
+                await self.media.refreshAllContentFilters()
+            }
+        }
+        PrivacyScreen.shared.setWindowsChangedHandler { [weak self] in
+            Task { @HostActor [weak self] in
+                guard let self else { return }
+                try? await Task.sleep(for: .milliseconds(60))
+                await self.media.refreshAllContentFilters()
+                if PrivacyScreen.shared.currentEnabled() {
+                    try? await Task.sleep(for: .milliseconds(250))
+                    await self.media.refreshAllContentFilters()
+                }
+            }
+        }
     }
 
     func shouldAutoEnablePrivacyScreen() -> Bool {
@@ -119,14 +142,6 @@ final class HostController {
 
     func setPrivacyScreen(_ enabled: Bool, reason: String = "remote") async throws {
         syncPrivacyVirtualDisplay()
-        PrivacyScreen.shared.setExternalDisableHandler { [weak self] in
-            Task { @HostActor [weak self] in
-                guard let self else { return }
-                self.privacyUserDisabledInSession = true
-                self.privacyStatusReason = "local_exit"
-                await self.media.refreshAllContentFilters()
-            }
-        }
         try await PrivacyScreen.shared.setEnabled(enabled)
         privacyStatusReason = reason
         if reason == "remote" {
@@ -139,9 +154,16 @@ final class HostController {
         }
         if enabled {
             // Let WindowServer publish the curtain window IDs before updating SCContentFilter.
-            try? await Task.sleep(for: .milliseconds(50))
+            try? await Task.sleep(for: .milliseconds(60))
         }
         await media.refreshAllContentFilters()
+        if enabled {
+            Task { @HostActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(250))
+                guard let self, PrivacyScreen.shared.currentEnabled() else { return }
+                await self.media.refreshAllContentFilters()
+            }
+        }
     }
 
     private func cancelDisplayRestore() {

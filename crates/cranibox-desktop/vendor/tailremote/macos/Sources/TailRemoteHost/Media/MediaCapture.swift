@@ -304,10 +304,12 @@ final class MediaCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     @HostActor
     private func makeFilter(for display: SCDisplay, content: SCShareableContent) -> SCContentFilter {
         let excludedIDs = PrivacyScreen.shared.currentExcludedWindowIDs()
-        if excludedIDs.isEmpty {
-            return SCContentFilter(display: display, excludingWindows: [])
+        let myPID = getpid()
+        let curtainTitle = PrivacyScreen.curtainWindowTitle
+        let excludedWindows = content.windows.filter { window in
+            excludedIDs.contains(window.windowID)
+                || (window.owningApplication?.processID == myPID && window.title == curtainTitle)
         }
-        let excludedWindows = content.windows.filter { excludedIDs.contains($0.windowID) }
         return SCContentFilter(display: display, excludingWindows: excludedWindows)
     }
 

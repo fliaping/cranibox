@@ -29,6 +29,7 @@ private func cbCursorIsVisible() -> Int32
 /// locked (fail-closed: if locking fails, the curtain remains active).
 final class PrivacyScreen: @unchecked Sendable {
     static let shared = PrivacyScreen()
+    static let curtainWindowTitle = "__cranibox_privacy_curtain__"
 
     private typealias LockScreenFn = @convention(c) () -> Int32
 
@@ -38,10 +39,10 @@ final class PrivacyScreen: @unchecked Sendable {
     private var excludedDisplayIDSnapshot: CGDirectDisplayID?
     private var lastLocalExitUptimeSnapshot: TimeInterval?
     private var externalDisableHandler: (@Sendable () -> Void)?
+    private var windowsChangedHandler: (@Sendable () -> Void)?
 
     // Main-actor-only UI state.
-    private var windows: [NSWindow] = []
-    private var gammaBlackedDisplayIDs: Set<CGDirectDisplayID> = []
+    private var windowsByDisplay: [CGDirectDisplayID: NSWindow] = [:]
     private var cursorHidden: Bool = false
     private var needsPostUnlockRestore: Bool = false
     private var enforceTimer: Timer?
@@ -95,6 +96,21 @@ final class PrivacyScreen: @unchecked Sendable {
         stateLock.unlock()
     }
 
+    /// Called whenever the set of curtain window IDs changes (e.g., virtual display toggled or
+    /// physical monitor attached/detached) so ScreenCaptureKit refreshes its exclusion filter.
+    func setWindowsChangedHandler(_ handler: (@Sendable () -> Void)?) {
+        stateLock.lock()
+        windowsChangedHandler = handler
+        stateLock.unlock()
+    }
+
+    private func notifyWindowsChanged() {
+        stateLock.lock()
+        let handler = windowsChangedHandler
+        stateLock.unlock()
+        handler?()
+    }
+
     /// Updates the virtual display ID that should never be covered by the physical curtain.
     func setExcludedDisplayID(_ displayID: CGDirectDisplayID?) {
         let changed: Bool
@@ -107,7 +123,7 @@ final class PrivacyScreen: @unchecked Sendable {
         if changed && enabled {
             DispatchQueue.main.async { [self] in
                 if self.currentEnabled() {
-                    self.rebuildWindowsOnMain()
+                    self.syncWindowsOnMain()
                 }
             }
         }
@@ -159,13 +175,13 @@ final class PrivacyScreen: @unchecked Sendable {
     private func applyOnMain(_ enabled: Bool) {
         let wasEnabled = currentEnabled()
         if enabled == wasEnabled {
-            if enabled { rebuildWindowsOnMain() }
+            if enabled { syncWindowsOnMain() }
             return
         }
         if enabled {
             cancelPendingLockExitOnMain()
             setEnabledSnapshot(true)
-            rebuildWindowsOnMain()
+            syncWindowsOnMain()
             installObserversOnMain()
         } else {
             cancelPendingLockExitOnMain()
@@ -211,130 +227,122 @@ final class PrivacyScreen: @unchecked Sendable {
         return "CraniBox Privacy Screen Active · Press ⌃⌥Esc or Esc ×3 to lock & exit"
     }
 
-    private func rebuildWindowsOnMain() {
-        closeWindowsOnMain()
-        guard currentEnabled() else { return }
+    private func makeCurtainWindow(for screen: NSScreen, level: NSWindow.Level, hintText: String) -> NSWindow {
+        let window = NSPanel(
+            contentRect: screen.frame,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false,
+            screen: screen
+        )
+        window.title = Self.curtainWindowTitle
+        window.setFrame(screen.frame, display: true)
+        window.backgroundColor = .black
+        window.isOpaque = true
+        window.hasShadow = false
+        window.level = level
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        window.ignoresMouseEvents = true
+        window.isReleasedWhenClosed = false
+        window.hidesOnDeactivate = false
+        window.becomesKeyOnlyIfNeeded = true
+        // Use `.readOnly` so ScreenCaptureKit always enumerates this window ID and
+        // excludes it cleanly via SCContentFilter(display:excludingWindows:).
+        window.sharingType = .readOnly
+
+        let contentView = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
+        contentView.wantsLayer = true
+        contentView.layer?.backgroundColor = NSColor.black.cgColor
+        let label = NSTextField(labelWithString: hintText)
+        label.font = NSFont.systemFont(ofSize: 13, weight: .regular)
+        label.textColor = NSColor(white: 0.30, alpha: 1.0)
+        label.alignment = .center
+        label.backgroundColor = .clear
+        label.isBordered = false
+        label.isEditable = false
+        label.isSelectable = false
+        label.sizeToFit()
+        let labelWidth = min(screen.frame.width - 48, label.frame.width + 24)
+        label.frame = NSRect(
+            x: (screen.frame.width - labelWidth) / 2.0,
+            y: 28,
+            width: labelWidth,
+            height: max(22, label.frame.height + 4)
+        )
+        label.autoresizingMask = [.minXMargin, .maxXMargin, .maxYMargin]
+        contentView.addSubview(label)
+        window.contentView = contentView
+
+        window.orderFrontRegardless()
+        return window
+    }
+
+    /// Synchronizes curtain windows in place so existing physical displays retain their
+    /// exact NSWindow / CGWindowID without flashing or breaking ScreenCaptureKit exclusions.
+    private func syncWindowsOnMain() {
+        guard currentEnabled() else {
+            closeWindowsOnMain()
+            return
+        }
         _ = NSApplication.shared
         let virtualID = currentExcludedDisplayID()
-        let physicalScreens = NSScreen.screens.filter { screen in
-            guard let virtualID, let sid = Self.displayID(for: screen) else { return true }
-            return sid != virtualID
+        var targetScreens: [CGDirectDisplayID: NSScreen] = [:]
+        for screen in NSScreen.screens {
+            guard let sid = Self.displayID(for: screen) else { continue }
+            if let virtualID, sid == virtualID { continue }
+            targetScreens[sid] = screen
         }
-        // Headless / virtual-only Macs have 0 physical displays to black out; keep privacy
-        // enabled so any physical display attached later is covered immediately.
-        guard !physicalScreens.isEmpty else { return }
+
+        let previousIDs = currentExcludedWindowIDs()
+        var structureChanged = false
+
+        // Close windows for displays that were detached or became the virtual display.
+        for (sid, window) in windowsByDisplay where targetScreens[sid] == nil {
+            window.orderOut(nil)
+            window.close()
+            windowsByDisplay.removeValue(forKey: sid)
+            structureChanged = true
+        }
+
+        // Reuse existing windows in place (updating frame only when needed) and create
+        // new curtain windows only for newly attached physical displays.
         let curtainLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.maximumWindow)))
         let hintText = Self.exitHintText()
-        var created: [NSWindow] = []
+        for (sid, screen) in targetScreens {
+            if let existing = windowsByDisplay[sid] {
+                if existing.frame != screen.frame {
+                    existing.setFrame(screen.frame, display: true)
+                    if let contentView = existing.contentView {
+                        contentView.frame = NSRect(origin: .zero, size: screen.frame.size)
+                    }
+                }
+                if existing.level != curtainLevel {
+                    existing.level = curtainLevel
+                }
+                existing.orderFrontRegardless()
+            } else {
+                let created = makeCurtainWindow(for: screen, level: curtainLevel, hintText: hintText)
+                windowsByDisplay[sid] = created
+                structureChanged = true
+            }
+        }
+
         var ids = Set<CGWindowID>()
-        var physicalDisplayIDs = Set<CGDirectDisplayID>()
-        created.reserveCapacity(physicalScreens.count)
-        for screen in physicalScreens {
-            if let sid = Self.displayID(for: screen) {
-                physicalDisplayIDs.insert(sid)
-            }
-            let window = NSWindow(
-                contentRect: screen.frame,
-                styleMask: [.borderless],
-                backing: .buffered,
-                defer: false,
-                screen: screen
-            )
-            window.setFrame(screen.frame, display: true)
-            window.backgroundColor = .black
-            window.isOpaque = true
-            window.hasShadow = false
-            window.level = curtainLevel
-            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-            window.ignoresMouseEvents = true
-            window.isReleasedWhenClosed = false
-            window.hidesOnDeactivate = false
-            // Use `.readOnly` so ScreenCaptureKit always enumerates this window ID and
-            // excludes it cleanly via SCContentFilter(display:excludingWindows:).
-            window.sharingType = .readOnly
-
-            let contentView = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
-            contentView.wantsLayer = true
-            contentView.layer?.backgroundColor = NSColor.black.cgColor
-            let label = NSTextField(labelWithString: hintText)
-            label.font = NSFont.systemFont(ofSize: 13, weight: .regular)
-            label.textColor = NSColor(white: 0.30, alpha: 1.0)
-            label.alignment = .center
-            label.backgroundColor = .clear
-            label.isBordered = false
-            label.isEditable = false
-            label.isSelectable = false
-            label.sizeToFit()
-            let labelWidth = min(screen.frame.width - 48, label.frame.width + 24)
-            label.frame = NSRect(
-                x: (screen.frame.width - labelWidth) / 2.0,
-                y: 28,
-                width: labelWidth,
-                height: max(22, label.frame.height + 4)
-            )
-            contentView.addSubview(label)
-            window.contentView = contentView
-
-            window.orderFrontRegardless()
-            if window.windowNumber > 0 {
-                ids.insert(CGWindowID(window.windowNumber))
-            }
-            created.append(window)
+        for window in windowsByDisplay.values where window.windowNumber > 0 {
+            ids.insert(CGWindowID(window.windowNumber))
         }
-        windows = created
         updateExcludedIDsSnapshot(ids)
-        applyGammaBlackoutOnMain(displayIDs: physicalDisplayIDs)
-        hideCursorOnMain()
-        startEnforceTimerOnMain()
-    }
 
-    private func zeroGammaTable(for displayID: CGDirectDisplayID) -> Bool {
-        let capacity = CGDisplayGammaTableCapacity(displayID)
-        guard capacity > 0 else { return false }
-        let count = Int(capacity)
-        let zeros = [CGGammaValue](repeating: 0.0, count: count)
-        let err = zeros.withUnsafeBufferPointer { buf in
-            CGSetDisplayTransferByTable(displayID, capacity, buf.baseAddress, buf.baseAddress, buf.baseAddress)
+        if !windowsByDisplay.isEmpty {
+            hideCursorOnMain()
+            startEnforceTimerOnMain()
+        } else {
+            showCursorOnMain()
         }
-        if err == .success {
-            return true
-        }
-        return CGSetDisplayTransferByFormula(displayID, 0, 0, 1, 0, 0, 1, 0, 0, 1) == .success
-    }
 
-    private func isGammaZeroed(for displayID: CGDirectDisplayID) -> Bool {
-        let capacity = CGDisplayGammaTableCapacity(displayID)
-        guard capacity > 0 else { return true }
-        let count = Int(capacity)
-        var r = [CGGammaValue](repeating: 1.0, count: count)
-        var g = [CGGammaValue](repeating: 1.0, count: count)
-        var b = [CGGammaValue](repeating: 1.0, count: count)
-        var sampleCount: UInt32 = 0
-        let err = CGGetDisplayTransferByTable(displayID, capacity, &r, &g, &b, &sampleCount)
-        guard err == .success, sampleCount > 0 else { return false }
-        let n = min(count, Int(sampleCount))
-        for i in 0..<n {
-            if r[i] > 0.001 || g[i] > 0.001 || b[i] > 0.001 {
-                return false
-            }
+        if structureChanged || ids != previousIDs {
+            notifyWindowsChanged()
         }
-        return true
-    }
-
-    private func applyGammaBlackoutOnMain(displayIDs: Set<CGDirectDisplayID>) {
-        var applied = Set<CGDirectDisplayID>()
-        for id in displayIDs {
-            if zeroGammaTable(for: id) {
-                applied.insert(id)
-            }
-        }
-        gammaBlackedDisplayIDs = applied
-    }
-
-    private func restoreDisplayGammaOnMain() {
-        guard !gammaBlackedDisplayIDs.isEmpty else { return }
-        gammaBlackedDisplayIDs.removeAll()
-        CGDisplayRestoreColorSyncSettings()
     }
 
     private func hideCursorOnMain() {
@@ -349,17 +357,11 @@ final class PrivacyScreen: @unchecked Sendable {
 
     private func startEnforceTimerOnMain() {
         guard enforceTimer == nil else { return }
-        enforceTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] _ in
-            guard let self, self.currentEnabled(), !self.windows.isEmpty else { return }
+        enforceTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            guard let self, self.currentEnabled(), !self.windowsByDisplay.isEmpty else { return }
             // Never manipulate display/cursor state while macOS is on the lock screen.
             if self.isScreenLockedOp() { return }
-            // Re-zero physical display hardware LUT if Night Shift / MonitorControl / True Tone overwrote it.
-            for id in self.gammaBlackedDisplayIDs {
-                if !self.isGammaZeroed(for: id) {
-                    _ = self.zeroGammaTable(for: id)
-                }
-            }
-            for window in self.windows {
+            for window in self.windowsByDisplay.values {
                 window.orderFrontRegardless()
             }
         }
@@ -390,7 +392,7 @@ final class PrivacyScreen: @unchecked Sendable {
                 object: nil,
                 queue: .main
             ) { [weak self] _ in
-                self?.performPostUnlockRestoreOnMain()
+                self?.handleUnlockOrSessionActiveOnMain()
             }
         }
         if sessionActiveObserver == nil {
@@ -399,43 +401,51 @@ final class PrivacyScreen: @unchecked Sendable {
                 object: nil,
                 queue: .main
             ) { [weak self] _ in
-                self?.performPostUnlockRestoreOnMain()
+                self?.handleUnlockOrSessionActiveOnMain()
             }
         }
     }
 
-    private func performPostUnlockRestoreOnMain() {
-        guard !currentEnabled(), needsPostUnlockRestore else { return }
+    private func handleUnlockOrSessionActiveOnMain() {
+        if currentEnabled() {
+            // Re-sync curtain frames and notify ScreenCaptureKit to refresh its exclusion filter
+            // after returning from the lock screen so curtain windows never leak into remote video.
+            syncWindowsOnMain()
+            notifyWindowsChanged()
+            return
+        }
+        guard needsPostUnlockRestore else { return }
         needsPostUnlockRestore = false
-        // Re-apply restore now that our console session is actively on-screen again.
-        CGDisplayRestoreColorSyncSettings()
         showCursorOnMain(force: true)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
             guard let self, !self.currentEnabled() else { return }
-            CGDisplayRestoreColorSyncSettings()
             self.showCursorOnMain(force: true)
         }
     }
 
     private func closeWindowsOnMain() {
         if isScreenLockedOp() {
-            // macOS may drop CGDisplayShowCursor / gamma restore while off-console on the lock screen.
-            // Remember to re-run both immediately when the user unlocks back into the console session.
+            // macOS may drop CGDisplayShowCursor while off-console on the lock screen.
+            // Re-run restore immediately when the user unlocks back into the console session.
             needsPostUnlockRestore = true
             ensureUnlockRestoreObserversOnMain()
         }
         showCursorOnMain()
-        restoreDisplayGammaOnMain()
-        let current = windows
-        windows = []
+        let current = Array(windowsByDisplay.values)
+        windowsByDisplay.removeAll()
+        let hadExcluded = !currentExcludedWindowIDs().isEmpty
         updateExcludedIDsSnapshot([])
         for window in current {
             window.orderOut(nil)
             window.close()
         }
+        if hadExcluded {
+            notifyWindowsChanged()
+        }
     }
 
     private func installObserversOnMain() {
+        ensureUnlockRestoreObserversOnMain()
         if screenObserver == nil {
             screenObserver = NotificationCenter.default.addObserver(
                 forName: NSApplication.didChangeScreenParametersNotification,
@@ -443,7 +453,7 @@ final class PrivacyScreen: @unchecked Sendable {
                 queue: .main
             ) { [weak self] _ in
                 guard let self, self.currentEnabled() else { return }
-                self.rebuildWindowsOnMain()
+                self.syncWindowsOnMain()
             }
         }
         if keyMonitor == nil {
