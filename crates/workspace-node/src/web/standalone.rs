@@ -860,7 +860,12 @@ async fn desktop_extend(state: &State, headers: &HeaderMap, body: Value) -> Resu
     let width = body["width"].as_u64().unwrap_or(1920).clamp(800, 5120);
     let height = body["height"].as_u64().unwrap_or(1080).clamp(600, 2880);
 
-    // 1. Inspect local TailRemote displays and create a virtual display if supported and absent.
+    // 1. Resolve target peer API route before touching local display state.
+    let api = agent_workspace_runtime::peers::Store::new(state.peers.clone())
+        .route(&target)?
+        .api(&target)?;
+
+    // 2. Inspect local TailRemote displays and create a virtual display if supported and absent.
     let status: Value = http
         .get(format!("{origin}/api/status"))
         .send()
@@ -873,6 +878,7 @@ async fn desktop_extend(state: &State, headers: &HeaderMap, body: Value) -> Resu
     let mut has_virtual = status["displays"]
         .as_array()
         .is_some_and(|arr| arr.iter().any(|d| d["isVirtual"].as_bool() == Some(true)));
+    let prev_target = active_extend_slot().lock().ok().and_then(|g| g.clone());
     let mut created_virtual = false;
     if virtual_supported && !has_virtual {
         let create_resp = http
@@ -896,7 +902,7 @@ async fn desktop_extend(state: &State, headers: &HeaderMap, body: Value) -> Resu
         }
     }
 
-    // 2. Ask the target device over CraniBox's encrypted mesh to open the extended display window.
+    // 3. Ask the target device over CraniBox's encrypted mesh to open the extended display window.
     let display_key = if has_virtual {
         "virtual".to_owned()
     } else {
@@ -912,9 +918,6 @@ async fn desktop_extend(state: &State, headers: &HeaderMap, body: Value) -> Resu
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
         .unwrap_or_else(|| state.node.clone());
-    let api = agent_workspace_runtime::peers::Store::new(state.peers.clone())
-        .route(&target)?
-        .api(&target)?;
     // Mark extend target before notifying the peer so incoming desktop-page sessions
     // immediately present as "Extending screen" rather than "Using remote desktop".
     if let Ok(mut g) = active_extend_slot().lock() {
@@ -939,10 +942,19 @@ async fn desktop_extend(state: &State, headers: &HeaderMap, body: Value) -> Resu
             if let Ok(mut g) = active_extend_slot().lock()
                 && g.as_deref() == Some(target.as_str())
             {
-                *g = None;
+                *g = prev_target.clone();
+            }
+            // Recycle the local virtual display whenever remote opening fails and no prior
+            // extend session owned it, so a failed attempt never leaves a phantom screen behind.
+            if created_virtual || (has_virtual && prev_target.is_none()) {
+                let _ = http
+                    .delete(format!("{origin}/api/displays/virtual"))
+                    .header("Origin", &origin)
+                    .send()
+                    .await;
             }
             return Err(err)
-                .context("未能打开目标设备上的扩展屏窗口（请确认目标设备已升级并运行 CraniBox 桌面应用）");
+                .context("未能打开目标设备上的扩展屏窗口（已自动回收本机虚拟屏；请确认目标设备已升级并在桌面打开 CraniBox 应用）");
         }
     };
     Ok(json!({

@@ -72,7 +72,9 @@ function DevicesStep({ next, openPairing, jump }: {
     .filter(device => !isThis(device))
     .sort((a, b) => Number(b.online) - Number(a.online) || (a.name || "").localeCompare(b.name || ""));
   const onlinePeers = peers.filter(device => device.online);
-  const extendablePeer = onlinePeers.find(canExtendToDevice);
+  const extendablePeer =
+    onlinePeers.find(d => d.caps.physical_display === true)
+    || onlinePeers.find(canExtendToDevice);
   const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K";
 
   const guides: GuideCard[] = [

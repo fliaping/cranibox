@@ -266,11 +266,14 @@ async fn relay(
 /// Whether this device is running the desktop app shell AND has at least one physical
 /// (non-virtual) display connected, so it can act as an extended-display receiver.
 pub(crate) async fn has_physical_display(peers: &std::path::Path) -> bool {
-    let has_shell = crate::web::http_shell::HttpShell::from_env()
-        .ok()
-        .flatten()
-        .is_some();
-    if !has_shell {
+    let Ok(Some(shell)) = crate::web::http_shell::HttpShell::from_env() else {
+        return false;
+    };
+    if let Ok(Ok(shell_status)) =
+        tokio::time::timeout(Duration::from_millis(800), shell.call("status", json!({}))).await
+        && shell_status["service"].as_bool() == Some(true)
+        && shell_status["gui_attached"].as_bool() != Some(true)
+    {
         return false;
     }
     let Ok(config) = Config::read(peers) else {
@@ -395,7 +398,17 @@ pub(super) async fn extend(
     };
     let page = crate::web::desktop_page::Page::open(source, String::new())
         .await
-        .map_err(|e| failure(StatusCode::CONFLICT, &format!("{e:#}")))?;
+        .map_err(|e| {
+            let msg = format!("{e:#}");
+            if msg.contains("Open the CraniBox desktop app") {
+                failure(
+                    StatusCode::CONFLICT,
+                    "目标设备当前仅运行后台服务，桌面应用未打开；请先在目标设备上打开 CraniBox 桌面应用。",
+                )
+            } else {
+                failure(StatusCode::CONFLICT, &msg)
+            }
+        })?;
     let gateway = crate::web::page_gateway::shared_gateway()
         .await
         .map_err(|e| failure(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e:#}")))?;
@@ -417,7 +430,17 @@ pub(super) async fn extend(
             }),
         )
         .await
-        .map_err(|e| failure(StatusCode::CONFLICT, &format!("{e:#}")))?;
+        .map_err(|e| {
+            let msg = format!("{e:#}");
+            if msg.contains("Open the CraniBox desktop app") {
+                failure(
+                    StatusCode::CONFLICT,
+                    "目标设备当前仅运行后台服务，桌面应用未打开；请先在目标设备上打开 CraniBox 桌面应用。",
+                )
+            } else {
+                failure(StatusCode::CONFLICT, &msg)
+            }
+        })?;
 
     Ok(Json(json!({
         "opened": true,

@@ -1258,12 +1258,16 @@ mod native {
     impl Shell for ServiceShell {
         async fn call(&self, operation: &str, body: Value) -> Result<Value> {
             match operation {
-                "status" | "autostart" => Ok(json!({
-                    "autostart": true,
-                    "service": true,
-                    "version": self.version,
-                    "platform": "windows",
-                })),
+                "status" | "autostart" => {
+                    let gui_attached = self.user_shell.lock().await.is_some();
+                    Ok(json!({
+                        "autostart": true,
+                        "service": true,
+                        "gui_attached": gui_attached,
+                        "version": self.version,
+                        "platform": "windows",
+                    }))
+                }
                 "attach_user_shell" => {
                     let url = body["url"].as_str().context("missing user shell url")?;
                     let token = body["token"]

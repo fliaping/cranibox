@@ -51,7 +51,11 @@ export function ExtendScreenSheet() {
   const candidates = useMemo(
     () => devices
       .filter(d => !isThis(d) && d.same_identity !== false)
-      .sort((a, b) => Number(canExtendToDevice(b)) - Number(canExtendToDevice(a)) || Number(b.online) - Number(a.online) || a.name.localeCompare(b.name)),
+      .sort((a, b) =>
+        Number(canExtendToDevice(b)) - Number(canExtendToDevice(a))
+        || Number(b.online) - Number(a.online)
+        || Number(b.caps.physical_display === true) - Number(a.caps.physical_display === true)
+        || (a.name || "").localeCompare(b.name || "")),
     [devices],
   );
   const selectableOnline = useMemo(
@@ -119,6 +123,8 @@ export function ExtendScreenSheet() {
       setOpen(false);
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : String(problem));
+      await loadStatus();
+      await refresh();
     } finally {
       setBusy(false);
     }
@@ -135,6 +141,8 @@ export function ExtendScreenSheet() {
       await refresh();
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : String(problem));
+      await loadStatus();
+      await refresh();
     } finally {
       setBusy(false);
     }

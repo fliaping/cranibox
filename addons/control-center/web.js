@@ -19240,7 +19240,7 @@ function Mf(e) {
 	window.dispatchEvent(new CustomEvent(kf, { detail: { targetNode: e || "" } }));
 }
 function Nf() {
-	let { t: e, devices: t, deviceName: n, setNotice: r, refresh: i } = K(), [a, o] = (0, y.useState)(!1), [s, c] = (0, y.useState)(""), [l, u] = (0, y.useState)("1920x1080"), [d, f] = (0, y.useState)(!0), [p, m] = (0, y.useState)(null), [h, g] = (0, y.useState)(!1), [_, v] = (0, y.useState)(""), b = (0, y.useMemo)(() => t.filter((e) => !Kc(e) && e.same_identity !== !1).sort((e, t) => Number(jf(t)) - Number(jf(e)) || Number(t.online) - Number(e.online) || e.name.localeCompare(t.name)), [t]), x = (0, y.useMemo)(() => b.filter((e) => e.online && jf(e)), [b]), S = (0, y.useCallback)(async () => {
+	let { t: e, devices: t, deviceName: n, setNotice: r, refresh: i } = K(), [a, o] = (0, y.useState)(!1), [s, c] = (0, y.useState)(""), [l, u] = (0, y.useState)("1920x1080"), [d, f] = (0, y.useState)(!0), [p, m] = (0, y.useState)(null), [h, g] = (0, y.useState)(!1), [_, v] = (0, y.useState)(""), b = (0, y.useMemo)(() => t.filter((e) => !Kc(e) && e.same_identity !== !1).sort((e, t) => Number(jf(t)) - Number(jf(e)) || Number(t.online) - Number(e.online) || Number(t.caps.physical_display === !0) - Number(e.caps.physical_display === !0) || (e.name || "").localeCompare(t.name || "")), [t]), x = (0, y.useMemo)(() => b.filter((e) => e.online && jf(e)), [b]), S = (0, y.useCallback)(async () => {
 		try {
 			let e = await hr("/api/desktop/extend", { action: "status" }, { timeoutMs: 15e3 });
 			m(e);
@@ -19278,7 +19278,7 @@ function Nf() {
 				let t = el(C.name, C.node_id, e).label;
 				r(e("已将本机屏幕扩展到「" + t + "」。移动本机鼠标跨屏即可操作，物理屏保持正常使用。", "Extended this screen to " + t + ". Move your local mouse across the edge to use it.")), await S(), await i(), o(!1);
 			} catch (e) {
-				v(e instanceof Error ? e.message : String(e));
+				v(e instanceof Error ? e.message : String(e)), await S(), await i();
 			} finally {
 				g(!1);
 			}
@@ -19290,7 +19290,7 @@ function Nf() {
 			try {
 				await hr("/api/desktop/extend", { action: "stop" }, { timeoutMs: 15e3 }), r(e("已断开扩展屏并移除虚拟显示器。", "Stopped extended display and removed virtual screen.")), await S(), await i();
 			} catch (e) {
-				v(e instanceof Error ? e.message : String(e));
+				v(e instanceof Error ? e.message : String(e)), await S(), await i();
 			} finally {
 				g(!1);
 			}
@@ -39210,7 +39210,7 @@ function kC() {
 	});
 }
 function AC({ next: e, openPairing: t, jump: n }) {
-	let { t: r, devices: i } = K(), a = i.filter((e) => !Kc(e)).sort((e, t) => Number(t.online) - Number(e.online) || (e.name || "").localeCompare(t.name || "")), o = a.filter((e) => e.online), s = o.find(jf), c = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K", l = [
+	let { t: r, devices: i } = K(), a = i.filter((e) => !Kc(e)).sort((e, t) => Number(t.online) - Number(e.online) || (e.name || "").localeCompare(t.name || "")), o = a.filter((e) => e.online), s = o.find((e) => e.caps.physical_display === !0) || o.find(jf), c = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K", l = [
 		{
 			id: "remote-desktop",
 			icon: xo,
