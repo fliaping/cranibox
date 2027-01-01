@@ -20,7 +20,7 @@ final class PlatformTransfer {
     private nonisolated static let clipboardFileTTL: TimeInterval = 24 * 60 * 60
     private nonisolated static let concealedPasteboardType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
     private nonisolated static let transientPasteboardType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
-    private var timer: Timer?
+    private var pollTask: Task<Void, Never>?
     var pasteboard: NSPasteboard = .general {
         didSet { lastChangeCount = pasteboard.changeCount }
     }
@@ -48,17 +48,21 @@ final class PlatformTransfer {
 
     func setWatching(_ active: Bool) {
         if active {
-            guard timer == nil else { return }
+            guard pollTask == nil else { return }
             HTTPFileIO.async {
                 Self.pruneOldClipboardFiles()
             }
             lastChangeCount = pasteboard.changeCount
-            timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-                Task { @HostActor in self?.pollPasteboard() }
+            pollTask = Task { @HostActor [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(500))
+                    guard !Task.isCancelled, let self else { return }
+                    self.pollPasteboard()
+                }
             }
         } else {
-            timer?.invalidate()
-            timer = nil
+            pollTask?.cancel()
+            pollTask = nil
         }
     }
 
